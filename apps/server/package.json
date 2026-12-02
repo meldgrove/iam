@@ -17,15 +17,15 @@
   },
   "dependencies": {
     "@iam/shared": "*",
-    "@hono/node-server": "2.1.8",
-    "@sentry/node": "11.12.0",
+    "@hono/node-server": "2.1.11",
+    "@sentry/node": "11.17.0",
     "drizzle-orm": "0.45.4",
-    "hono": "4.13.18",
-    "nodemailer": "10.6.0",
+    "hono": "4.13.22",
+    "nodemailer": "10.6.1",
     "pg": "8.23.1",
     "pino": "10.4.0",
     "zod": "4.6.7",
-    "openid-client": "6.9.0"
+    "openid-client": "6.9.1"
   },
   "devDependencies": {
     "@types/nodemailer": "8.0.2",
@@ -34,6 +34,6 @@
     "esbuild": "0.28.2",
     "pino-pretty": "13.2.0",
     "tsx": "4.23.15",
-    "vitest": "5.1.0"
+    "vitest": "5.1.1"
   }
 }
