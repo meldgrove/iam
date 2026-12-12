@@ -73,4 +73,5 @@ Django app; 0.3 takes over their database in place
 
 Copyright 2026 Meldgrove
 
-Licensed under the [Apache License 2.0](LICENSE).
+Licensed under the [GNU Affero General Public License, version 3 only](LICENSE)
+(`AGPL-3.0-only`).

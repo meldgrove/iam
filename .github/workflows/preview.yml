@@ -38,6 +38,7 @@ jobs:
       preview: true
       revision: ${{ github.event.workflow_run.head_sha }}
       image: ghcr.io/meldgrove/iam
+      license: AGPL-3.0-only
       target: runtime
       ci_workflow: ci.yml
       upgrade_doc: docs/deployment.md

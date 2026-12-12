@@ -35,7 +35,7 @@ labels). One image, three processes: `migrate`, `web` and `worker`
   `SecretField`/`SecretInput`. Admin routes for updates: `/api/v1/admin/updates`,
   served by `@meldgrove/ui/updates/server` (`apps/server/src/modules/updates.ts`
   adds the admin check and the audit events).
-- The repository is public and licensed under the Apache License 2.0
+- The repository is public and licensed under AGPL-3.0-only
   (`LICENSE`). Use only `example.invalid` in examples;
   `scripts/check-public-repository.mjs` must pass.
 
