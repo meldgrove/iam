@@ -1,12 +1,11 @@
 import type { ReadStream } from "node:tty";
-import { eq, ne, sql } from "drizzle-orm";
-import { z } from "zod";
+import { eq, ne } from "drizzle-orm";
 import { closeDb } from "./db/client";
 import { runMigrations } from "./db/migrate";
-import { connections, users } from "./db/schema";
+import { connections } from "./db/schema";
 import { atomic, q } from "./db/tx";
 import { generateKey, rotate } from "./core/crypto";
-import { operator, record } from "./engine/audit";
+import { runStaff } from "./cli/staff";
 import { seedDemo } from "./engine/demo";
 import { config } from "./config";
 import { adapterNames, runSettings, SETTING_NAMES } from "./cli/settings";
@@ -32,8 +31,10 @@ const HELP = `Meldgrove IAM operator commands. On a server: docker compose run -
                                              docker compose exec -T web cli …: Docker logs what "run" prints
   tokens list [--json]                       the API keys (never a key)
   tokens revoke <id>                         revoke an API key
-  create-admin --email <address> [--name <name>]
-                                             create or reactivate an admin app user
+  staff status                               show app user IDs and link state
+  staff plan                                 review provider and user mappings on stdin
+  staff apply --review HASH                  apply the same reviewed mapping
+  staff rollback --revision UUID             restore the previous provider mapping
   generate-key                               print a new ENCRYPTION_KEY value
   rotate-secrets                             re-encrypt connection secrets with the first ENCRYPTION_KEY
   migrate                                    apply database migrations
@@ -113,41 +114,6 @@ function option(args: string[], name: string): string | undefined {
   return index === -1 ? undefined : args[index + 1];
 }
 
-async function createAdmin(args: string[]) {
-  const email = (option(args, "--email") ?? "").trim().toLowerCase();
-  const name = option(args, "--name") ?? "";
-  if (!z.email().safeParse(email).success) throw new Error("Enter a valid email address.");
-  await atomic(async () => {
-    const [user] = await q()
-      .select()
-      .from(users)
-      .where(sql`lower(${users.email}) = ${email}`)
-      .limit(1);
-    let verb: string;
-    let id: number;
-    if (!user) {
-      const [created] = await q()
-        .insert(users)
-        .values({ email, role: "admin", displayName: name })
-        .returning();
-      verb = "Created";
-      id = created!.id;
-    } else {
-      await q()
-        .update(users)
-        .set({ role: "admin", roleSource: "local", isActive: true })
-        .where(eq(users.id, user.id));
-      verb = "Updated";
-      id = user.id;
-    }
-    await record("user.saved", `${verb} admin ${email} from the command line`, {
-      actor: operator("cli create-admin"),
-      target: { type: "user", id },
-    });
-    process.stdout.write(`${verb} admin ${email}. Sign in with this address.\n`);
-  });
-}
-
 async function rotateSecrets() {
   let count = 0;
   await atomic(async () => {
@@ -169,8 +135,9 @@ async function main(args: string[]) {
     case "generate-key":
       process.stdout.write(`${generateKey()}\n`);
       return;
-    case "create-admin":
-      return createAdmin(rest);
+    case "staff":
+      process.exitCode = await runStaff(rest, processIo);
+      return;
     case "rotate-secrets":
       return rotateSecrets();
     case "migrate":

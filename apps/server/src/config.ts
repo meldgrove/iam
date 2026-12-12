@@ -90,8 +90,6 @@ const schema = z
     OIDC_ADMIN_GROUPS: list,
     OIDC_APPROVER_GROUPS: list,
     OIDC_VIEWER_GROUPS: list,
-    /** Verified addresses that may claim the first admin while no active admin exists. */
-    BOOTSTRAP_ADMIN_EMAILS: list,
     /** Only for providers without a discovery document; they win over its values. */
     OIDC_AUTHORIZATION_ENDPOINT: optional(z.string()),
     OIDC_TOKEN_ENDPOINT: optional(z.string()),
@@ -187,10 +185,10 @@ export function publicUrl(
   };
 }
 
-function splitList(value: string, lower = false): string[] {
+function splitList(value: string): string[] {
   return value
     .split(",")
-    .map((item) => (lower ? item.trim().toLowerCase() : item.trim()))
+    .map((item) => item.trim())
     .filter(Boolean);
 }
 
@@ -213,7 +211,6 @@ export type Config = Omit<Parsed, "APP_URL" | "AUTH_SECRET" | "ENCRYPTION_KEY" |
   adminGroups: string[];
   approverGroups: string[];
   viewerGroups: string[];
-  bootstrapAdminEmails: string[];
 };
 
 let cached: Config | undefined;
@@ -296,7 +293,6 @@ export function config(): Config {
     adminGroups: splitList(value.OIDC_ADMIN_GROUPS),
     approverGroups: splitList(value.OIDC_APPROVER_GROUPS),
     viewerGroups: splitList(value.OIDC_VIEWER_GROUPS),
-    bootstrapAdminEmails: splitList(value.BOOTSTRAP_ADMIN_EMAILS, true),
   };
   return cached;
 }

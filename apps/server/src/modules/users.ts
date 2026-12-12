@@ -106,15 +106,20 @@ async function saveUser(actor: User, existing: User | null, input: ReturnType<ty
     } else {
       const update: Partial<User> = {};
       for (const key of changed) Object.assign(update, { [key]: values[key as keyof typeof values] });
-      if (changed.includes("role")) update.roleSource = "local";
-      // Only the changed fields: keeps the subject a sign-in bound during this edit.
+      if (changed.includes("role")) {
+        if (existing.roleSource === "provider" && existing.oidcSubject)
+          throw new AppError(409, "directory_role", "Change this role in the sign-in provider.");
+        update.roleSource = "local";
+      }
+      // Write only the fields changed by the administrator.
       [saved] = (
         Object.keys(update).length > 0
           ? await q().update(users).set(update).where(eq(users.id, existing.id)).returning()
           : [existing]
       ) as [User];
-      // Turned off: its sessions end, so turning it on again needs a new sign-in.
-      if (!saved.isActive) await q().delete(sessions).where(eq(sessions.userId, saved.id));
+      // Require a fresh sign-in after changes to access.
+      if (!saved.isActive || changed.includes("role"))
+        await q().delete(sessions).where(eq(sessions.userId, saved.id));
     }
     await record("user.saved", `Saved app user ${saved.email} (${ROLE_LABELS[saved.role]})`, {
       actor,
@@ -133,12 +138,16 @@ router.post("/users", async (c) => {
 
 router.put("/users/:id", async (c) => {
   const actor = requireRole(c, "admin");
-  const [existing] = await q()
-    .select()
-    .from(users)
-    .where(eq(users.id, idParam(c)));
-  if (!existing) throw notFound();
-  const saved = await saveUser(actor, existing, await jsonBody(c, userInputSchema));
+  const input = await jsonBody(c, userInputSchema);
+  const saved = await atomic(async () => {
+    const [existing] = await q()
+      .select()
+      .from(users)
+      .where(eq(users.id, idParam(c)))
+      .for("update");
+    if (!existing) throw notFound();
+    return saveUser(actor, existing, input);
+  });
   return c.json({ id: saved.id, message: `Saved ${saved.email}.` });
 });
 

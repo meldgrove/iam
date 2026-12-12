@@ -58,8 +58,7 @@ function SignInPage() {
         <Alert variant="destructive">
           <AlertTitle>No access</AlertTitle>
           <AlertDescription>
-            You signed in, but this app has no active user for you. Ask an admin to add your email address in
-            Admin › Users and roles, then sign in again.
+            Sign-in was refused. Ask an administrator to check the account mapping, active status and role.
           </AlertDescription>
         </Alert>
       ) : null}
@@ -75,8 +74,8 @@ function SignInPage() {
       {config && !config.oidcEnabled ? (
         <Alert>
           <AlertDescription>
-            Sign-in is not set up. Set OIDC_ISSUER, OIDC_CLIENT_ID and OIDC_CLIENT_SECRET (or KEYCLOAK_URL and
-            KEYCLOAK_REALM); see docs/authentication.md.
+            Sign-in is not set up. An operator must check the provider configuration and apply the reviewed
+            staff mapping.
           </AlertDescription>
         </Alert>
       ) : (

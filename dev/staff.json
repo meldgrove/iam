@@ -1,0 +1,13 @@
+{
+  "policy": {
+    "issuer": "http://localhost:8098/realms/iam",
+    "clientId": "iam",
+    "mode": "groups",
+    "maxAgeSeconds": 600
+  },
+  "bootstrap": {
+    "email": "admin@example.invalid",
+    "subject": "31a9ec6d-3576-456a-8fb2-8eb02e15fe53"
+  },
+  "links": []
+}

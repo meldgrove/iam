@@ -20,6 +20,8 @@ the database, and the sign-in settings.
 | `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` | The sign-in client ([authentication.md](authentication.md)). |
 | `OIDC_ISSUER` **or** `KEYCLOAK_URL` + `KEYCLOAK_REALM` | The sign-in provider. |
 
+Before sign-in, review and apply the [staff mapping](authentication.md#the-first-admin). Changes to the issuer, client or group rules also require a new review.
+
 ## Optional
 
 | Variable | Default | Meaning |
@@ -27,11 +29,10 @@ the database, and the sign-in settings.
 | `OIDC_PROVIDER_NAME` | `Keycloak` or `single sign-on` | Text of the sign-in button. |
 | `OIDC_SCOPES` | `openid email profile` | Add `groups` if the provider needs a scope for the group claim. |
 | `OIDC_SIGN_ALGO` | `RS256` | ID token signature algorithm. |
-| `OIDC_GROUPS_CLAIM` | `groups` | Claim with group names or paths. |
-| `OIDC_ADMIN_GROUPS`, `OIDC_APPROVER_GROUPS`, `OIDC_VIEWER_GROUPS` | empty | Comma-separated groups that grant a role at sign-in ([authentication.md](authentication.md)). |
-| `BOOTSTRAP_ADMIN_EMAILS` | empty | Verified addresses that may claim the first admin while no active admin exists. |
+| `OIDC_GROUPS_CLAIM` | `groups` | UserInfo claim with a list of group names or paths. |
+| `OIDC_ADMIN_GROUPS`, `OIDC_APPROVER_GROUPS`, `OIDC_VIEWER_GROUPS` | empty | For mapped users in groups mode. Set the admin group and any other role groups as comma-separated lists ([authentication.md](authentication.md)). |
 | `OIDC_AUTHORIZATION_ENDPOINT`, `OIDC_TOKEN_ENDPOINT`, `OIDC_USERINFO_ENDPOINT`, `OIDC_JWKS_ENDPOINT` | from discovery | Only for providers without a discovery document; they win over its values. With all four set, sign-in also works when the provider has none (sign-out then stays local). |
-| `SESSION_HOURS` | `12` | How long a sign-in lasts. Also the longest time a role removed at the sign-in provider still works ([authentication.md](authentication.md)). |
+| `SESSION_HOURS` | `12` | Session ceiling. The ID token and reviewed staff freshness limit also apply ([authentication.md](authentication.md)). |
 | `SECURE_HSTS_INCLUDE_SUBDOMAINS` | `1` | With an `https` `APP_URL`, HSTS covers subdomains too. |
 | `HEALTHCHECK_TOKEN` | empty | Shows details on `/-/readyz` for requests with `X-Health-Token`. |
 | `UPDATER_URL` | `http://updater:8080` | The `updater` service that the admins' update button and Admin › Settings › Updates talk to ([updates.md](updates.md)). Under `compose.yaml`, an empty value falls back to this default; empty switches the update button off only where the app reads its environment directly, such as `npm run dev` with `.env`. The `updater` service's own variables (`UPDATE_*`) are in updates.md. |
@@ -72,7 +73,7 @@ No longer read (Django version): `ALLOWED_HOSTS`, `TRUST_PROXY_HEADERS`,
 | Variable | Meaning |
 | --- | --- |
 | `NODE_ENV=development` | Development mode (`.env.example`). Without `ENCRYPTION_KEY`, a key is derived from the development secret; without `AUTH_SECRET`, a development secret is used. The image sets `NODE_ENV=production`. |
-| `DEV_LOGIN=1` | Sign in as any app user without a provider (`/login/dev`). Refused unless `NODE_ENV=development`. |
+| `DEV_LOGIN=1` | Sign in as any app user without a provider (`/login/dev`). Requires `NODE_ENV=development` and a database without a staff mapping. |
 
 ## Rotating the encryption key
 

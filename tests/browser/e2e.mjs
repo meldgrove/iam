@@ -1,11 +1,12 @@
 // End-to-end check against the development stack (compose.dev.yaml): signs in
 // through the real Keycloak, connects Keycloak and Mailpit in the admin
-// section, builds an access profile and a team, onboards and offboards a
+// section, builds an access profile and a team, onboards, changes and offboards a
 // person, and checks Keycloak and Mailpit directly. Needs the app on BASE_URL
 // (with its web app built) and a worker running.
 //
 //   node tests/browser/e2e.mjs
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
@@ -25,7 +26,7 @@ const WORK_EMAIL = `${LOGIN}@example.invalid`;
 
 fs.mkdirSync(OUTPUT_DIR, { recursive: true });
 
-async function keycloakAdmin(pathname) {
+async function keycloakAdmin(pathname, update) {
   const token = await fetch(`${KEYCLOAK_URL}/realms/master/protocol/openid-connect/token`, {
     method: "POST",
     body: new URLSearchParams({
@@ -36,9 +37,12 @@ async function keycloakAdmin(pathname) {
     }),
   }).then((r) => r.json());
   const response = await fetch(`${KEYCLOAK_URL}/admin/realms/iam${pathname}`, {
-    headers: { Authorization: `Bearer ${token.access_token}` },
+    method: update ? "PUT" : "GET",
+    headers: { Authorization: `Bearer ${token.access_token}`, "content-type": "application/json" },
+    body: update ? JSON.stringify(update) : undefined,
   });
-  return response.json();
+  assert.equal(response.ok, true, `Keycloak admin request returned ${response.status}`);
+  return response.status === 204 ? null : response.json();
 }
 
 async function shot(page, name) {
@@ -91,7 +95,7 @@ try {
   await page.waitForURL(/\/login/);
   await shot(page, "01-login");
   await page.getByRole("link", { name: "Sign in with Keycloak" }).click();
-  await page.waitForURL(/localhost:8098/);
+  await page.waitForURL((url) => url.origin === new URL(KEYCLOAK_URL).origin);
   await page.fill("#username", "admin");
   await page.fill("#password", "admin");
   await page.click("#kc-login");
@@ -188,7 +192,64 @@ try {
   await page.getByRole("heading", { name: new RegExp(`Grace Hopper ${RUN}`) }).waitFor();
   await shot(page, "04-person");
 
-  // Offboard: the account is disabled and loses its managed groups.
+  // Compare a deliberate discrepancy in the test realm, then restore it.
+  // The comparison must observe the account without re-enabling it.
+  const connectionId = new URL(keycloakUrl).pathname.split("/").pop();
+  const personId = Number(new URL(personUrl).pathname.split("/").pop());
+  async function compare(status) {
+    await page.goto(keycloakUrl);
+    const result = await toastAfter(page, page.getByRole("button", { name: "Compare accounts now" }));
+    assert.equal(result.type, "success", result.text);
+    const response = await page.request.get(`${BASE_URL}/api/v1/connections/${connectionId}`);
+    assert.equal(response.ok(), true);
+    const { accounts, syncRuns } = await response.json();
+    assert.equal(accounts.find((account) => account.person?.id === personId)?.status, status);
+    assert.equal(syncRuns[0].status, "succeeded");
+    return syncRuns[0].summary;
+  }
+  await keycloakAdmin(`/users/${user.id}`, { enabled: false });
+  try {
+    assert.match(await compare("disabled"), /missing access: [1-9]/);
+    assert.equal((await keycloakAdmin(`/users/${user.id}`)).enabled, false);
+  } finally {
+    await keycloakAdmin(`/users/${user.id}`, { enabled: true });
+  }
+  assert.doesNotMatch(await compare("active"), /missing access:/);
+  console.log("Account comparison detected and cleared missing access");
+  await page.goto(personUrl);
+
+  // Remove only the team grant. The provisioner must keep the profile grants
+  // on the same account and the comparison must see the new membership.
+  await page.getByRole("link", { name: "Edit", exact: true }).click();
+  await page.getByLabel("Team").selectOption({ label: "None" });
+  await page.getByRole("button", { name: "Save" }).click();
+  await page.waitForURL(personUrl);
+  await page.getByRole("button", { name: "Apply access" }).click();
+  await waitForWorkflow(page, "Completed");
+  groups = (await keycloakAdmin(`/users/${user.id}/groups`)).map((g) => g.path).sort();
+  assert.deepEqual(groups, ["/apps/chat", "/apps/wiki"]);
+  console.log("Changed team, retained profile grants on the original account");
+  await page.goto(personUrl);
+
+  // Give the newly provisioned test account a Keycloak session. An account
+  // in the directory alone never grants access to the IAM staff console.
+  const password = randomUUID();
+  await keycloakAdmin(`/users/${user.id}/reset-password`, {
+    type: "password",
+    value: password,
+    temporary: false,
+  });
+  const employee = await browser.newPage();
+  await employee.goto(`${BASE_URL}/oidc/authenticate/`);
+  await employee.fill("#username", LOGIN);
+  await employee.fill("#password", password);
+  await employee.click("#kc-login");
+  await employee.waitForURL(`${BASE_URL}/login?error=denied`);
+  assert.equal((await employee.request.get(`${BASE_URL}/api/v1/me`)).status(), 401);
+  assert.ok((await keycloakAdmin(`/users/${user.id}/sessions`)).length > 0);
+  console.log("New account authenticated at Keycloak and was denied access to IAM");
+
+  // Offboard: the account is disabled and loses its managed groups and sessions.
   await page.getByRole("button", { name: "Start offboarding" }).click();
   await page.getByRole("alertdialog").getByRole("button", { name: "Start offboarding" }).click();
   await waitForWorkflow(page, "Completed");
@@ -196,12 +257,12 @@ try {
   assert.equal(user.enabled, false);
   groups = await keycloakAdmin(`/users/${user.id}/groups`);
   assert.deepEqual(groups, []);
-  console.log("Offboarding completed: Keycloak user disabled, managed groups removed");
+  assert.deepEqual(await keycloakAdmin(`/users/${user.id}/sessions`), []);
+  await employee.close();
+  console.log("Offboarding completed: Keycloak user disabled, managed groups and sessions removed");
 
   // The account comparison finds the account and reports no unexpected access.
-  await page.goto(keycloakUrl);
-  const compared = await toastAfter(page, page.getByRole("button", { name: "Compare accounts now" }));
-  assert.equal(compared.type, "success", compared.text);
+  assert.doesNotMatch(await compare("disabled"), /unexpected access:/);
   await shot(page, "05-connection-after-compare");
 
   await page.goto(`${BASE_URL}/audit`);
