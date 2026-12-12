@@ -22,6 +22,13 @@ and image digest. Neither changes automatic updates. An unavailable build
 or unsupported host cannot be selected. Keep automation off if required.
 Never downgrade a migrated database.
 
+Set `UPDATER_VERSION` in the Compose environment to select the updater
+image tag. Both Compose files keep the previous default (`0.2`) when
+unset. That default alone does not guarantee support for one-time builds.
+Keep installs off until the updater and the Linux host setup both verify
+the selected digest. Run the host setup again from the selected updater
+image. A platform hook that follows a tag cannot install one-time builds.
+
 On older installations, switch
 Preview to Stable and disable external hooks that follow development
 images. The old `preview` tag stays frozen. Before changing versions,

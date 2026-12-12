@@ -114,7 +114,7 @@ services:
   # IAM_VERSION points to a new image: the tag decides what installs. Never
   # publish its port.
   updater:
-    image: ghcr.io/meldgrove/updater:0.2
+    image: ghcr.io/meldgrove/updater:${UPDATER_VERSION:-0.2}
     pull_policy: always
     restart: unless-stopped
     mem_limit: 64m
