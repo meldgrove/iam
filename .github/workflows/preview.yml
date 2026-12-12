@@ -1,8 +1,6 @@
-# Publishes each commit on main that passed CI as a preview
-# (X.Y.Z-preview.N and the tag preview), for installations on the Preview
-# update channel. The jobs are the release workflow that every Meldgrove
-# repository shares (https://github.com/meldgrove/.github#previews); this
-# file holds the trigger and this repository's values, as release.yml does.
+# Publish CI-tested commits as X.Y.Z-main.N for one-time manual installs.
+# Keep the existing workflow name and concurrency group across the change.
+# The shared workflow leaves the old preview tag frozen.
 
 name: Preview
 
@@ -19,21 +17,21 @@ jobs:
   preview:
     # Pushes to main only; CI also runs for pull requests.
     if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'
-    # One preview at a time; each publishes the newest commit that passed CI.
+    # One build at a time. Each publishes the newest commit that passed CI.
     # On the job, not the workflow: a failed CI run, which skips the job,
-    # must not replace a waiting preview.
+    # must not replace a waiting build.
     concurrency:
       group: preview
       cancel-in-progress: false
     permissions:
       actions: read # find the CI run of the commit
-      contents: write # requested by the shared jobs; a preview pushes nothing
+      contents: write # requested by the shared jobs; a development build pushes no Git tag
       pull-requests: read
       packages: write # push the image
       id-token: write # sign the attestation
       attestations: write
       artifact-metadata: write
-    uses: meldgrove/.github/.github/workflows/release.yml@be24d5a706d2e266492e3e910a23cde3d04aef36 # v1.2.1
+    uses: meldgrove/.github/.github/workflows/release.yml@b8fafd1800cfde0134444b8dbaeb9974ea06221b
     with:
       preview: true
       revision: ${{ github.event.workflow_run.head_sha }}

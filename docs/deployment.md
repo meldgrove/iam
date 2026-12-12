@@ -354,11 +354,10 @@ Database migrations run automatically in `migrate`.
 Versions 0.1 and 0.2 of IAM were a Django app; 0.3 is the same app in
 TypeScript (Node.js), with the same database, the same connections and the
 same sign-in client. Its release is marked as needing upgrade steps, so
-automatic updates on Stable do not install it; on Preview, its previews
-install like any other.
+automatic updates on Stable do not install it.
 
-The updater installs images, not files: a server it moves to 0.3 (a preview,
-or the update button) keeps the Django `compose.yaml`. The image runs that
+The updater installs images. Upgrading to 0.3 from the update button keeps
+the Django `compose.yaml`. The image runs that
 file's commands and health checks too, so the installation works with the
 `.env` of 0.2 (step 3). Replace the file afterwards (step 2): only the new
 one passes the settings that 0.3 adds (`APP_URL`, `AUTH_SECRET`,

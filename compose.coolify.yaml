@@ -4,7 +4,7 @@
 # Keep it in step with compose.yaml. It differs only in three points: `web`
 # publishes no port, only `expose:` 8000 (Coolify's proxy reaches it over the Docker network; assign
 # the domain to `web`, port 8000), every deploy pulls the images again (the tag
-# in IAM_VERSION moves: a series such as 0.1, latest or preview), and
+# in IAM_VERSION moves: a series such as 0.1, or latest), and
 # `updater` calls Coolify's deploy link.
 #
 # PostgreSQL is its own Coolify resource; set DATABASE_URL to its internal URL.
