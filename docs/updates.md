@@ -1,9 +1,9 @@
 # Updates
 
 Each release publishes the production image `ghcr.io/meldgrove/iam` under its
-version, its series and `latest` (see [releases](releases.md)). Each change on `main`
-whose checks pass publishes a preview such as `0.2.1-preview.3` under its version and
-`preview`.
+version, its series and `latest` (see [releases](releases.md)). After CI passes, development
+images get a version such as `0.3.1-main.3` for one-time manual installation.
+Release candidates use `-rc.N`.
 
 The `updater` service in `compose.yaml` checks for new versions once an hour, shows them
 to admins in the app, and installs them through a request in its volume `updater`
@@ -12,18 +12,16 @@ replaces web and worker. It is
 [Meldgrove Updater](https://github.com/meldgrove/updater), the same for every Meldgrove
 app. Until it is [switched on](#switch-it-on), it only checks.
 
-## Channels
+## Automatic updates
 
-| Channel | Offers | Installs automatically |
-| --- | --- | --- |
-| **Stable** (default) | releases | a release of the installed series, three days after it came out |
-| **Preview** | every change on `main` as soon as its checks pass, and every release | within the hour |
+Keep automatic updates on **Stable**. On older installations, switch
+Preview to Stable and disable external hooks that follow development
+images. The old `preview` tag stays frozen. Before changing versions,
+check the upgrade steps and database compatibility. Do not downgrade
+a migrated database.
 
-Admins choose the channel in Admin › Settings › Updates. Preview brings new features
-first, and now and then a new bug; previews have no release notes. Switching from
-Preview back to Stable installs nothing and never goes back to an older version: the
-app keeps the preview until a release is newer, since a database that a newer version
-migrated may not work with an older one.
+Stable installs releases in the current series after three days by default.
+Admins can check the settings in Admin › Settings › Updates.
 
 A release that operators must act on starts a new series (0.1 → 0.2; from 1.0.0,
 1 → 2). Stable shows it as needing upgrade steps and never installs it on its own:
@@ -55,7 +53,7 @@ the app itself; it only leaves connected apps unchanged.
 A release installs three days after it came out, so that a faulty release can be
 replaced before it reaches the deployment. `UPDATE_COOLDOWN` changes the time: `0`
 installs within the hour, `7d` waits a week. Security fixes wait as well; install them
-at once with the update button. Previews do not wait.
+at once with the update button.
 
 The server replaces web and worker while it deploys. `UPDATE_WINDOW`, such
 as `02:00-05:00` in the time zone `TZ` (default UTC), keeps automatic installs out of

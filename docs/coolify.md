@@ -19,7 +19,7 @@ server.
 4. Set the environment variables from the table in
    [deployment.md](deployment.md#setup), step 3, with `DATABASE_URL` set to
    the PostgreSQL resource's internal URL and `IAM_VERSION` to a release
-   series such as `0.3`, or `preview` (see
+   series such as `0.3` (see
    [Automatic updates](#automatic-updates)). `UPDATER_TOKEN` is
    recommended ([below](#protect-the-update-service)).
 5. Deploy. Sign in, then continue with the
@@ -84,7 +84,7 @@ the app:
 | --- | --- |
 | `0.1` | every 0.1.x release, never 0.2.0 |
 | `latest` | every release, also one whose notes list upgrade steps, before anyone took them |
-| `preview` | every preview and release: the unstable channel |
+| `preview` | frozen legacy tag. Check compatibility before moving to a release series |
 | `0.1.0` | nothing |
 
 When the tag points to a new image, the updater calls the deploy link (after the
