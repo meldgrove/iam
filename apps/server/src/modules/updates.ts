@@ -67,7 +67,7 @@ router.post("/admin/updates/install", async (c) => {
   return answer(c, response);
 });
 
-const CHANNEL_LABELS = { stable: "Stable", preview: "Preview" } as const;
+const CHANNEL_LABELS = { stable: "Stable" } as const;
 
 router.post("/admin/updates/channel", async (c) => {
   const user = requireRole(c, "admin");
