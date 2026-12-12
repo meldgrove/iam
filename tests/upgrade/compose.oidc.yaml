@@ -1,18 +1,27 @@
 # The sign-in provider of the upgrade test: only its discovery document, at
-# http://sso.example.invalid:8080/realms/iam, served by Node.js of the image under test.
+# https://sso.example.invalid:8080/realms/iam, served by Node.js of the image under test.
 services:
+  web:
+    volumes:
+      - ./issuer.crt:/issuer.crt:ro
+    environment:
+      NODE_EXTRA_CA_CERTS: /issuer.crt
   oidc:
     image: ghcr.io/meldgrove/iam:0.0.0-upgrade-test
+    volumes:
+      - ./issuer.crt:/issuer.crt:ro
+      - ./issuer.key:/issuer.key:ro
     networks:
       default:
         aliases: [sso.example.invalid]
     entrypoint: ["node", "-e"]
     command:
       - |
-        const issuer = "http://sso.example.invalid:8080/realms/iam";
+        const issuer = "https://sso.example.invalid:8080/realms/iam";
         const endpoint = (name) => issuer + "/protocol/openid-connect/" + name;
-        require("node:http")
-          .createServer((request, response) => {
+        const { readFileSync } = require("node:fs");
+        require("node:https")
+          .createServer({ key: readFileSync("/issuer.key"), cert: readFileSync("/issuer.crt") }, (request, response) => {
             response.setHeader("content-type", "application/json");
             response.end(
               JSON.stringify({
