@@ -14,7 +14,15 @@ app. Until it is [switched on](#switch-it-on), it only checks.
 
 ## Automatic updates
 
-Keep automatic updates on **Stable**. On older installations, switch
+Only **Stable** supports automatic installation. With a compatible updater
+and a refreshed host setup, administrators can confirm a single **Unstable**
+release candidate or the checked build of the current **main** commit.
+Both may contain untested features. The confirmation pins the version
+and image digest. Neither changes automatic updates. An unavailable build
+or unsupported host cannot be selected. Keep automation off if required.
+Never downgrade a migrated database.
+
+On older installations, switch
 Preview to Stable and disable external hooks that follow development
 images. The old `preview` tag stays frozen. Before changing versions,
 check the upgrade steps and database compatibility. Do not downgrade
@@ -83,7 +91,7 @@ it before you run it. The script installs a systemd unit that waits for the upda
 requests. For each installation it writes the exact version into `IAM_VERSION` in
 `.env` (`0.1` becomes `0.1.3`, for example), pulls the image, and runs
 `docker compose up --wait`, migrations first. When the app does not become healthy, it
-restores `.env` and starts the version before. The channel is chosen in the app.
+restores `.env` and starts the version before. Only Stable updates automatically.
 `journalctl -u meldgrove-updater-iam` shows each installation.
 
 It installs images, not files: when a release changes `compose.yaml`, its upgrade
@@ -107,7 +115,7 @@ app, not only the new updater; the last command replaces the host setup.
 
 ## Protect the update service
 
-The updater's API installs versions and switches the channel. Without a token, it
+The updater’s API installs versions and selects Stable. Without a token, it
 takes these requests from anything on the app's Docker network. With `UPDATER_TOKEN`
 in `.env`, `compose.yaml` gives the same value to the app and to the updater
 (`API_TOKEN`): the app sends it with each request, and the updater refuses requests

@@ -27,7 +27,7 @@ const ROUTES: [string, string, unknown][] = [
   ["GET", "/api/v1/admin/updates", undefined],
   ["POST", "/api/v1/admin/updates/check", {}],
   ["POST", "/api/v1/admin/updates/install", { version: "0.2.1" }],
-  ["POST", "/api/v1/admin/updates/channel", { channel: "preview" }],
+  ["POST", "/api/v1/admin/updates/channel", { channel: "stable" }],
 ];
 
 let updater: FakeUpdater;
@@ -122,30 +122,32 @@ describe("updates API", () => {
     expect(updater.calls).toEqual([]);
   });
 
-  it.each([["0.2.1"], ["10.20.30-preview.3"], ["sha256:0123456789ab"]])(
-    "passes the version %s on and audits",
-    async (version) => {
-      const installing = updaterStatus({
-        installing: { version, startedAt: "2026-11-19T09:00:00Z", manual: true, stage: "requested" },
-      });
-      updater.respond(() => ({ status: 202, body: installing }));
-      const response = await request("POST", "/api/v1/admin/updates/install", {
-        user: admin,
-        body: { version },
-      });
-      expect(response.status).toBe(202);
-      expect(response.headers.get("x-request-id")).toBeTruthy();
-      expect(response.body.updater).toEqual(installing);
-      expect(updater.calls).toEqual([
-        { method: "POST", path: "/v1/install", body: { version }, authorization: `Bearer ${TOKEN}` },
-      ]);
-      const [event, ...others] = await auditOf("updates.install");
-      expect(others).toEqual([]);
-      expect(event!.actorId).toBe(admin.id);
-      expect(event!.details).toEqual({ version });
-      expect(event!.summary).toBe(`Requested the installation of Meldgrove IAM ${version}`);
-    },
-  );
+  it.each([
+    { version: "0.2.1" },
+    { version: "10.20.30-main.3", source: "main", digest: "sha256:" + "a".repeat(64) },
+    { version: "10.20.30-rc.3", source: "unstable", digest: "sha256:" + "b".repeat(64) },
+  ])("passes the version %s on and audits", async (offer) => {
+    const { version } = offer;
+    const installing = updaterStatus({
+      installing: { version, startedAt: "2026-11-19T09:00:00Z", manual: true, stage: "requested" },
+    });
+    updater.respond(() => ({ status: 202, body: installing }));
+    const response = await request("POST", "/api/v1/admin/updates/install", {
+      user: admin,
+      body: offer,
+    });
+    expect(response.status).toBe(202);
+    expect(response.headers.get("x-request-id")).toBeTruthy();
+    expect(response.body.updater).toEqual(installing);
+    expect(updater.calls).toEqual([
+      { method: "POST", path: "/v1/install", body: offer, authorization: `Bearer ${TOKEN}` },
+    ]);
+    const [event, ...others] = await auditOf("updates.install");
+    expect(others).toEqual([]);
+    expect(event!.actorId).toBe(admin.id);
+    expect(event!.details).toEqual({ version });
+    expect(event!.summary).toBe(`Requested the installation of Meldgrove IAM ${version}`);
+  });
 
   it("installs only versions, and audits only what the updater took", async () => {
     // The shared handler checks the version; the Django version answered 400 too.
@@ -171,34 +173,35 @@ describe("updates API", () => {
   });
 
   it("switches the channel and audits it", async () => {
-    updater.respond(() => ({ body: updaterStatus({ channel: "preview", cooldown: null }) }));
+    updater.respond(() => ({ body: updaterStatus({ channel: "stable", cooldown: null }) }));
     const response = await request("POST", "/api/v1/admin/updates/channel", {
       user: admin,
-      body: { channel: "preview" },
+      body: { channel: "stable" },
     });
     expect(response.status).toBe(200);
     expect(response.headers.get("x-request-id")).toBeTruthy();
-    expect(response.body.updater.channel).toBe("preview");
+    expect(response.body.updater.channel).toBe("stable");
     expect(updater.calls).toEqual([
-      { method: "POST", path: "/v1/channel", body: { channel: "preview" }, authorization: `Bearer ${TOKEN}` },
+      { method: "POST", path: "/v1/channel", body: { channel: "stable" }, authorization: `Bearer ${TOKEN}` },
     ]);
     const [event, ...others] = await auditOf("updates.channel");
     expect(others).toEqual([]);
-    expect(event!.details).toEqual({ channel: "preview" });
-    expect(event!.summary).toBe("Switched the update channel to Preview");
+    expect(event!.details).toEqual({ channel: "stable" });
+    expect(event!.summary).toBe("Switched the update channel to Stable");
   });
 
   it("counts a channel as switched only when the status names it", async () => {
-    // The updater answered, but its status still names the old channel.
+    // An older updater may still report Preview.
+    updater.respond(() => ({ body: updaterStatus({ channel: "preview", cooldown: null }) }));
     const response = await request("POST", "/api/v1/admin/updates/channel", {
       user: admin,
-      body: { channel: "preview" },
+      body: { channel: "stable" },
     });
     expect(response.status).toBe(409);
     expect(response.headers.get("cache-control")).toBe("no-store");
     expect(response.headers.get("x-request-id")).toBeTruthy();
     expect(response.body.error).toBe("The update service did not switch the channel.");
-    expect(response.body.updater.channel).toBe("stable");
+    expect(response.body.updater.channel).toBe("preview");
     expect(await auditOf("updates.channel")).toEqual([]);
   });
 
@@ -215,7 +218,7 @@ describe("updates API", () => {
       body: "channel=preview",
     });
     expect(form.status).toBe(400);
-    for (const channel of ["", "beta", "Preview", null, ["preview"]]) {
+    for (const channel of ["", "preview", "beta", "Preview", null, ["stable"]]) {
       const response = await request("POST", "/api/v1/admin/updates/channel", {
         user: admin,
         body: { channel },
@@ -230,7 +233,7 @@ describe("updates API", () => {
     );
     const response = await request("POST", "/api/v1/admin/updates/channel", {
       user: admin,
-      body: { channel: "preview" },
+      body: { channel: "stable" },
     });
     expect(response.status).toBe(409);
     expect(response.body.error).toBe(locked);
