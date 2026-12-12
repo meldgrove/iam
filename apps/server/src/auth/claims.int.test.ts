@@ -1,139 +1,342 @@
-import { asc, eq, sql } from "drizzle-orm";
-import { beforeEach, describe, expect, it } from "vitest";
+import { eq } from "drizzle-orm";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { startWorkflow } from "../engine/lifecycle";
+import { makePerson } from "../test/fixtures";
+import { runStaff } from "../cli/staff";
 import { overrideConfigForTests, resetConfigForTests } from "../config";
-import { getDb, getPool } from "../db/client";
-import { auditEvents, users } from "../db/schema";
-import { createUser, eventually, resetDatabase } from "../test/helpers";
-import { claims } from "../test/fake-provider";
-import { SignInRefused, userForClaims } from "./claims";
+import { getDb } from "../db/client";
+import { auditEvents, sessions, staffRevisions, users } from "../db/schema";
+import { createUser, request, resetDatabase, testApp } from "../test/helpers";
+import {
+  claims,
+  DISCOVERY,
+  ISSUER,
+  setCookie,
+  signIn,
+  useFakeProvider,
+  type FakeProvider,
+} from "../test/fake-provider";
+import { resetDiscoveryCache } from "./oidc";
+import { userForClaims } from "./claims";
 
-/**
- * Port of tests/test_auth.py: which app user a sign-in's verified claims
- * sign in as (OIDCBackend's filter_users_by_claims, create_user and
- * update_user).
- */
+const policy = { issuer: ISSUER, clientId: "iam", mode: "local", maxAgeSeconds: 120 };
+const bootstrap = { email: "ada@example.invalid", subject: "subject-1" };
+const initial = { policy, bootstrap, links: [] };
+const groups = { ...initial, policy: { ...policy, mode: "groups" } };
+const me = (session: string | undefined) =>
+  request("GET", "/api/v1/me", { headers: { cookie: "iam_session=" + session } });
 
-async function userById(id: number) {
-  const [user] = await getDb().select().from(users).where(eq(users.id, id));
-  return user!;
+async function staff(args: string[], body?: unknown, exit = 0) {
+  let out = "",
+    error = "";
+  const result = await runStaff(args, {
+    readStdin: async () => JSON.stringify(body),
+    out: (chunk) => {
+      out += chunk;
+    },
+    err: (chunk) => {
+      error += chunk;
+    },
+  });
+  expect(result, error).toBe(exit);
+  return out ? JSON.parse(out) : null;
 }
+async function apply(input: unknown) {
+  const { review } = await staff(["plan"], input);
+  return staff(["apply", "--review", review], input);
+}
+const mapping = (userId: number, subject = "subject-1") => ({ policy, links: [{ userId, subject }] });
 
-const signedInEvents = () =>
-  getDb()
-    .select()
-    .from(auditEvents)
-    .where(eq(auditEvents.action, "user.signed_in"))
-    .orderBy(asc(auditEvents.id));
-
-describe("users for sign-in claims", () => {
+describe("reviewed staff identities", () => {
+  let provider: FakeProvider;
+  let restore: () => void;
+  beforeAll(() => {
+    ({ provider, restore } = useFakeProvider());
+  });
+  afterAll(() => restore());
   beforeEach(async () => {
     await resetDatabase();
     resetConfigForTests();
-  });
-
-  it("matches an existing user by subject, or else by verified email", async () => {
-    const invited = await createUser("approver", "ada@example.invalid");
-    expect(await userForClaims(claims({ email_verified: false }))).toBeNull();
-    expect((await userById(invited.id)).oidcSubject).toBeNull();
-
-    expect((await userForClaims(claims({ name: "Ada Lovelace" })))?.id).toBe(invited.id);
-    const bound = await userById(invited.id);
-    expect(bound.oidcSubject).toBe("subject-1");
-    expect(bound.displayName).toBe("Ada Lovelace");
-
-    // Bound: the subject decides, whatever the address.
-    expect((await userForClaims(claims({ email: "other@example.invalid" })))?.id).toBe(invited.id);
-  });
-
-  it("checks the identity again when the first sign-in commits", async () => {
-    const invited = await createUser("approver", "ada@example.invalid");
-    // Another sign-in binds subject-1 and holds the row until it commits.
-    const other = await getPool().connect();
-    try {
-      await other.query("begin");
-      await other.query("update iam_user set oidc_subject = 'subject-1' where id = $1", [invited.id]);
-      // This sign-in still matches the user without a subject, then waits for the row.
-      const signingIn = userForClaims(claims({ sub: "subject-2" }));
-      signingIn.catch(() => undefined);
-      await eventually(async () => {
-        const rows = await getDb().execute(
-          sql`select 1 from pg_stat_activity where wait_event_type = 'Lock' and datname = current_database()`,
-        );
-        return rows.rows.length > 0 ? true : undefined;
-      }, 5_000);
-      await other.query("commit");
-      await expect(signingIn).rejects.toThrow(SignInRefused);
-      await expect(signingIn).rejects.toThrow(/identity changed/);
-    } finally {
-      other.release();
-    }
-    expect((await userById(invited.id)).oidcSubject).toBe("subject-1");
-  });
-
-  it("creates no user for unknown people", async () => {
-    expect(await userForClaims(claims())).toBeNull();
-    expect(await getDb().select().from(users)).toEqual([]);
-  });
-
-  it("makes a bootstrap admin only while no admin exists", async () => {
-    overrideConfigForTests({ bootstrapAdminEmails: ["ada@example.invalid"] });
-    expect(await userForClaims(claims({ email_verified: false }))).toBeNull();
-    const user = (await userForClaims(claims()))!;
-    expect(user.role).toBe("admin");
-    expect(user.roleSource).toBe("local");
-    overrideConfigForTests({ bootstrapAdminEmails: ["ada@example.invalid", "eve@example.invalid"] });
-    expect(await userForClaims(claims({ sub: "s2", email: "eve@example.invalid" }))).toBeNull();
-    expect(await getDb().select().from(users)).toHaveLength(1);
-  });
-
-  it("grants and revokes roles by group claims", async () => {
-    overrideConfigForTests({ adminGroups: ["/iam/admins"], viewerGroups: ["iam-viewers"] });
-    const user = (await userForClaims(claims({ groups: ["/staff", "/iam/admins"] })))!;
-    expect(user.role).toBe("admin");
-    expect(user.roleSource).toBe("provider");
-    expect((await userForClaims(claims({ groups: ["/iam-viewers"] })))?.role).toBe("viewer");
-    expect((await userForClaims(claims({ groups: ["iam-viewers"] })))?.role).toBe("viewer");
-    expect(await userForClaims(claims({ groups: [] }))).toBeNull();
-    expect((await userById(user.id)).isActive).toBe(false);
-  });
-
-  it("creates one user for simultaneous first sign-ins", async () => {
-    overrideConfigForTests({ adminGroups: ["/iam/admins"] });
-    // Open the connections first, so the sign-ins run side by side.
-    await Promise.all(Array.from({ length: 8 }, () => getPool().query("select pg_sleep(0.05)")));
-    const signedIn = await Promise.all(
-      Array.from({ length: 8 }, () => userForClaims(claims({ groups: ["/iam/admins"] }))),
-    );
-    const ids = new Set(signedIn.map((user) => user?.id));
-    expect(ids.size).toBe(1);
-    expect([...ids][0]).toBeTypeOf("number");
-    expect(await getDb().$count(users)).toBe(1);
-  });
-
-  it("leaves local roles to the app", async () => {
-    overrideConfigForTests({ adminGroups: ["admins"] });
-    const user = await createUser("approver", "ada@example.invalid");
-    expect((await userForClaims(claims({ groups: [] })))?.id).toBe(user.id);
-    const kept = await userById(user.id);
-    expect(kept.isActive).toBe(true);
-    expect(kept.role).toBe("approver");
-  });
-
-  it("audits role changes from group claims", async () => {
+    resetDiscoveryCache();
+    provider.discovery = DISCOVERY;
+    provider.userInfo = claims();
+    provider.idToken = {};
     overrideConfigForTests({ adminGroups: ["/iam/admins"], viewerGroups: ["/iam/viewers"] });
-    const user = (await userForClaims(claims({ groups: ["/iam/viewers"] })))!;
-    await userForClaims(claims({ groups: ["/iam/admins"] }));
-    const [promoted, ...others] = await signedInEvents();
-    expect(others).toEqual([]);
-    expect(promoted!.details.role).toEqual(["viewer", "admin"]);
+  });
 
-    await userForClaims(claims({ groups: [] }));
-    const turnedOff = (await signedInEvents()).at(-1)!;
-    expect(turnedOff.details.is_active).toEqual([true, false]);
-    expect(JSON.stringify(turnedOff.details)).not.toContain("subject-1");
-    expect((await userById(user.id)).isActive).toBe(false);
+  it("starts locked, previews without writes, then requires the exact reviewed bootstrap", async () => {
+    expect((await request("GET", "/api/v1/auth-config")).body.oidcEnabled).toBe(false);
+    expect((await testApp().request("/oidc/authenticate/")).headers.get("location")).toBe(
+      "/login?error=unavailable",
+    );
+    const { review } = await staff(["plan"], initial);
+    expect(await getDb().$count(users)).toBe(0);
+    await staff(
+      ["apply", "--review", review],
+      { ...initial, bootstrap: { ...bootstrap, subject: "another" } },
+      1,
+    );
+    expect(await getDb().$count(staffRevisions)).toBe(0);
+    await staff(["apply", "--review", review], initial);
+    const { session } = await signIn(provider);
+    expect((await me(session)).body).toMatchObject({ role: "admin", email: bootstrap.email });
+    await staff(["plan"], initial, 1);
+    expect((await staff(["status"])).people).toEqual([expect.objectContaining({ id: 1, linked: true })]);
+  });
 
-    await userForClaims(claims({ groups: [] })); // signing in again changes nothing
-    expect(await signedInEvents()).toHaveLength(2);
+  it("denies a verified recycled address and an unassigned group administrator, even on concurrent callbacks", async () => {
+    await apply(groups);
+    provider.userInfo = claims({ sub: "another", groups: ["/iam/admins"] });
+    provider.idToken = { claims: { sub: "another" } };
+    const attempts = await Promise.all([signIn(provider), signIn(provider)]);
+    expect(attempts.map((a) => a.session)).toEqual([undefined, undefined]);
+    expect(await getDb().$count(users)).toBe(1);
+    expect(await getDb().$count(sessions)).toBe(0);
+  });
+
+  it("ignores an email change, takes local roles only from an assignment and revokes sessions on edits", async () => {
+    const admin = await createUser("admin");
+    const other = await createUser("viewer", bootstrap.email);
+    await staff(["plan"], mapping(admin.id), 1);
+    await apply({ ...mapping(admin.id), unassigned: [other.id] });
+    const { session: adminSession } = await signIn(provider);
+    expect((await me(adminSession)).body.email).toBe(admin.email);
+    const linked = { policy, links: [...mapping(admin.id).links, { userId: other.id, subject: "viewer" }] };
+    await apply(linked);
+    expect((await me(adminSession)).status).toBe(401);
+    const { session } = await signIn(provider);
+    provider.userInfo = claims({ sub: "viewer", groups: ["/iam/admins"] });
+    provider.idToken = { claims: { sub: "viewer" } };
+    const viewer = (await signIn(provider)).session;
+    expect((await me(viewer)).body.role).toBe("viewer");
+    const update = await request("PUT", "/api/v1/users/" + other.id, {
+      headers: { cookie: "iam_session=" + session },
+      body: { email: other.email, displayName: "", isActive: true, personId: null, role: "approver" },
+    });
+    expect(update.status).toBe(200);
+    expect((await me(viewer)).status).toBe(401);
+    expect((await me((await signIn(provider)).session)).body.role).toBe("approver");
+  });
+
+  it("uses the mapped user ID for offboarding and ends all its sessions", async () => {
+    const person = await makePerson({ status: "active" });
+    const admin = await createUser("admin");
+    const viewer = await createUser("viewer", bootstrap.email, { personId: person.id });
+    await apply({ policy, links: [...mapping(viewer.id).links, { userId: admin.id, subject: "admin" }] });
+    const { session } = await signIn(provider);
+    expect((await me(session)).body.id).toBe(viewer.id);
+    await startWorkflow(person.id, "offboarding", { actor: admin });
+    expect((await me(session)).status).toBe(401);
+    expect((await signIn(provider)).session).toBeUndefined();
+    expect((await staff(["status"])).people[1]).toMatchObject({ active: false, personId: person.id });
+  });
+
+  it("rejects manual override of provider roles and never forwards an old token to a replacement provider", async () => {
+    const admin = await createUser("admin");
+    const viewer = await createUser("viewer");
+    await apply({
+      policy: groups.policy,
+      links: [...mapping(admin.id).links, { userId: viewer.id, subject: "viewer" }],
+    });
+    provider.userInfo = claims({ groups: ["/iam/admins"] });
+    const { session } = await signIn(provider);
+    const headers = { cookie: "iam_session=" + session };
+    const update = await request("PUT", "/api/v1/users/" + viewer.id, {
+      headers,
+      body: { email: viewer.email, displayName: "", isActive: true, personId: null, role: "admin" },
+    });
+    expect(update.status).toBe(409);
+    expect(update.text).toContain("directory_role");
+    overrideConfigForTests({ oidcIssuerConfigured: ISSUER + "/next" });
+    const logout = await request("POST", "/api/v1/auth/logout", { headers });
+    expect(logout.body.redirect).toBe("http://localhost:8000/login/");
+    expect(await getDb().$count(sessions)).toBe(0);
+  });
+
+  it("revokes existing sessions after a role change, removed or malformed groups and refuses local fallback", async () => {
+    await apply(groups);
+    provider.userInfo = claims({ groups: ["/iam/admins"] });
+    const { session } = await signIn(provider);
+    expect((await me(session)).body.role).toBe("admin");
+    provider.userInfo = claims({ groups: ["/iam/viewers"] });
+    const { session: viewer } = await signIn(provider);
+    expect((await me(viewer)).body.role).toBe("viewer");
+    expect((await me(session)).status).toBe(401);
+    expect(await getDb().$count(auditEvents, eq(auditEvents.action, "user.signed_in"))).toBe(1);
+    provider.userInfo = claims({ groups: [] });
+    expect((await signIn(provider)).session).toBeUndefined();
+    expect((await me(viewer)).status).toBe(401);
+    provider.userInfo = claims({ groups: ["/iam/admins", 42] });
+    expect((await signIn(provider)).session).toBeUndefined();
+    await staff(["plan"], mapping(1), 1);
+    await apply({ policy, links: [{ userId: 1, subject: bootstrap.subject, role: "admin" }] });
+    expect((await signIn(provider)).session).toBeTruthy();
+  });
+
+  it("bounds recovery after a directory outage and requires a fresh ID token and UserInfo", async () => {
+    await apply(groups);
+    const now = Math.floor(Date.now() / 1000);
+    provider.userInfo = claims({ groups: ["/iam/admins"], iat: now + 1000, exp: now + 1000 });
+    provider.idToken = { claims: { iat: now - 110 } };
+    const { session } = await signIn(provider);
+    const [row] = await getDb().select().from(sessions);
+    expect(row?.expiresAt.getTime()).toBe((now + 10) * 1000);
+    resetDiscoveryCache();
+    provider.discovery = new TypeError("fetch failed");
+    expect((await testApp().request("/oidc/authenticate/")).headers.get("location")).toBe(
+      "/login?error=unavailable",
+    );
+    await getDb()
+      .update(sessions)
+      .set({ expiresAt: new Date(1) });
+    expect((await me(session)).status).toBe(401);
+    provider.discovery = DISCOVERY;
+    provider.idToken = { claims: { iat: now - 121 } };
+    expect((await signIn(provider)).session).toBeUndefined();
+    provider.idToken = {};
+    provider.userInfo = claims();
+    expect((await signIn(provider)).session).toBeUndefined();
+    provider.userInfo = claims({ groups: ["/iam/admins"] });
+    const fresh = (await signIn(provider)).session;
+    expect((await me(fresh)).status).toBe(200);
+    overrideConfigForTests({ adminGroups: [], NODE_ENV: "development", DEV_LOGIN: true });
+    expect((await me(fresh)).status).toBe(401);
+    expect((await request("GET", "/api/v1/auth-config")).body).toMatchObject({
+      devLogin: false,
+      oidcEnabled: false,
+    });
+  });
+
+  it("rejects ambiguous legacy links, stale reviews and a transfer of an old subject", async () => {
+    const a = await createUser("admin", undefined, { oidcSubject: "legacy" });
+    const b = await createUser("viewer");
+    await staff(
+      ["plan"],
+      {
+        policy,
+        links: [
+          { userId: a.id, subject: "admin" },
+          { userId: b.id, subject: "legacy" },
+        ],
+      },
+      1,
+    );
+    await staff(
+      ["plan"],
+      {
+        policy,
+        links: [
+          { userId: a.id, subject: "same" },
+          { userId: b.id, subject: "same" },
+        ],
+      },
+      1,
+    );
+    await staff(["plan"], { ...mapping(a.id), unassigned: [a.id, b.id] }, 1);
+    const first = { ...mapping(a.id, "interim"), unassigned: [b.id] };
+    const { review } = await staff(["plan"], first);
+    await getDb().update(users).set({ role: "approver" }).where(eq(users.id, b.id));
+    await staff(["apply", "--review", review], first, 1);
+    await apply(first);
+    await apply({ ...mapping(a.id, "updated"), unassigned: [b.id] });
+    await staff(
+      ["plan"],
+      {
+        policy,
+        links: [
+          { userId: a.id, subject: "updated" },
+          { userId: b.id, subject: "legacy" },
+        ],
+      },
+      1,
+    );
+  });
+
+  it("scopes a reviewed legacy subject to its former issuer, including on a direct replacement", async () => {
+    const former = ISSUER + "/old";
+    const original = await createUser("admin", undefined, { oidcSubject: "subject-1" });
+    const replacement = await createUser("viewer");
+    const plan = {
+      policy,
+      links: [
+        { userId: original.id, subject: "new-admin" },
+        { userId: replacement.id, subject: "subject-1" },
+      ],
+    };
+    await staff(["plan"], plan, 1);
+    await staff(["plan"], { ...plan, legacyIssuer: ISSUER }, 1);
+    await apply({ ...plan, legacyIssuer: former });
+    expect((await me((await signIn(provider)).session)).body.id).toBe(replacement.id);
+    await staff(["plan"], { ...plan, legacyIssuer: former }, 1);
+    overrideConfigForTests({ oidcIssuerConfigured: former });
+    await staff(["plan"], { ...plan, policy: { ...policy, issuer: former } }, 1);
+    const { revision } = await apply({
+      policy: { ...policy, issuer: former },
+      links: [{ userId: original.id, subject: "subject-1" }],
+      unassigned: [replacement.id],
+    });
+    const now = Math.floor(Date.now() / 1000);
+    const identity = await userForClaims(
+      { iss: former, sub: "subject-1", iat: now, exp: now + 60 },
+      revision,
+    );
+    expect(identity?.user.id).toBe(original.id);
+  });
+
+  it.each([true, false])("preserves role removal after cutover (assigned: %s)", async (assigned) => {
+    const primary = await createUser("admin");
+    const secondary = await createUser("admin", "second@example.invalid");
+    const roster = {
+      policy,
+      links: [...mapping(primary.id).links, { userId: secondary.id, subject: "secondary" }],
+    };
+    await apply(roster);
+    const { revision } = await apply({
+      ...(assigned ? roster : { ...mapping(primary.id), unassigned: [secondary.id] }),
+      policy: { ...policy, maxAgeSeconds: 300 },
+    });
+    await getDb().update(users).set({ role: "viewer" }).where(eq(users.id, secondary.id));
+    await staff(["rollback", "--revision", revision], undefined, 1);
+    expect((await staff(["status"])).people[1].role).toBe("viewer");
+  });
+
+  it("rehearses a provider replacement and audited rollback, keeping disabled accounts and invalidating old sign-ins", async () => {
+    const admin = await createUser("admin");
+    const disabled = await createUser("approver", undefined, { isActive: false });
+    const links = [...mapping(admin.id).links, { userId: disabled.id, subject: "suspended" }];
+    const { revision: old } = await apply({ policy, links });
+    const { session } = await signIn(provider);
+    const pending = await testApp().request("/oidc/authenticate/");
+    const { code, state } = provider.authorize(pending.headers.get("location")!);
+    const cookie = "iam_oidc=" + setCookie(pending, "iam_oidc");
+    const issuer = ISSUER + "/next";
+    overrideConfigForTests({ oidcIssuerConfigured: issuer });
+    expect((await me(session)).status).toBe(401);
+    const { revision } = await apply({
+      policy: { ...policy, issuer },
+      links: links.map((link) => ({ ...link, subject: "new-" + link.subject })),
+    });
+    expect(await getDb().$count(sessions)).toBe(0);
+    const now = Math.floor(Date.now() / 1000);
+    const token = { iss: issuer, sub: "new-subject-1", iat: now, exp: now + 60 };
+    expect((await userForClaims(token, revision))?.user.id).toBe(admin.id);
+    expect(await userForClaims({ ...token, sub: "new-suspended" }, revision)).toBeNull();
+    expect(await userForClaims({ ...token, iss: ISSUER }, revision)).toBeNull();
+    await staff(["rollback", "--revision", revision], undefined, 1);
+    overrideConfigForTests({ oidcIssuerConfigured: ISSUER });
+    const restored = await staff(["rollback", "--revision", revision]);
+    expect(restored.revision).not.toEqual(old);
+    expect(
+      (
+        await testApp().request("/oidc/callback/?state=" + state + "&code=" + code, { headers: { cookie } })
+      ).headers.get("location"),
+    ).toBe("/login?error=denied");
+    expect((await me((await signIn(provider)).session)).body.id).toBe(admin.id);
+    expect((await staff(["status"])).people[1]).toMatchObject({
+      id: disabled.id,
+      active: false,
+      linked: true,
+    });
+    expect(await getDb().$count(auditEvents, eq(auditEvents.action, "staff.rollback"))).toBe(1);
   });
 });

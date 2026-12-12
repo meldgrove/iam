@@ -48,7 +48,7 @@ server first.
    | `HEALTHCHECK_TOKEN` | random |
    | `KEYCLOAK_URL`, `KEYCLOAK_REALM` or `OIDC_ISSUER` | the sign-in provider ([authentication.md](authentication.md)) |
    | `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` | the sign-in client |
-   | `BOOTSTRAP_ADMIN_EMAILS` or `OIDC_ADMIN_GROUPS` | the first admin |
+   | `OIDC_ADMIN_GROUPS` | required in groups mode, for example `/iam/admins` |
    | `UPDATER_TOKEN` | recommended, random: `openssl rand -hex 32` ([it protects the update service](updates.md#protect-the-update-service)) |
 
 4. **Database:** set `DATABASE_URL` to a PostgreSQL 16 or newer of your own
@@ -65,14 +65,11 @@ server first.
    With `COMPOSE_FILE` in `.env`, every `docker compose` command in
    `/srv/iam` uses both files. The data lives in the volume `postgres`.
 
-5. **Start.** The second command adds the first admin; leave it out when
-   `BOOTSTRAP_ADMIN_EMAILS` or `OIDC_ADMIN_GROUPS` makes one
-   ([authentication.md](authentication.md#the-first-admin)).
-
-   ```sh
-   docker compose up -d --pull always
-   docker compose run --rm migrate cli create-admin --email admin@example.invalid
-   ```
+5. **Start** with `docker compose up -d --pull always`. Once migrations
+   finish, [review and apply the staff mapping](authentication.md#the-first-admin).
+   Sign-in stays locked until then. For an existing installation, use
+   [the upgrade instructions](authentication.md#upgrades-and-provider-replacement)
+   and keep the existing user IDs.
 
 6. **HTTPS:** point the domain's DNS at the server, install Caddy
    (`apt install caddy`), and put this site into `/etc/caddy/Caddyfile`, in

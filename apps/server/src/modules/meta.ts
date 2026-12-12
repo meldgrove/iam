@@ -9,20 +9,21 @@ import type { AppEnv } from "../http/env";
 import { hasRole, jsonBody, requireRole } from "../http/middleware";
 import { notFound } from "../http/errors";
 import { accountUrl, providerLogoutUrl } from "../auth/oidc";
+import { activePolicy, devLoginEnabled } from "../auth/policy";
 import { endSession, startSession } from "../auth/session";
 import { loadSettings } from "../engine/settings";
 import { countOf } from "./rows";
 
 const router = new Hono<AppEnv>();
 
-router.get("/auth-config", (c) => {
+router.get("/auth-config", async (c) => {
   const settings = config();
   const body: AuthConfig = {
     appName: "Meldgrove IAM",
     signedIn: c.get("user") !== null,
     providerName: settings.oidcProviderName,
-    oidcEnabled: settings.oidcEnabled,
-    devLogin: settings.isDevelopment && settings.DEV_LOGIN,
+    oidcEnabled: Boolean(await activePolicy()),
+    devLogin: await devLoginEnabled(),
   };
   return c.json(body);
 });
@@ -56,20 +57,18 @@ router.get("/me", async (c) => {
 /** Signs out here, and tells the browser where to go: the provider's sign-out, or the sign-in page. */
 router.post("/auth/logout", async (c) => {
   const idToken = await endSession(c);
-  return c.json({ redirect: await providerLogoutUrl(idToken) });
+  return c.json({ redirect: idToken ? await providerLogoutUrl(idToken) : config().APP_URL + "/login/" });
 });
-
-const devLoginEnabled = () => config().isDevelopment && config().DEV_LOGIN;
 
 /** Development only (DEV_LOGIN=1 with NODE_ENV=development): sign in as an existing app user. */
 router.get("/auth/dev-users", async (c) => {
-  if (!devLoginEnabled()) throw notFound();
+  if (!(await devLoginEnabled())) throw notFound();
   const rows = await q().select().from(users).where(eq(users.isActive, true)).orderBy(asc(users.email));
   return c.json(rows.map((user) => ({ email: user.email, role: ROLE_LABELS[user.role] })));
 });
 
 router.post("/auth/dev-login", async (c) => {
-  if (!devLoginEnabled()) throw notFound();
+  if (!(await devLoginEnabled())) throw notFound();
   const { email } = await jsonBody(c, devLoginSchema);
   const [user] = await q()
     .select()

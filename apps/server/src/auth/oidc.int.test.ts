@@ -1,4 +1,4 @@
-import { createHash, createSecretKey } from "node:crypto";
+import { createSecretKey } from "node:crypto";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -6,7 +6,7 @@ import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { config, overrideConfigForTests, resetConfigForTests } from "../config";
 import { getDb } from "../db/client";
-import { sessions, users } from "../db/schema";
+import { sessions, staffRevisions, users } from "../db/schema";
 import { createApp } from "../http/app";
 import { createUser, request, resetDatabase, testApp } from "../test/helpers";
 import {
@@ -38,6 +38,22 @@ const DENIED = "/login?error=denied";
 let provider: FakeProvider;
 let restore: () => void;
 
+const policy = () => ({
+  issuer: config().oidcIssuerConfigured,
+  clientId: "iam",
+  mode: "local" as const,
+  maxAgeSeconds: 600,
+  directory: null,
+});
+const mappedUser: typeof createUser = async (role, email, values) => {
+  const subject = "subject-1";
+  const user = await createUser(role, email, { ...values, oidcSubject: subject });
+  await getDb()
+    .update(staffRevisions)
+    .set({ policy: policy(), links: [{ userId: user.id, subject, role }] });
+  return user;
+};
+
 const authenticate = (headers: Record<string, string> = {}) =>
   testApp().request("/oidc/authenticate/", { headers });
 
@@ -57,6 +73,7 @@ describe("sign-in with OpenID Connect", () => {
   beforeEach(async () => {
     await resetDatabase();
     resetConfigForTests();
+    await getDb().insert(staffRevisions).values({ policy: policy(), links: [] });
     resetDiscoveryCache();
     provider.discovery = DISCOVERY;
     provider.userInfo = claims();
@@ -157,7 +174,6 @@ describe("sign-in with OpenID Connect", () => {
   });
 
   it("signs in without discovery with the issuer as configured, slash and all", async () => {
-    await createUser("viewer", "ada@example.invalid");
     provider.userInfo = claims();
     provider.discovery = new Response("", { status: 404 });
     provider.idToken = { claims: { iss: `${ISSUER}/` } };
@@ -168,6 +184,7 @@ describe("sign-in with OpenID Connect", () => {
       OIDC_USERINFO_ENDPOINT: DISCOVERY.userinfo_endpoint,
       OIDC_JWKS_ENDPOINT: DISCOVERY.jwks_uri,
     });
+    await mappedUser("viewer", "ada@example.invalid");
     const { location, session } = await signIn(provider);
     expect(location).toBe("/");
     expect(session).toBeTruthy();
@@ -232,7 +249,7 @@ describe("sign-in with OpenID Connect", () => {
   });
 
   it("signs in with a session cookie that /api/v1/me accepts", async () => {
-    const user = await createUser("approver", "ada@example.invalid");
+    const user = await mappedUser("approver", "ada@example.invalid");
     provider.userInfo = claims({ name: "Ada Lovelace" });
     const { callback, location, session } = await signIn(provider, { next: "/people" });
     expect(callback.status).toBe(302);
@@ -259,7 +276,7 @@ describe("sign-in with OpenID Connect", () => {
 
   it("exchanges the code for the callback URL of APP_URL, wherever a proxy forwards the callback", async () => {
     overrideConfigForTests({ APP_URL: "http://iam.example.invalid" });
-    await createUser("viewer", "ada@example.invalid");
+    await mappedUser("viewer", "ada@example.invalid");
     provider.userInfo = claims();
     const { callback, session } = await signIn(provider, {
       callbackOrigin: "http://web.example.invalid:8000",
@@ -270,7 +287,7 @@ describe("sign-in with OpenID Connect", () => {
   });
 
   it("signs one user in several times at once", async () => {
-    await createUser("viewer", "ada@example.invalid");
+    await mappedUser("viewer", "ada@example.invalid");
     provider.userInfo = claims();
     const signIns = await Promise.all(Array.from({ length: 8 }, () => signIn(provider)));
     expect(signIns.map(({ location }) => location)).toEqual(Array(8).fill("/"));
@@ -279,7 +296,7 @@ describe("sign-in with OpenID Connect", () => {
   });
 
   it("goes back only to a path of this app after sign-in", async () => {
-    await createUser("viewer", "ada@example.invalid");
+    await mappedUser("viewer", "ada@example.invalid");
     for (const next of [
       "https://evil.example.invalid/",
       "//evil.example.invalid/",
@@ -297,7 +314,7 @@ describe("sign-in with OpenID Connect", () => {
   });
 
   it("refuses ID tokens of another issuer or client, and expired ones", async () => {
-    await createUser("viewer", "ada@example.invalid");
+    await mappedUser("viewer", "ada@example.invalid");
     const accepted = async (extra: Record<string, unknown>) => {
       provider.idToken = { claims: extra };
       return Boolean((await signIn(provider)).session);
@@ -306,16 +323,18 @@ describe("sign-in with OpenID Connect", () => {
     // Several audiences: OpenID Connect wants the authorized party to be this client.
     expect(await accepted({ aud: ["other", "iam"], azp: "iam" })).toBe(true);
     expect(await accepted({ aud: "other" })).toBe(false);
+    expect(await accepted({ aud: ["other", "iam"] })).toBe(false);
+    expect(await accepted({ azp: "other" })).toBe(false);
     expect(await accepted({ aud: ["other", "iam"], azp: "other" })).toBe(false);
     expect(await accepted({ iss: "https://evil.example.invalid" })).toBe(false);
-    expect(await accepted({ exp: Math.floor(Date.now() / 1000) - 30 })).toBe(true); // within the allowed clock difference
+    expect(await accepted({ exp: Math.floor(Date.now() / 1000) - 30 })).toBe(false);
     for (const exp of [Math.floor(Date.now() / 1000) - 3600, undefined, "tomorrow"]) {
       expect(await accepted({ exp }), String(exp)).toBe(false);
     }
   });
 
   it("allows the clock difference on signed ID tokens, and checks the signature and algorithm", async () => {
-    await createUser("viewer", "ada@example.invalid");
+    await mappedUser("viewer", "ada@example.invalid");
     const accepted = async (idToken: FakeProvider["idToken"]) => {
       provider.idToken = idToken;
       return Boolean((await signIn(provider)).session);
@@ -324,7 +343,7 @@ describe("sign-in with OpenID Connect", () => {
     const ahead = now() + 30;
     expect(await accepted({})).toBe(true);
     expect(await accepted({ claims: { iat: ahead, nbf: ahead } })).toBe(true);
-    expect(await accepted({ claims: { exp: now() - 30 } })).toBe(true);
+    expect(await accepted({ claims: { exp: now() - 30 } })).toBe(false);
     expect(await accepted({ claims: { exp: now() - 3600 } })).toBe(false);
     expect(await accepted({ claims: { iat: now() + 3600 } })).toBe(false);
     expect(await accepted({ key: rsaKey() })).toBe(false);
@@ -336,7 +355,7 @@ describe("sign-in with OpenID Connect", () => {
   });
 
   it("checks the signature of a symmetric ID token with the client secret", async () => {
-    await createUser("viewer", "ada@example.invalid");
+    await mappedUser("viewer", "ada@example.invalid");
     overrideConfigForTests({ OIDC_SIGN_ALGO: "HS256" });
     resetDiscoveryCache();
     const accepted = async (secret: string, algorithm = "HS256") => {
@@ -349,17 +368,17 @@ describe("sign-in with OpenID Connect", () => {
   });
 
   it("takes user info only about the subject of the ID token", async () => {
-    const user = await createUser("viewer", "ada@example.invalid");
+    const user = await mappedUser("viewer", "ada@example.invalid");
     provider.userInfo = claims({ sub: "someone-else" });
     const { location, session } = await signIn(provider);
     expect(location).toBe(DENIED);
     expect(session).toBeUndefined();
     const [unbound] = await getDb().select().from(users).where(eq(users.id, user.id));
-    expect(unbound!.oidcSubject).toBeNull();
+    expect(unbound!.oidcSubject).toBe("subject-1");
   });
 
   it("keeps the current session on a sign-in error without a matching state", async () => {
-    await createUser("admin", "ada@example.invalid");
+    await mappedUser("admin", "ada@example.invalid");
     const { session } = await signIn(provider);
     // A sign-in started in this browser and still pending.
     const pending = await authenticate({ cookie: `iam_session=${session}` });
@@ -379,15 +398,8 @@ describe("sign-in with OpenID Connect", () => {
   // -- sessions and sign-out -------------------------------------------------------------
 
   it("signs out users that were turned off", async () => {
-    const user = await createUser("viewer", "ada@example.invalid");
-    const token = "a-session-token";
-    await getDb()
-      .insert(sessions)
-      .values({
-        id: createHash("sha256").update(token).digest("hex"),
-        userId: user.id,
-        expiresAt: new Date(Date.now() + 3600_000),
-      });
+    const user = await mappedUser("viewer", "ada@example.invalid");
+    const token = (await signIn(provider)).session!;
     expect((await request("GET", "/api/v1/me", { headers: sessionCookie(token) })).status).toBe(200);
     await getDb().update(users).set({ isActive: false }).where(eq(users.id, user.id));
     expect((await request("GET", "/api/v1/me", { headers: sessionCookie(token) })).status).toBe(401);
@@ -403,7 +415,7 @@ describe("sign-in with OpenID Connect", () => {
   });
 
   it("signs out of the app and the provider with the session's ID token", async () => {
-    await createUser("viewer", "ada@example.invalid");
+    await mappedUser("viewer", "ada@example.invalid");
     const { session } = await signIn(provider);
     const response = await request("POST", "/api/v1/auth/logout", { headers: sessionCookie(session!) });
     expect(response.status).toBe(200);
@@ -436,7 +448,7 @@ describe("sign-in with OpenID Connect", () => {
   });
 
   it("has no development sign-in unless it is switched on", async () => {
-    await createUser("admin");
+    await mappedUser("admin");
     expect((await request("GET", "/api/v1/auth/dev-users")).status).toBe(404);
     const login = await request("POST", "/api/v1/auth/dev-login", {
       body: { email: "admin@example.invalid" },

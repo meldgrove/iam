@@ -84,6 +84,7 @@
   ],
   "users": [
     {
+      "id": "31a9ec6d-3576-456a-8fb2-8eb02e15fe53",
       "username": "admin",
       "email": "admin@example.invalid",
       "firstName": "Dev",

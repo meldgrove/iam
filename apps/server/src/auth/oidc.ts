@@ -89,7 +89,7 @@ function validateDiscovery(document: unknown, explicit: Partial<Endpoints>): End
   }
   const values = document as Record<string, unknown>;
   const issuer = values.issuer;
-  if (typeof issuer !== "string" || issuer.replace(/\/+$/, "") !== config().oidcIssuer) {
+  if (typeof issuer !== "string" || issuer !== config().oidcIssuerConfigured) {
     throw new ProviderUnavailable("The discovery document names a different issuer.");
   }
   const endpoints: Partial<Endpoints> = { issuer };
@@ -98,12 +98,18 @@ function validateDiscovery(document: unknown, explicit: Partial<Endpoints>): End
   if (!config().OIDC_SIGN_ALGO.startsWith("HS")) required.push("jwks_uri");
   for (const name of required) {
     const value = explicit[name] || values[name];
-    if (!isEndpointUrl(value, { redirect: name === "authorization_endpoint" })) {
+    if (
+      !isEndpointUrl(value, { redirect: name === "authorization_endpoint" }) ||
+      (!config().isDevelopment && new URL(value).protocol !== "https:")
+    ) {
       throw new ProviderUnavailable(`The sign-in provider has no valid ${name}.`);
     }
     endpoints[name] = value;
   }
-  if (isEndpointUrl(values.end_session_endpoint, { redirect: true })) {
+  if (
+    isEndpointUrl(values.end_session_endpoint, { redirect: true }) &&
+    (config().isDevelopment || new URL(values.end_session_endpoint).protocol === "https:")
+  ) {
     endpoints.end_session_endpoint = values.end_session_endpoint;
   }
   return endpoints as Endpoints;
@@ -124,7 +130,7 @@ export async function discovery(): Promise<Endpoints> {
     throw new ProviderUnavailable("Set OIDC_ISSUER, or KEYCLOAK_URL and KEYCLOAK_REALM.");
   const explicit = overrides();
   const key = createHash("sha256")
-    .update(JSON.stringify([settings.oidcIssuer, settings.OIDC_SIGN_ALGO, explicit]))
+    .update(JSON.stringify([settings.oidcIssuerConfigured, settings.OIDC_SIGN_ALGO, explicit]))
     .digest("hex");
   if (cache && cache.key === key && cache.until > Date.now()) return cache.endpoints;
   let document: unknown;
@@ -166,7 +172,7 @@ const configurations = new Map<string, client.Configuration>();
 async function clientConfiguration(): Promise<client.Configuration> {
   const settings = config();
   const endpoints = await discovery();
-  const key = JSON.stringify(endpoints);
+  const key = JSON.stringify([endpoints, settings.OIDC_CLIENT_ID, settings.OIDC_SIGN_ALGO]);
   const known = configurations.get(key);
   if (known) return known;
   const configuration = new client.Configuration(
@@ -248,13 +254,18 @@ export async function completeSignIn(
   // openid-client checks only that iat is a number; a token issued in the
   // future is not valid yet (PyJWT checked this for the Django version).
   if (idClaims.iat > Date.now() / 1000 + CLOCK_SKEW_SECONDS) throw new Error("ID token issued in the future");
-  if (String(idClaims.iss).replace(/\/+$/, "") !== config().oidcIssuer)
-    throw new Error("ID token from an unexpected issuer");
+  if (idClaims.iss !== config().oidcIssuerConfigured) throw new Error("ID token from an unexpected issuer");
+  if (
+    ((Array.isArray(idClaims.aud) && idClaims.aud.length > 1) || idClaims.azp !== undefined) &&
+    idClaims.azp !== config().OIDC_CLIENT_ID
+  )
+    throw new Error("Unexpected authorized party");
   // Security: the user is chosen from these claims, so they must be about the
   // subject of the verified ID token (OpenID Connect Core 5.3.2).
   const userInfo = await client.fetchUserInfo(configuration, tokens.access_token, idClaims.sub);
   if (userInfo.sub !== idClaims.sub) throw new Error("User info for another subject than the ID token");
-  return { claims: userInfo as Record<string, unknown>, idToken: tokens.id_token ?? "" };
+  const { iss, sub, iat, exp } = idClaims;
+  return { claims: { ...userInfo, iss, sub, iat, exp }, idToken: tokens.id_token ?? "" };
 }
 
 /** Checks the HMAC signature of an ID token signed with the client secret (HS256, HS384, HS512). */

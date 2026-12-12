@@ -105,13 +105,11 @@ describe("config", () => {
     expect(settings.oidcProviderName).toBe("Keycloak");
   });
 
-  it("reads the role groups and bootstrap admins", () => {
+  it("reads the role groups", () => {
     const settings = configWith({
       OIDC_ADMIN_GROUPS: " /iam/admins , admins",
-      BOOTSTRAP_ADMIN_EMAILS: " Ada@Example.invalid ",
     })();
     expect(settings.adminGroups).toEqual(["/iam/admins", "admins"]);
-    expect(settings.bootstrapAdminEmails).toEqual(["ada@example.invalid"]);
   });
 
   it("allows the development sign-in only in development", () => {
@@ -245,7 +243,7 @@ describe("deployment settings", () => {
 
   it("reports errors to Sentry without request data, people or provider addresses", () => {
     // A server process with Sentry on: a request fails (the database is
-    // down), another warns (the provider is down). Both carry a code, a search,
+    // down), another warns (the staff policy cannot be read). Both carry a search,
     // a health token, a referrer and a session cookie, none of which may leave.
     const script = `
       const Sentry = await import("@sentry/node");

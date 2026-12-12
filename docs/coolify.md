@@ -22,7 +22,7 @@ server.
    series such as `0.3` (see
    [Automatic updates](#automatic-updates)). `UPDATER_TOKEN` is
    recommended ([below](#protect-the-update-service)).
-5. Deploy. Sign in, then continue with the
+5. Deploy. In the web terminal, [review and apply the staff mapping](authentication.md#the-first-admin) with `cli staff plan` and `cli staff apply --review HASH`. Paste the mapping on stdin at each prompt and send Ctrl-D. Sign in, then continue with the
    [first steps](deployment.md#first-steps-after-the-first-sign-in).
 6. **Automatic updates:** set them up [below](#automatic-updates).
 

@@ -126,11 +126,41 @@ export const users = pgTable(
   ],
 );
 
+export type StaffPolicy = {
+  issuer: string;
+  clientId: string;
+  mode: "local" | "groups";
+  maxAgeSeconds: number;
+  directory: string | null;
+};
+
+export type StaffBinding = { userId: number; subject: string; role: Role };
+
+// Existing users keep their IDs. An operator reviews each issuer and subject
+// before any new session is accepted, including on an upgrade.
+export const staffRevisions = pgTable(
+  "iam_staff_revision",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    previousId: uuid("previous_id"),
+    active: boolean("active").notNull().default(true),
+    policy: jsonb("policy").$type<StaffPolicy>().notNull(),
+    links: jsonb("links").$type<StaffBinding[]>().notNull(),
+    createdAt: stamp("created_at").notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("iam_staff_active")
+      .on(t.active)
+      .where(sql`${t.active} = true`),
+  ],
+);
+
 /** A browser session: the cookie holds the token, this row its SHA-256. */
 export const sessions = pgTable(
   "iam_session",
   {
     id: varchar("id", { length: 64 }).primaryKey(),
+    staffRevision: uuid("staff_revision"),
     userId: ref("user_id").notNull(),
     createdAt: stamp("created_at").notNull().$defaultFn(now),
     expiresAt: stamp("expires_at").notNull(),

@@ -22,6 +22,9 @@ docker compose -f compose.dev.yaml up -d
 cp .env.example .env
 npm ci                                   # Node.js 26
 npm run db:migrate
+# Once on an empty development database, with jq installed
+review=$(npm run --silent cli --workspace @iam/server -- staff plan <dev/staff.json | jq -er .review)
+npm run --silent cli --workspace @iam/server -- staff apply --review "$review" <dev/staff.json
 npm run dev                              # http://localhost:5173
 ```
 
@@ -48,9 +51,12 @@ client `iam-provisioner` and its secret. For email: Email (SMTP), host
 `localhost`, port `1027`, security none.
 
 `npm run cli --workspace @iam/server -- seed-demo` adds demo people, profiles,
-teams and a manual app. Without Keycloak, set `DEV_LOGIN=1` in `.env` and sign
-in at `/login/dev` as any app user (development mode only). Other commands:
-`generate-key`, `create-admin --email <address>`, `rotate-secrets`.
+teams and a manual app. For a separate development database without Keycloak,
+skip the staff mapping, seed the demo and set `DEV_LOGIN=1` in `.env`.
+The development shortcut at `/login/dev` is disabled after a staff mapping.
+Use [the upgrade procedure](authentication.md#upgrades-and-provider-replacement)
+for an existing development database. Earlier development realms may use
+another subject ID. Verify it in the local Keycloak console.
 
 A schema change: edit `apps/server/src/db/schema.ts`, then `npm run
 db:generate` writes the migration. Keep the names of the Django version for
@@ -86,8 +92,11 @@ status.
 `tests/browser/e2e.mjs` drives a browser through the real flow against the
 local stack: sign-in through Keycloak, Keycloak and SMTP connections set up in
 the admin section, a profile, a team and a person, onboarding (it checks the
-Keycloak user, its groups and the setup email in Mailpit), offboarding (user
-disabled, managed groups gone), account comparison and sign-out. It needs
+Keycloak user, its groups and the setup email in Mailpit), detection of an
+account disabled outside IAM, a team change (profile grants retained on
+the same account), denial of staff access for an unmapped account,
+offboarding (user disabled, managed groups and sessions gone), account
+comparison and sign-out. It needs
 the app on port 8000 and a running worker.
 
 ```sh

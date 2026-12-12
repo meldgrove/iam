@@ -43,6 +43,13 @@
       "when": 1795526532382,
       "tag": "0005_token_created_by_operator",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1797073332506,
+      "tag": "0006_staff_identity",
+      "breakpoints": true
     }
   ]
 }

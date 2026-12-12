@@ -175,6 +175,9 @@ jobs:
             -e UPDATER_URL=
           )
           docker run --rm --network host "${env_args[@]}" iam:ci migrate
+          staff() { docker run --rm -i --network host "${env_args[@]}" iam:ci cli staff "$@"; }
+          review="$(staff plan < dev/staff.json | jq -er .review)"
+          staff apply --review "$review" < dev/staff.json
           docker run -d --name web --network host "${env_args[@]}" iam:ci web
           docker run -d --name worker --network host "${env_args[@]}" iam:ci worker
           for i in $(seq 1 30); do curl -fsS http://localhost:8000/-/healthz && break; sleep 1; done

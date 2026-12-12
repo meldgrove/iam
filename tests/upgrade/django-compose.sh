@@ -15,6 +15,11 @@ image=${1:?Usage: tests/upgrade/django-compose.sh <image>}
 port=${UPGRADE_TEST_PORT:-18000}
 root=$(cd "$(dirname "$0")/../.." && pwd)
 work=$(mktemp -d)
+# The test issuer uses a temporary certificate trusted only by the web fixture.
+openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=sso.example.invalid' \
+  -addext 'subjectAltName=DNS:sso.example.invalid' -keyout "$work/issuer.key" -out "$work/issuer.crt" 2>/dev/null
+# A non-root container reads the files inside the private scratch directory.
+chmod 644 "$work/issuer.key" "$work/issuer.crt"
 target=ghcr.io/meldgrove/iam:0.0.0-upgrade-test
 
 cp "$root/tests/upgrade/compose.django.yaml" "$work/compose.yaml"
@@ -36,7 +41,7 @@ CSRF_TRUSTED_ORIGINS=https://*.example.invalid/,https://iam.example.invalid
 POSTGRES_PASSWORD=$password
 DATABASE_URL=postgresql://iam:$password@postgres:5432/iam
 HEALTHCHECK_TOKEN=$token
-OIDC_ISSUER=http://sso.example.invalid:8080/realms/iam
+OIDC_ISSUER=https://sso.example.invalid:8080/realms/iam
 OIDC_CLIENT_ID=iam
 OIDC_CLIENT_SECRET=upgrade-test
 EOF
@@ -76,10 +81,21 @@ checked() {
   done
   curl -fsS -H "accept: text/html" "http://127.0.0.1:$port/login" | grep -q '<div id="root">'
   test "$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/api/v1/me")" = 401
+  # New staff sessions stay locked until an operator reviews the roster.
+  # The same assignment must still work after rolling back and upgrading again.
+  if [ "$(sql "select count(*) from iam_staff_revision where active")" = 0 ]; then
+    test "$(curl -s -o /dev/null -w '%{redirect_url}' "http://127.0.0.1:$port/oidc/authenticate/")" = "http://127.0.0.1:$port/login?error=unavailable"
+    cat > "$work/staff.json" <<'JSON'
+{"policy":{"issuer":"https://sso.example.invalid:8080/realms/iam","clientId":"iam","mode":"local","maxAgeSeconds":600},"bootstrap":{"email":"admin@example.invalid","subject":"fixture-admin"},"links":[]}
+JSON
+    review=$(compose exec -T web cli staff plan < "$work/staff.json" | jq -er .review)
+    compose exec -T web cli staff apply --review "$review" < "$work/staff.json"
+  fi
+  test "$(sql "select count(*) from iam_staff_revision where active")" = 1
   # Sign-in sends the provider back to IAM's own origin.
   location=$(curl -s -o /dev/null -w '%{redirect_url}' "http://127.0.0.1:$port/oidc/authenticate/")
   case "$location" in
-    http://sso.example.invalid:8080/realms/iam/protocol/openid-connect/auth\?*redirect_uri=https%3A%2F%2Fiam.example.invalid%2Foidc%2Fcallback%2F*) ;;
+    https://sso.example.invalid:8080/realms/iam/protocol/openid-connect/auth\?*redirect_uri=https%3A%2F%2Fiam.example.invalid%2Foidc%2Fcallback%2F*) ;;
     *) echo "Sign-in redirects to: $location" >&2 && return 1 ;;
   esac
   test "$(sql "select count(*) from django_session")" = 0

@@ -5,11 +5,13 @@ import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { config } from "../config";
 import { sessions, users, type User } from "../db/schema";
 import { getDb } from "../db/client";
+import { atomic, q } from "../db/tx";
+import { activePolicy, devLoginEnabled } from "./policy";
 
 /**
  * Browser sessions. The cookie holds a random token; the database keeps its
- * SHA-256 with the user and the expiry (SESSION_HOURS after sign-in; using
- * the app does not extend it). A session counts only while its user is
+ * SHA-256 with the user and the expiry. The shortest of SESSION_HOURS, the
+ * token lifetime and the staff freshness limit wins. Activity cannot extend it. A session counts only while its user is
  * active.
  */
 
@@ -34,12 +36,24 @@ export function secureCookies(): boolean {
  * turned off meanwhile. The user's row is locked while the session is
  * written, so a user turned off at the same time loses it with the others.
  */
-export async function startSession(c: Context, user: Pick<User, "id">, idToken = ""): Promise<Date | null> {
+export async function startSession(
+  c: Context,
+  user: Pick<User, "id">,
+  idToken = "",
+  verification?: { revision: string; expiresAt: Date },
+): Promise<Date | null> {
   const token = randomBytes(32).toString("base64url");
-  const expiresAt = new Date(Date.now() + config().SESSION_HOURS * 3600 * 1000);
+  if (!verification && !(await devLoginEnabled())) return null;
+  const expiresAt = new Date(
+    Math.min(
+      Date.now() + config().SESSION_HOURS * 3600 * 1000,
+      verification?.expiresAt.getTime() ?? Infinity,
+    ),
+  );
   // A new sign-in replaces the session the browser had.
   await endSession(c);
-  const started = await getDb().transaction(async (tx) => {
+  const started = await atomic(async () => {
+    const tx = q();
     const [active] = await tx
       .select({ id: users.id })
       .from(users)
@@ -49,7 +63,13 @@ export async function startSession(c: Context, user: Pick<User, "id">, idToken =
       // deactivation, before writing its session.
       .for("no key update");
     if (!active) return false;
-    await tx.insert(sessions).values({ id: hash(token), userId: user.id, expiresAt, idToken });
+    await tx.insert(sessions).values({
+      id: hash(token),
+      userId: user.id,
+      expiresAt,
+      idToken,
+      staffRevision: verification?.revision,
+    });
     // The same time in both: a later last_login comes from the Django
     // version after a rollback (endSessionsBeforeDjangoSignIns).
     const signedInAt = new Date();
@@ -60,7 +80,7 @@ export async function startSession(c: Context, user: Pick<User, "id">, idToken =
     return true;
   });
   if (!started) return null;
-  await getDb().delete(sessions).where(lt(sessions.expiresAt, new Date()));
+  await q().delete(sessions).where(lt(sessions.expiresAt, new Date()));
   setCookie(c, sessionCookie(), token, {
     httpOnly: true,
     secure: secureCookies(),
@@ -76,11 +96,14 @@ export async function currentSession(c: Context): Promise<{ user: User; idToken:
   const token = getCookie(c, sessionCookie());
   if (!token || token.length > 200) return null;
   const [row] = await getDb()
-    .select({ user: users, idToken: sessions.idToken })
+    .select({ user: users, idToken: sessions.idToken, revision: sessions.staffRevision })
     .from(sessions)
     .innerJoin(users, eq(users.id, sessions.userId))
     .where(and(eq(sessions.id, hash(token)), gt(sessions.expiresAt, new Date()), eq(users.isActive, true)));
-  return row ?? null;
+  if (!row) return null;
+  if (!row.revision) return !row.idToken && (await devLoginEnabled()) ? row : null;
+  if ((await activePolicy())?.id !== row.revision) return null;
+  return row;
 }
 
 /** Ends the request's session; returns the provider's ID token it had. */
@@ -88,11 +111,14 @@ export async function endSession(c: Context): Promise<string> {
   const token = getCookie(c, sessionCookie());
   deleteCookie(c, sessionCookie(), { path: "/", secure: secureCookies() });
   if (!token || token.length > 200) return "";
-  const [row] = await getDb()
+  const [row] = await q()
     .delete(sessions)
     .where(eq(sessions.id, hash(token)))
-    .returning({ idToken: sessions.idToken });
-  return row?.idToken ?? "";
+    .returning({ idToken: sessions.idToken, revision: sessions.staffRevision });
+  // When the provider changes, never send a previous issuer's ID token
+  // to the current provider as a sign-out hint.
+  if (!row?.revision || row.revision !== (await activePolicy())?.id) return "";
+  return row.idToken;
 }
 
 // -- signed values (the sign-in's state cookie) ------------------------------------
