@@ -25,8 +25,14 @@ import { TextLink } from "@/components/lists";
 import { peopleQuery } from "@/modules/people/api";
 import { requestQuery } from "./api";
 
-/** An address of the sending app, as a link that opens in a new tab. */
+/**
+ * An address of the sending app, as a link that opens in a new tab. Security:
+ * the API accepts only http(s) addresses (the shared `linkField` schema), and
+ * this second check keeps a schema regression from linking any other scheme:
+ * anything but http(s) shows as plain text.
+ */
 function ExternalLink({ href, children }: { href: string; children: string }) {
+  if (!/^https?:\/\//i.test(href)) return <>{children}</>;
   return (
     <a href={href} target="_blank" rel="noreferrer noopener" className="underline-offset-4 hover:underline">
       {children}

@@ -17,11 +17,12 @@ import {
 } from "@iam/shared/api/iam";
 import { api, ApiError } from "@/lib/api";
 import { otherErrors, serverFieldErrors, validate, type FieldErrors } from "@/lib/form";
-import { FormErrors, SelectField, TextareaField, TextField } from "@/components/form-fields";
+import { CheckboxField, FormErrors, SelectField, TextareaField, TextField } from "@/components/form-fields";
+import { FieldDescription, FieldError, FieldLegend, FieldSet } from "@meldgrove/ui/field";
 import { useRecordTitle } from "@/app/record-name";
 import { personOptionsQuery, personQuery } from "./api";
 
-/** The form's values, as text (IDs as strings, "" for none). */
+/** The form's values, as text (IDs as strings, "" for none), and the IDs of the teams. */
 export type PersonFormValues = {
   firstName: string;
   lastName: string;
@@ -30,7 +31,7 @@ export type PersonFormValues = {
   username: string;
   jobTitle: string;
   personType: PersonType;
-  teamId: string;
+  teamIds: number[];
   managerId: string;
   accessProfileId: string;
   startDate: string;
@@ -42,7 +43,7 @@ const PERSON_TYPE_OPTIONS = Object.entries(PERSON_TYPE_LABELS).map(([value, labe
 
 /** The fields the form shows; the server's messages for others show above the buttons. */
 const SHOWN =
-  /^(firstName|lastName|workEmail|personalEmail|username|jobTitle|personType|teamId|managerId|accessProfileId|startDate|endDate|notes)$/;
+  /^(firstName|lastName|workEmail|personalEmail|username|jobTitle|personType|teamIds|managerId|accessProfileId|startDate|endDate|notes)$/;
 
 type Values = PersonFormValues;
 
@@ -55,7 +56,7 @@ function initialValues(person?: PersonDetail): Values {
     username: person?.username ?? "",
     jobTitle: person?.jobTitle ?? "",
     personType: person?.personType ?? "employee",
-    teamId: person?.team ? String(person.team.id) : "",
+    teamIds: person?.teams.map((team) => team.id) ?? [],
     managerId: person?.manager ? String(person.manager.id) : "",
     accessProfileId: person?.accessProfile ? String(person.accessProfile.id) : "",
     startDate: person?.startDate ?? "",
@@ -69,7 +70,6 @@ const idOrNull = (value: string) => (value ? Number(value) : null);
 function toInput(values: Values): PersonInput {
   return {
     ...values,
-    teamId: idOrNull(values.teamId),
     managerId: idOrNull(values.managerId),
     accessProfileId: idOrNull(values.accessProfileId),
     startDate: values.startDate || null,
@@ -152,7 +152,7 @@ export function PersonForm({
   };
 
   const defaultProfile = options.profiles.find((profile) => profile.defaultFor.includes(values.personType));
-  const text = (key: Exclude<keyof Values, "personType">) => ({
+  const text = (key: Exclude<keyof Values, "personType" | "teamIds">) => ({
     id: `person-${key}`,
     value: values[key],
     onChange: change(key),
@@ -202,7 +202,6 @@ export function PersonForm({
             error={errors.personType}
             required
           />
-          <SelectField {...text("teamId")} label="Team" options={toOptions(options.teams)} empty="None" />
           <SelectField
             {...text("managerId")}
             label="Manager"
@@ -217,7 +216,53 @@ export function PersonForm({
             hint="Empty: the profile that is the default for the person type."
           />
           <TextField {...text("startDate")} label="Start date" type="date" />
-          <TextField {...text("endDate")} label="End date" type="date" hint="Last working day." />
+          <TextField
+            {...text("endDate")}
+            label="End date"
+            type="date"
+            hint={
+              person?.source
+                ? `Offboarding is due the day after. ${person.source.connection} sets it on every import.`
+                : "Offboarding is due the day after."
+            }
+          />
+          <FieldSet
+            data-invalid={errors.teamIds ? true : undefined}
+            aria-describedby={
+              errors.teamIds ? "person-teamIds-hint person-teamIds-error" : "person-teamIds-hint"
+            }
+            className="gap-3 md:col-span-2"
+          >
+            <FieldLegend variant="label" className="mb-0">
+              Teams
+            </FieldLegend>
+            {options.teams.length === 0 ? (
+              <p className="text-muted-foreground text-sm">No teams yet.</p>
+            ) : (
+              <div className="grid gap-x-6 gap-y-2 sm:grid-cols-2 lg:grid-cols-3">
+                {options.teams.map((team) => (
+                  <CheckboxField
+                    key={team.id}
+                    id={`person-team-${team.id}`}
+                    label={team.name}
+                    checked={values.teamIds.includes(team.id)}
+                    onChange={(checked) =>
+                      change("teamIds")(
+                        checked
+                          ? [...values.teamIds, team.id]
+                          : values.teamIds.filter((teamId) => teamId !== team.id),
+                      )
+                    }
+                  />
+                ))}
+              </div>
+            )}
+            <FieldDescription id="person-teamIds-hint">
+              Members join each team&apos;s groups in the apps where their access profile gives them an
+              account.
+            </FieldDescription>
+            {errors.teamIds ? <FieldError id="person-teamIds-error">{errors.teamIds}</FieldError> : null}
+          </FieldSet>
           <div className="md:col-span-2">
             <TextareaField {...text("notes")} label="Notes" rows={3} />
           </div>
@@ -246,7 +291,7 @@ export function NewPersonPage() {
     <Page className="max-w-4xl">
       <PageHeader
         title="Add person"
-        description="Accounts follow the access profile and team. Onboarding starts automatically before the start date, or by hand."
+        description="Accounts follow the access profile and teams. Onboarding starts automatically before the start date, or by hand."
       />
       {options.isPending ? (
         <LoadingState />
@@ -271,7 +316,7 @@ export function EditPersonPage({ id }: { id: number }) {
     <Page className="max-w-4xl">
       <PageHeader
         title={`Edit ${person.data.name}`}
-        description="Accounts follow the access profile and team. Onboarding starts from the person page."
+        description="Accounts follow the access profile and teams. Onboarding starts from the person page."
       />
       <PersonForm person={person.data} options={options.data} />
     </Page>

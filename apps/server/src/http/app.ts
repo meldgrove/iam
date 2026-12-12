@@ -6,6 +6,7 @@ import { ZodError } from "zod";
 import type { AppEnv } from "./env";
 import { AppError, zodFieldErrors } from "./errors";
 import { authenticate, requestId, requestLog, sameOrigin } from "./middleware";
+import { styleSources } from "./csp";
 import { compression } from "./compression";
 import { webApp } from "./static";
 import { config } from "../config";
@@ -53,7 +54,7 @@ export function createApp() {
       contentSecurityPolicy: {
         defaultSrc: ["'self'"],
         scriptSrc: ["'self'"],
-        styleSrc: ["'self'", "'unsafe-inline'"],
+        styleSrc: styleSources(),
         imgSrc: ["'self'", "data:", "blob:"],
         fontSrc: ["'self'", "data:"],
         connectSrc: ["'self'", ...errorReportingSources()],

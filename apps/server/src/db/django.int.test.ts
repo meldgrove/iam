@@ -110,6 +110,47 @@ describe("taking over the database of the Django version", () => {
     expect(Number(before.rows[0].jobs)).toBeGreaterThan(0);
   });
 
+  it("takes over legacy team assignments exactly once and preserves a multi-team installation", async () => {
+    await loadFixture();
+    await upgrade(DJANGO);
+    await withClient(DJANGO, async (client) => {
+      const memberships = async () =>
+        (await client.query("select person_id::int, team_id::int from iam_person_teams order by 1, 2")).rows;
+      expect(await memberships()).toEqual([
+        { person_id: 1, team_id: 1 },
+        { person_id: 2, team_id: 1 },
+      ]);
+
+      // The alternate lineage added HR fields and multiple teams before reviewed staff
+      // sign-in. Its last migration was 0009_person_teams. The old team_id is stale.
+      await client.query(`
+        alter table iam_session drop column staff_revision;
+        drop table iam_staff_revision;
+        delete from drizzle.__drizzle_migrations where created_at >= 1797073332506;
+        insert into drizzle.__drizzle_migrations (hash, created_at)
+          values ('b7d90015acbaae6d90261b9e54d896a8513c98a7bb71cd2d0376875eb6a05124', 1796971630129);
+        delete from iam_person_teams where person_id = 1;
+        insert into iam_person_teams (person_id, team_id) values (2, 2);
+        update iam_person set department = 'Product', last_day_at_work = '2029-01-03' where id = 1;
+        update iam_user set oidc_subject = 'existing-subject' where id = 1;
+      `);
+      await upgrade(DJANGO);
+      await upgrade(DJANGO);
+      expect(await memberships()).toEqual([
+        { person_id: 2, team_id: 1 },
+        { person_id: 2, team_id: 2 },
+      ]);
+      const { rows } = await client.query(`
+        select department, last_day_at_work::text, (select oidc_subject from iam_user where id = 1) subject,
+               (select count(*)::int from iam_staff_revision) policies from iam_person where id = 1
+      `);
+      expect(rows).toEqual([
+        { department: "Product", last_day_at_work: "2029-01-03", subject: "existing-subject", policies: 0 },
+      ]);
+    });
+    expect(await catalog(DJANGO)).toEqual(await catalog(FRESH));
+  });
+
   it("ends Django's sessions at every migration, and keeps their table", async () => {
     const addSession = () =>
       withClient(DJANGO, (client) =>

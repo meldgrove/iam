@@ -27,6 +27,7 @@ const team: TeamDetail = {
   id: 2,
   name: "Product",
   description: "Product and design",
+  source: null,
   members: [{ id: 7, name: "Ada Lovelace", status: "active", accessProfile: "Staff" }],
   groups: [
     { id: 11, label: "product", connection: "Keycloak", missing: false },
@@ -58,7 +59,7 @@ describe("team page", () => {
     const { router } = renderPage(<TeamPage id={2} />);
     await user.click(await screen.findByRole("button", { name: "Delete" }));
     const dialog = await screen.findByRole("alertdialog");
-    expect(dialog).toHaveTextContent("Its members stay, without a team.");
+    expect(dialog).toHaveTextContent("Its members leave it; they keep their other teams.");
     await user.click(within(dialog).getByRole("button", { name: "Delete" }));
     await waitFor(() => expect(router.state.location.pathname).toBe("/teams"));
     expect(await screen.findByText("Deleted team Product.")).toBeVisible();

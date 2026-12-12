@@ -85,8 +85,62 @@ function Actions({ person }: { person: PersonDetail }) {
   );
 }
 
-function ProfileCard({ person }: { person: PersonDetail }) {
+/** Which of the HR system's dates the end date is, when it is one of them. */
+function endDateSource(person: PersonDetail): string | null {
+  if (person.endDate === null) return null;
+  if (person.endDate === person.lastDayAtWork) return "the last day at work";
+  if (person.endDate === person.terminationDate) return "the termination date";
+  if (person.endDate === person.contractEndDate) return "the contract end";
+  return null;
+}
+
+const OFFBOARDED_STATUSES = new Set<PersonDetail["status"]>(["offboarding", "offboarded", "archived"]);
+
+/** The person's teams; an approver adds the one the department suggests. */
+function TeamsDetail({ person, canEdit }: { person: PersonDetail; canEdit: boolean }) {
+  const action = useAction();
+  return (
+    <Detail label="Teams">
+      <span className="grid gap-1">
+        <span>
+          {person.teams.length === 0
+            ? "—"
+            : person.teams.map((team, index) => (
+                <span key={team.id}>
+                  {index > 0 ? ", " : ""}
+                  <TextLink to={`/teams/${team.id}`}>{team.name}</TextLink>
+                </span>
+              ))}
+        </span>
+        {person.department ? (
+          <span className="text-muted-foreground text-sm">Department: {person.department}</span>
+        ) : null}
+        {canEdit
+          ? person.suggestedTeams.map((team) => (
+              <span key={team.id}>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="h-auto max-w-full whitespace-normal"
+                  disabled={action.isPending}
+                  onClick={() =>
+                    action.mutate({ path: `/people/${person.id}/teams`, body: { teamId: team.id } })
+                  }
+                >
+                  Add to {team.name}
+                </Button>
+              </span>
+            ))
+          : null}
+      </span>
+    </Detail>
+  );
+}
+
+function ProfileCard({ person, canEdit }: { person: PersonDetail; canEdit: boolean }) {
   const format = useFormatter();
+  const date = (value: string | null) => (value ? format.date(value) : "—");
+  const source = endDateSource(person);
   return (
     <Section title="Profile">
       <Details className="lg:grid-cols-2">
@@ -102,6 +156,7 @@ function ProfileCard({ person }: { person: PersonDetail }) {
             "—"
           )}
         </Detail>
+        <TeamsDetail person={person} canEdit={canEdit} />
         <Detail label="Access profile">
           {person.accessProfile ? (
             <TextLink to={`/profiles/${person.accessProfile.id}`}>{person.accessProfile.name}</TextLink>
@@ -109,8 +164,17 @@ function ProfileCard({ person }: { person: PersonDetail }) {
             <ToneBadge tone="warn">none</ToneBadge>
           )}
         </Detail>
-        <Detail label="Start date">{person.startDate ? format.date(person.startDate) : "—"}</Detail>
-        <Detail label="Last day">{person.endDate ? format.date(person.endDate) : "—"}</Detail>
+        <Detail label="Start date">{date(person.startDate)}</Detail>
+        {person.source ? (
+          // As Personio names them; HR sets the last day at work only in an offboarding.
+          <>
+            <Detail label="Contract ends">{date(person.contractEndDate)}</Detail>
+            <Detail label="Termination date">{date(person.terminationDate)}</Detail>
+            <Detail label="Last day at work">{date(person.lastDayAtWork)}</Detail>
+          </>
+        ) : (
+          <Detail label="End date">{date(person.endDate)}</Detail>
+        )}
         <Detail label="Source">
           {person.source ? (
             <>
@@ -122,6 +186,14 @@ function ProfileCard({ person }: { person: PersonDetail }) {
           )}
         </Detail>
       </Details>
+      {person.source && person.endDate ? (
+        // Also for leavers the import no longer lists, whose HR dates stay empty.
+        <p className="text-muted-foreground text-sm">
+          {OFFBOARDED_STATUSES.has(person.status) ? "End date: " : "Offboarding is due after "}
+          {format.date(person.endDate)}
+          {source ? `, ${source}` : ""}.
+        </p>
+      ) : null}
       {person.notes ? (
         <p className="text-muted-foreground text-sm whitespace-pre-line">{person.notes}</p>
       ) : null}
@@ -153,7 +225,7 @@ function AccessCard({ rows }: { rows: AccessRow[] }) {
   return (
     <Section
       title="Access"
-      description="What the access profile and team grant, next to the accounts the app last saw."
+      description="What the access profile and teams grant, next to the accounts the app last saw."
     >
       {rows.length === 0 ? (
         <Empty>No access granted and no accounts known.</Empty>
@@ -203,7 +275,7 @@ export function PersonPage({ id }: { id: number }) {
   if (query.isPending) return <LoadingState />;
   if (query.isError) return <ErrorState error={query.error} onRetry={() => void query.refetch()} />;
   const person = query.data;
-  const lastDayPassed = person.endDate !== null && person.endDate < person.today && person.can.onboard;
+  const endDatePassed = person.endDate !== null && person.endDate < person.today && person.can.onboard;
   return (
     <Page>
       <PageHeader
@@ -216,12 +288,12 @@ export function PersonPage({ id }: { id: number }) {
           <>
             {PERSON_TYPE_LABELS[person.personType]}
             {person.jobTitle ? ` · ${person.jobTitle}` : ""}
-            {person.team ? (
-              <>
+            {person.teams.map((team) => (
+              <span key={team.id}>
                 {" · "}
-                <TextLink to={`/teams/${person.team.id}`}>{person.team.name}</TextLink>
-              </>
-            ) : null}
+                <TextLink to={`/teams/${team.id}`}>{team.name}</TextLink>
+              </span>
+            ))}
           </>
         }
         actions={me.isApprover ? <Actions person={person} /> : null}
@@ -235,16 +307,16 @@ export function PersonPage({ id }: { id: number }) {
           </AlertDescription>
         </Alert>
       ) : null}
-      {lastDayPassed ? (
+      {endDatePassed ? (
         <Alert variant="destructive">
           <AlertDescription>
-            The last day has passed. Clear or change it before onboarding, or the schedule offboards{" "}
+            The end date has passed. Clear or change it before onboarding, or the schedule offboards{" "}
             {person.firstName} right after.
           </AlertDescription>
         </Alert>
       ) : null}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-        <ProfileCard person={person} />
+        <ProfileCard person={person} canEdit={me.isApprover} />
         <Section title="Open work">
           <JobsTable jobs={person.openJobs} showPerson={false} />
         </Section>

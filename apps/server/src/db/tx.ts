@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { getDb, type DbOrTx, type Tx } from "./client";
 import { logger } from "../logger";
+import { runInBackground } from "../core/background";
 
 /**
  * Transactions as the engine uses them: `atomic(fn)` runs `fn` in a
@@ -49,9 +50,8 @@ export function onCommit(fn: () => unknown): void {
     scope.callbacks.push(fn);
     return;
   }
-  void Promise.resolve()
-    .then(fn)
-    .catch((error: unknown) => logger.error({ err: error }, "a callback failed"));
+  // A stop waits for it (main.ts), so a restart does not cut it short.
+  runInBackground(fn, "a callback failed");
 }
 
 /** Whether the error is PostgreSQL's unique violation, also when Drizzle wrapped it (`cause`). */

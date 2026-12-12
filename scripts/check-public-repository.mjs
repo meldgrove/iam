@@ -111,6 +111,11 @@ function check(name) {
       errors.push(`${name}: non-example email domain (${host})`);
   }
   for (const match of content.matchAll(URL_PATTERN)) {
+    if (
+      name === "THIRD_PARTY_NOTICES" &&
+      /^http:\/\/www\.apache\.org\/licenses\/(LICENSE-2\.0)?$/.test(match[0])
+    )
+      continue;
     let host;
     try {
       host = new URL(match[0]).hostname.toLowerCase();

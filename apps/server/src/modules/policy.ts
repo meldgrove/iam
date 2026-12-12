@@ -8,33 +8,44 @@ import {
   type ProfileRow,
   type TeamDetail,
   type TeamRow,
+  type TeamSource,
 } from "@iam/shared/api/iam";
 import { PERSON_TYPE_LABELS, type PersonType } from "@iam/shared/labels";
 import {
   accessProfiles,
   connections,
   people,
+  personTeams,
   profileGrantGroups,
   profileGrants,
   providerGroups,
   teamGroups,
   teams,
   type ProviderGroup,
+  type User,
 } from "../db/schema";
 import { atomic, q } from "../db/tx";
 import type { AppEnv } from "../http/env";
 import { idParam, jsonBody, requireRole } from "../http/middleware";
 import { AppError, notFound, validationError } from "../http/errors";
-import { record } from "../engine/audit";
+import { record, type Operator } from "../engine/audit";
 import { adapterClassOf, isProvisioning, supportsGroups } from "../engine/connections";
 import { fullName } from "../engine/people";
 import { groupLabel } from "../engine/policy";
+import { teamNames, teamsOf } from "../engine/teams";
 
-/** Teams and access profiles: the policy that decides desired access. */
+/**
+ * Teams and access profiles: the policy that decides desired access. The
+ * routes and the operator commands (`cli teams`, `cli profiles`, `cli
+ * groups`) call the same functions.
+ */
 const router = new Hono<AppEnv>();
 
+/** Who saves a team or profile: an admin, or the operator. */
+type Actor = Pick<User, "id" | "email"> | Operator;
+
 /** Account connections with their selectable groups. */
-async function groupConnections(): Promise<GroupConnection[]> {
+export async function groupConnections(): Promise<GroupConnection[]> {
   const rows = (await q().select().from(connections).orderBy(asc(connections.name))).filter(isProvisioning);
   const groups =
     rows.length === 0
@@ -91,12 +102,11 @@ const labelsOf = async (rows: { connectionId: number; group: ProviderGroup }[]) 
 
 // -- teams --------------------------------------------------------------------------
 
-router.get("/teams", async (c) => {
-  requireRole(c, "viewer");
+export async function teamList(): Promise<TeamRow[]> {
   const rows = await q()
     .select({
       team: teams,
-      memberCount: sql<number>`(select count(*) from "iam_person" as member where member.team_id = "iam_team"."id")`,
+      memberCount: sql<number>`(select count(*) from "iam_person_teams" as member where member.team_id = "iam_team"."id")`,
     })
     .from(teams)
     .orderBy(asc(teams.name));
@@ -114,23 +124,44 @@ router.get("/teams", async (c) => {
       description: team.description,
       memberCount: Number(memberCount),
       groups: await labelsOf(own.map((row) => ({ connectionId: row.group.connectionId, group: row.group }))),
+      source: await sourceOf(team.sourceGroupId),
     });
   }
-  return c.json(body);
+  return body;
+}
+
+/** The group a team is made from, if any. */
+async function sourceOf(groupId: number | null): Promise<TeamSource | null> {
+  if (groupId === null) return null;
+  const [row] = await q()
+    .select({ group: providerGroups, connection: connections.name })
+    .from(providerGroups)
+    .innerJoin(connections, eq(connections.id, providerGroups.connectionId))
+    .where(eq(providerGroups.id, groupId));
+  return row
+    ? {
+        id: row.group.id,
+        label: groupLabel(row.group),
+        connection: row.connection,
+        missing: row.group.missing,
+      }
+    : null;
+}
+
+router.get("/teams", async (c) => {
+  requireRole(c, "viewer");
+  return c.json(await teamList());
 });
 
-router.get("/teams/:id", async (c) => {
-  requireRole(c, "viewer");
-  const [team] = await q()
-    .select()
-    .from(teams)
-    .where(eq(teams.id, idParam(c)));
+export async function teamDetail(id: number): Promise<TeamDetail> {
+  const [team] = await q().select().from(teams).where(eq(teams.id, id));
   if (!team) throw notFound();
   const members = await q()
     .select({ person: people, profile: accessProfiles.name })
-    .from(people)
+    .from(personTeams)
+    .innerJoin(people, eq(people.id, personTeams.personId))
     .leftJoin(accessProfiles, eq(accessProfiles.id, people.accessProfileId))
-    .where(and(eq(people.teamId, team.id), ne(people.status, "archived")))
+    .where(and(eq(personTeams.teamId, team.id), ne(people.status, "archived")))
     .orderBy(asc(people.lastName), asc(people.firstName));
   const groups = await q()
     .select({ group: providerGroups, connection: connections.name })
@@ -143,6 +174,7 @@ router.get("/teams/:id", async (c) => {
     id: team.id,
     name: team.name,
     description: team.description,
+    source: await sourceOf(team.sourceGroupId),
     members: members.map(({ person, profile }) => ({
       id: person.id,
       name: fullName(person),
@@ -157,20 +189,34 @@ router.get("/teams/:id", async (c) => {
     })),
     groupIds: groups.map(({ group }) => group.id),
   };
-  return c.json(body);
+  return body;
+}
+
+router.get("/teams/:id", async (c) => {
+  requireRole(c, "viewer");
+  return c.json(await teamDetail(idParam(c)));
 });
 
-async function saveTeam(
+export async function saveTeam(
   id: number | null,
   input: ReturnType<typeof teamInputSchema.parse>,
-  actor: { id: number; email: string },
-) {
+  actor: Actor,
+): Promise<number> {
   const taken = await q()
     .select({ id: teams.id })
     .from(teams)
     .where(and(eq(teams.name, input.name), id ? ne(teams.id, id) : undefined))
     .limit(1);
   if (taken.length > 0) throw validationError({ name: "Team with this Name already exists." });
+  const [current] = id === null ? [] : await q().select().from(teams).where(eq(teams.id, id));
+  const source = await sourceOf(current?.sourceGroupId ?? null);
+  if (source && current && input.name !== current.name) {
+    throw validationError({
+      name: `The name comes from the group ${source.label} at ${source.connection}. Rename the group there.`,
+    });
+  }
+  // The group a team is made from stays one of its groups.
+  const groupIds = source ? [...new Set([...input.groupIds, source.id])] : input.groupIds;
   return atomic(async () => {
     let teamId = id;
     if (teamId === null) {
@@ -185,7 +231,7 @@ async function saveTeam(
         .set({ name: input.name, description: input.description })
         .where(eq(teams.id, teamId));
     }
-    const groups = await groupsById(input.groupIds);
+    const groups = await groupsById(groupIds);
     await q().delete(teamGroups).where(eq(teamGroups.teamId, teamId));
     if (groups.length > 0) {
       await q()
@@ -219,18 +265,20 @@ router.put("/teams/:id", async (c) => {
   return c.json({ id, message: `Saved team ${input.name}.` });
 });
 
-router.delete("/teams/:id", async (c) => {
-  const user = requireRole(c, "admin");
-  const [team] = await q()
-    .select()
-    .from(teams)
-    .where(eq(teams.id, idParam(c)));
+/** Deletes a team; its members keep their access profile and lose its groups at their next access update. */
+export async function deleteTeam(id: number, actor: Actor): Promise<string> {
+  const [team] = await q().select().from(teams).where(eq(teams.id, id));
   if (!team) throw notFound();
   await atomic(async () => {
     await q().delete(teams).where(eq(teams.id, team.id));
-    await record("team.deleted", `Deleted team ${team.name}`, { actor: user });
+    await record("team.deleted", `Deleted team ${team.name}`, { actor });
   });
-  return c.json({ message: `Deleted team ${team.name}.` });
+  return `Deleted team ${team.name}.`;
+}
+
+router.delete("/teams/:id", async (c) => {
+  const user = requireRole(c, "admin");
+  return c.json({ message: await deleteTeam(idParam(c), user) });
 });
 
 // -- access profiles --------------------------------------------------------------
@@ -263,8 +311,7 @@ async function grantsOf(profileIds: number[]) {
   }));
 }
 
-router.get("/profiles", async (c) => {
-  requireRole(c, "viewer");
+export async function profileList(): Promise<ProfileRow[]> {
   const rows = await q()
     .select({
       profile: accessProfiles,
@@ -283,23 +330,24 @@ router.get("/profiles", async (c) => {
       .filter((row) => row.grant.profileId === profile.id)
       .map((row) => ({ connection: row.connection.name, groups: row.groups.map(groupLabel) })),
   }));
-  return c.json(body);
+  return body;
+}
+
+router.get("/profiles", async (c) => {
+  requireRole(c, "viewer");
+  return c.json(await profileList());
 });
 
-router.get("/profiles/:id", async (c) => {
-  requireRole(c, "viewer");
-  const [profile] = await q()
-    .select()
-    .from(accessProfiles)
-    .where(eq(accessProfiles.id, idParam(c)));
+export async function profileDetail(id: number): Promise<ProfileDetail> {
+  const [profile] = await q().select().from(accessProfiles).where(eq(accessProfiles.id, id));
   if (!profile) throw notFound();
   const members = await q()
-    .select({ person: people, team: teams.name })
+    .select({ person: people })
     .from(people)
-    .leftJoin(teams, eq(teams.id, people.teamId))
     .where(and(eq(people.accessProfileId, profile.id), ne(people.status, "archived")))
     .orderBy(asc(people.lastName), asc(people.firstName))
     .limit(200);
+  const memberships = await teamsOf(members.map((row) => row.person.id));
   const body: ProfileDetail = {
     id: profile.id,
     name: profile.name,
@@ -309,21 +357,26 @@ router.get("/profiles/:id", async (c) => {
       connection: { id: row.connection.id, name: row.connection.name, enabled: row.connection.enabled },
       groups: row.groups.map((group) => ({ id: group.id, label: groupLabel(group), missing: group.missing })),
     })),
-    people: members.map(({ person, team }) => ({
+    people: members.map(({ person }) => ({
       id: person.id,
       name: fullName(person),
       status: person.status,
-      team,
+      team: teamNames(memberships.get(person.id)),
     })),
   };
-  return c.json(body);
+  return body;
+}
+
+router.get("/profiles/:id", async (c) => {
+  requireRole(c, "viewer");
+  return c.json(await profileDetail(idParam(c)));
 });
 
-async function saveProfile(
+export async function saveProfile(
   id: number | null,
   input: ReturnType<typeof profileInputSchema.parse>,
-  actor: { id: number; email: string },
-) {
+  actor: Actor,
+): Promise<number> {
   const errors: Record<string, string> = {};
   const taken = await q()
     .select({ id: accessProfiles.id })
@@ -423,12 +476,9 @@ router.put("/profiles/:id", async (c) => {
   });
 });
 
-router.delete("/profiles/:id", async (c) => {
-  const user = requireRole(c, "admin");
-  const [profile] = await q()
-    .select()
-    .from(accessProfiles)
-    .where(eq(accessProfiles.id, idParam(c)));
+/** Deletes an access profile that nobody has. */
+export async function deleteProfile(id: number, actor: Actor): Promise<string> {
+  const [profile] = await q().select().from(accessProfiles).where(eq(accessProfiles.id, id));
   if (!profile) throw notFound();
   const assigned = await q()
     .select({ id: people.id })
@@ -439,9 +489,14 @@ router.delete("/profiles/:id", async (c) => {
     throw new AppError(409, "protected", `${profile.name} is still assigned to people.`);
   await atomic(async () => {
     await q().delete(accessProfiles).where(eq(accessProfiles.id, profile.id));
-    await record("profile.deleted", `Deleted access profile ${profile.name}`, { actor: user });
+    await record("profile.deleted", `Deleted access profile ${profile.name}`, { actor });
   });
-  return c.json({ message: `Deleted access profile ${profile.name}.` });
+  return `Deleted access profile ${profile.name}.`;
+}
+
+router.delete("/profiles/:id", async (c) => {
+  const user = requireRole(c, "admin");
+  return c.json({ message: await deleteProfile(idParam(c), user) });
 });
 
 export default router;

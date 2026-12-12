@@ -1,4 +1,4 @@
-import { and, desc, eq, gte, inArray, isNotNull, lt, lte, or, isNull } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, isNotNull, lt, lte, or, isNull, sql } from "drizzle-orm";
 import { AdapterKind } from "../adapters/base";
 import { addDays, formatDate, today } from "../core/time";
 import {
@@ -12,11 +12,11 @@ import {
   type SyncRun,
   type Workflow,
 } from "../db/schema";
-import { q } from "../db/tx";
+import { atomic, q } from "../db/tx";
 import pg from "pg";
 import { connectionOptions } from "../db/client";
 import { logger } from "../logger";
-import { kindOf, syncIntervalMinutes } from "./connections";
+import { canTestConnection, kindOf, syncIntervalMinutes, testConnection } from "./connections";
 import { settleFinishedWorkflows } from "./jobs";
 import { LifecycleError, startWorkflow } from "./lifecycle";
 import { loadSettings } from "./settings";
@@ -24,7 +24,7 @@ import { canCompareAccounts, compareAccounts, importPeople, recoverStoppedReads 
 
 /**
  * What the worker starts on its own: onboarding before start dates,
- * offboarding after end dates, people imports and account comparisons.
+ * offboarding after end dates, connection checks, people imports and account comparisons.
  */
 
 /**
@@ -39,6 +39,7 @@ export const SYNC_LOCK_ID = 7_340_116_202;
  * 30, 60 and so on, never later than the interval.
  */
 export const SYNC_RETRY_MINUTES = 15;
+const CHECK_INTERVAL_MINUTES = 15;
 
 export async function startDueOnboarding(): Promise<Workflow[]> {
   const settings = await loadSettings();
@@ -117,7 +118,39 @@ export async function startDueOffboarding(): Promise<Workflow[]> {
   return started;
 }
 
-/** The read the schedule runs at the connection, if any. */
+/** Check one connection per round, giving priority to those least recently attempted. */
+export async function runDueConnectionCheck(): Promise<void> {
+  await exclusive(SYNC_LOCK_ID, async () => {
+    const connection = await atomic(async () => {
+      const now = new Date();
+      const cutoff = new Date(now.getTime() - CHECK_INTERVAL_MINUTES * 60_000);
+      const overdue = await q()
+        .select()
+        .from(connections)
+        .where(
+          and(
+            eq(connections.enabled, true),
+            or(isNull(connections.checkedAt), lte(connections.checkedAt, cutoff)),
+            or(isNull(connections.checkAttemptedAt), lte(connections.checkAttemptedAt, cutoff)),
+          ),
+        )
+        .orderBy(
+          sql`greatest(${connections.checkedAt}, ${connections.checkAttemptedAt}) asc nulls first`,
+          connections.id,
+        )
+        .for("update");
+      const next = overdue.find(canTestConnection);
+      if (next) {
+        // A stopped check waits its turn after restart. Last check still shows the last result.
+        await q().update(connections).set({ checkAttemptedAt: now }).where(eq(connections.id, next.id));
+      }
+      return next;
+    });
+    if (connection) await testConnection(connection);
+  });
+}
+
+/** The sync the schedule runs at the connection, if any. */
 function syncKind(connection: Connection): SyncKind | null {
   if (kindOf(connection) === AdapterKind.HR_SOURCE) return "people";
   if (kindOf(connection) === AdapterKind.PROVISIONING && canCompareAccounts(connection)) return "accounts";

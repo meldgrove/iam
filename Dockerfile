@@ -48,6 +48,7 @@ ENV NODE_ENV=production \
     WORKER_ALIVE_FILE=/tmp/iam-worker-alive
 WORKDIR /app
 COPY --from=prod-deps --chown=iam:iam /app/node_modules ./node_modules
+COPY --from=build --chown=iam:iam /app/THIRD_PARTY_NOTICES ./THIRD_PARTY_NOTICES
 COPY --from=build --chown=iam:iam /app/package.json ./package.json
 COPY --from=build --chown=iam:iam /app/apps/server/package.json ./apps/server/package.json
 COPY --from=build --chown=iam:iam /app/apps/server/dist ./apps/server/dist

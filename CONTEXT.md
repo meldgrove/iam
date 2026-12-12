@@ -5,8 +5,13 @@ explains how the pieces work together.
 
 - **Person**: someone whose access the app manages. Has a type (employee,
   intern, freelancer, volunteer, external), a status (planned, onboarding,
-  active, offboarding, offboarded, archived), a team, an access profile, a
-  start date and a last day.
+  active, offboarding, offboarded, archived), teams, an access profile, a
+  start date and an end date. The people import keeps the HR system's
+  department; an approver is offered the team of that name and confirms it.
+- **End date**: the schedule starts a person's offboarding the day after it.
+  An import from Personio sets it to the last day at work, else the
+  termination date, else the contract end, and keeps those three dates under
+  Personio's names for the person page.
 - **App user**: someone who may use this app, with a role (viewer, approver,
   admin). May be linked to a person; offboarding that person turns the app
   user off.
@@ -27,9 +32,12 @@ explains how the pieces work together.
   group catalog, or added by hand for apps without a group API.
 - **Access profile**: the accounts, with groups, a kind of person gets. One
   profile can be the default for each person type.
-- **Team**: a group of people; its groups apply at every connection where the
-  member's profile grants an account.
-- **Desired access**: what profile and team grant, for people whose status
+- **Team**: a group of people; a person can be in several. Its groups apply
+  at every connection where the member's profile grants an account. Made by
+  hand, or from groups: a connection's Teams setting names a group path, and
+  the group import makes a team of each group directly below it. Such a team
+  takes its name from the group and keeps that group among its groups.
+- **Desired access**: what profile and teams grant, for people whose status
   allows access; nothing for everyone else.
 - **Managed group**: a group any profile or team uses. The app adds and
   removes only managed groups.

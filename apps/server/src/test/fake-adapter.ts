@@ -24,6 +24,8 @@ export class FakeStore {
     ["g-eng", "Engineering"],
     ["g-ops", "Operations"],
   ]);
+  /** Group paths other than `/<name>`, by group ID. */
+  groupPaths = new Map<string, string>();
   failWith: Error | null = null;
   /** Thrown once by the next addToGroup. */
   failGroupWith: Error | null = null;
@@ -47,6 +49,7 @@ export class FakeAdapter extends Adapter {
     field("url", "URL", { kind: "url", destination: true }),
     field("token", "Token", { kind: "secret", required: true }),
     field("sync_interval_minutes", "Compare every", { kind: "int", default: 0 }),
+    field("team_root", "Teams"),
   ];
   /** The initial password a new account gets (null: none). */
   static password: string | null = null;
@@ -63,7 +66,13 @@ export class FakeAdapter extends Adapter {
   }
 
   override async listGroups(): Promise<ExternalGroup[]> {
-    return [...STORE.groups].map(([id, name]) => externalGroup(id, name, { path: `/${name}` }));
+    return [...STORE.groups].map(([id, name]) =>
+      externalGroup(id, name, { path: STORE.groupPaths.get(id) ?? `/${name}` }),
+    );
+  }
+
+  override teamRoot(): string {
+    return String(this.setting("team_root", ""));
   }
 
   external(accountId: string): ExternalAccount {

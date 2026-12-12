@@ -4,7 +4,7 @@ Self-hosted identity and access management for organizations that run their
 own tools: one place for the people who work with you, the access each of
 them should have, and the onboarding and offboarding that follow from it.
 
-- **People** with type, team, manager, access profile, start date and last day,
+- **People** with type, teams, manager, access profile and start and end dates,
   added by hand or imported from Personio.
 - **Access profiles** say which apps a kind of person gets an account in, and
   the groups there. **Teams** add their own groups.

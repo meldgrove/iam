@@ -4,6 +4,7 @@ import {
   accessProfiles,
   connections,
   people,
+  personTeams,
   profileGrants,
   providerGroups,
   teamGroups,
@@ -62,17 +63,18 @@ export async function seedDemo(adminEmail: string): Promise<void> {
   ] as const;
   for (const [first, last, type, profile, team, start, end] of list) {
     const workEmail = `${first.toLowerCase()}.${last.toLowerCase()}@example.invalid`;
-    await getOrCreate(people, eq(people.workEmail, workEmail), {
+    const person = await getOrCreate(people, eq(people.workEmail, workEmail), {
       firstName: first,
       lastName: last,
       workEmail,
       personType: type,
       accessProfileId: profile,
-      teamId: team,
       startDate: start,
       endDate: end,
       personalEmail: `${first.toLowerCase()}@personal.example.invalid`,
     });
+    if (team !== null)
+      await q().insert(personTeams).values({ personId: person.id, teamId: team }).onConflictDoNothing();
   }
 }
 

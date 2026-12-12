@@ -4,12 +4,12 @@ import { workerHeartbeats } from "../db/schema";
 import { getDb } from "../db/client";
 import { logger } from "../logger";
 import { claimNextJob, recoverStaleJobs, runJob } from "../engine/jobs";
-import { runDueSync, runSchedule } from "../engine/schedule";
+import { runDueConnectionCheck, runDueSync, runSchedule } from "../engine/schedule";
 import { noteProgress, secondsWithoutProgress, startWatchdog } from "./liveness";
 
 /**
- * The worker: runs queued jobs and, once a minute, the schedule and one due
- * read from a connection.
+ * The worker: runs queued jobs and, once a minute, the schedule and due
+ * connection checks and syncs.
  *
  * One worker is enough for most organizations; more can run side by side,
  * because each job is claimed with a row lock, one worker at a time runs the
@@ -34,7 +34,7 @@ export class Worker {
   private lastBeat: number | null = null;
   private wake: (() => void) | null = null;
 
-  /** One round: recover stale jobs, the schedule when due, the queued jobs, one due read. */
+  /** One round: recover stale jobs, run the schedule, jobs, a due sync and a due check. */
   async round(options: { scheduleDue: boolean }): Promise<number> {
     await this.beat();
     // A failing schedule must not hold up the jobs, and the other way round.
@@ -53,13 +53,18 @@ export class Worker {
     } catch (error) {
       logger.error({ err: error }, "worker round failed");
     }
-    // Reads come after the jobs, one per minute at most: a slow connection holds
-    // up the jobs for one read, and the jobs queued meanwhile run next.
     if (options.scheduleDue && !this.stopping) {
       try {
         await runDueSync();
       } catch (error) {
         logger.error({ err: error }, "worker read failed");
+      }
+    }
+    if (options.scheduleDue && !this.stopping) {
+      try {
+        await runDueConnectionCheck();
+      } catch (error) {
+        logger.error({ err: error }, "worker connection check failed");
       }
     }
     return ran;

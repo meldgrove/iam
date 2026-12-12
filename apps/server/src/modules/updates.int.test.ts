@@ -279,7 +279,10 @@ describe("updates API", () => {
     for (const page of ["/login", "/", "/admin/settings"]) {
       const response = await app.request(page, { headers: { accept: "text/html" } });
       expect(response.status, page).toBe(200);
-      expect(await response.text(), page).toBe(html);
+      const nonce = response.headers.get("content-security-policy")?.match(/'nonce-([^']+)'/)?.[1];
+      expect(nonce, page).toBeTruthy();
+      const meta = `<meta name="csp-style-nonce" content="${nonce}" />\n`;
+      expect(await response.text(), page).toBe(html.replace("</head>", meta + "</head>"));
     }
   });
 });

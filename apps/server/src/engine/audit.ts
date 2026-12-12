@@ -18,6 +18,9 @@ export type Operator = { readonly [OPERATOR]: true; readonly command: string };
 /** Who changes a setting: an admin of the web app or the operator. */
 export type Actor = User | Operator;
 
+/** A recorded change may also come from a scheduled job (no actor). */
+export type AuditActor = Pick<User, "id" | "email"> | Operator | null;
+
 /** The operator running `command`, e.g. `cli settings apply connections`. Command line only. */
 export function operator(command: string): Operator {
   return { [OPERATOR]: true, command };
@@ -25,6 +28,11 @@ export function operator(command: string): Operator {
 
 export function isOperator(actor: unknown): actor is Operator {
   return typeof actor === "object" && actor !== null && OPERATOR in actor;
+}
+
+/** The app user behind an actor, for columns such as "created by": none for the operator. */
+export function userIdOf(actor: Pick<User, "id"> | Operator | null | undefined): number | null {
+  return actor && !isOperator(actor) ? actor.id : null;
 }
 
 /** What an event is about, e.g. `{ type: "job", id: 7 }` (the Django model name in lower case). */
@@ -35,7 +43,7 @@ export async function record(
   summary: string,
   options: {
     /** An app user, or the operator (labelled `operator`, with the command in the details). */
-    actor?: Pick<User, "id" | "email"> | Operator | null;
+    actor?: AuditActor;
     /** Who acted when it was no app user, e.g. an API key; default: the worker. */
     actorLabel?: string;
     personId?: number | null;

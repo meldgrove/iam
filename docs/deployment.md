@@ -120,13 +120,17 @@ when a deploy stops it, and web 40 seconds to finish its requests.
    the policy is ready; while a connection is off, changes there become tasks.
 2. **Access profiles:** one per kind of person, with the accounts and groups
    they get. Mark the default profile per person type.
-3. **Teams:** with the groups their members join.
+3. **Teams:** with the groups their members join. Or set the Keycloak
+   connection's **Teams** path and import its groups: that makes the teams
+   (docs/connections.md).
 4. **Accounts:** on each connection's page in Admin › Connections, run
    "Compare accounts now". It links existing accounts to people by work
    email or username and lists drift. An
    account whose username matches but whose email is someone else's stays
    unlinked.
-5. **People:** add them, or connect Personio to import them.
+5. **People:** add them, or connect Personio to import them. With a
+   **Teams** path: compare accounts again, so the accounts are linked, then
+   run `cli teams take-members` for the teams' starting members.
 6. **Admin › Settings:** onboarding lead time, automatic onboarding and
    offboarding, the daily removal limit, who gets task emails, the person
    types other apps may request ([api.md](api.md)), and the update channel
@@ -139,10 +143,11 @@ Connections, Admin › Settings and API keys can also be set on the server
 ## Settings from the command line
 
 Everything an admin sets in **Admin › Connections**, **Admin › Settings**
-and **Admin › API keys** can also be set on the server, without a browser,
-by an operator or by AI with access to the server. The command runs the
-same code as the admin pages: the same checks, the same encryption, the
-same audit log, where it appears as `operator` with the command.
+and **Admin › API keys**, the teams, the access profiles and the people
+can also be set on the server, without a browser, by an operator or by AI
+with access to the server. The command runs the same code as the pages:
+the same checks, the same encryption, the same audit log, where it appears
+as `operator` with the command. The operator has an admin's rights.
 
 ```sh
 docker compose run --rm -T migrate cli settings list
@@ -164,9 +169,26 @@ command.
 | `cli settings apply connections --id <id>` | Saves a connection, as its edit form does. |
 | `cli settings remove connections --id <id>` | Deletes a connection that has no jobs and no access profile. |
 | `cli settings test connections --id <id>` | The "Test connection" button. |
+| `cli settings import-groups connections --id <id>` | The "Import groups" button. |
+| `cli settings sync connections --id <id>` | "Compare accounts now", or "Import people now" for an HR system. |
 | `cli tokens create api-key --name <name>` | A new API key for another app ([api.md](api.md)): printed once, alone on stdout. Run it with `docker compose exec` ([API keys](#api-keys)). |
 | `cli tokens list [--json]` | The API keys: name, first characters, created, last used, revoked. |
 | `cli tokens revoke <id>` | Revokes an API key. |
+| `cli groups list [--json]` | The groups teams and access profiles can grant, by connection, with their IDs. Import a connection's groups first. |
+| `cli teams list [--json]` | The teams: ID, name, members, groups. |
+| `cli teams show --id <id>` | A team's edit form as JSON (`name`, `description`, `groupIds`): the body for `apply`, with the groups' names to read. |
+| `cli teams apply [--id <id>]` | Saves a team from the body on stdin; without `--id`, adds one. |
+| `cli teams remove --id <id>` | Deletes a team. |
+| `cli teams take-members` | Puts people in the teams made from groups (the Keycloak connection's Teams setting) whose group their account is in now. Reads the connected app; only adds. Prints what it added and the accounts it could not read. |
+| `cli profiles list [--json]` | The access profiles: ID, name, people, connections, default for. |
+| `cli profiles show --id <id>` | A profile's edit form as JSON (`name`, `description`, `defaultFor`, `grants` with `connectionId` and `groupIds`). |
+| `cli profiles apply [--id <id>]` | Saves an access profile from the body on stdin; without `--id`, adds one. |
+| `cli profiles remove --id <id>` | Deletes an access profile that nobody has. |
+| `cli people …` | Print personal data: run them with `docker compose exec -T web cli people …`, since Docker keeps what `run` prints in its log. |
+| `cli people list [--json]` | Everyone not archived: ID, name, work email, person type, status, teams, access profile. |
+| `cli people show --id <id>` | A person's edit form as JSON: the body for `apply --id`. |
+| `cli people apply [--id <id>]` | Saves a person from the body on stdin; without `--id`, adds one. An empty `accessProfileId` takes the default profile of the person type. |
+| `cli people start <kind> --id <id>` | Starts `onboarding`, `access_update` or `offboarding`, as the person's page does. |
 
 Exit codes: 0 done; 1 the app refuses, with the admin page's message on
 stderr; 2 a wrong command, or a body that is not JSON. After `apply`, the
@@ -345,6 +367,24 @@ runs Docker Compose with the files that started the updater, so it fails
 while those name a deleted file.
 
 Database migrations run automatically in `migrate`.
+
+### Upgrade to multiple teams and reviewed sign-in
+
+1. Rehearse on an isolated restore with outbound access blocked. Keep the
+   database, encryption keys, sign-in settings and previous image together
+   for rollback. Stop the old web and worker processes before migration.
+2. Run the new image's `migrate` command. The first upgrade from single
+   teams copies each person's existing team into `iam_person_teams`. A
+   database with the earlier `0009_person_teams` migration keeps its
+   memberships, even when the previous single team differs. Compare
+   memberships, access profiles and end dates before allowing writes.
+3. [Review the staff mapping](authentication.md#upgrades-and-provider-replacement)
+   before reopening sign-in. Keep `READ_ONLY=1` on rehearsal installations.
+   Check the Personio end dates and suggested teams before enabling
+   automatic workflows. Reload any old person forms before saving.
+4. To go back after team changes, stop web and worker, reconcile later
+   changes and restore the matching pre-upgrade backup and configuration.
+   Single-team releases cannot read current multi-team assignments.
 
 ## Upgrade from the Django version
 
