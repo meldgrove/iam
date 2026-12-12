@@ -127,7 +127,7 @@ services:
   # does not become healthy. Without the host setup, it only checks. Never
   # publish its port.
   updater:
-    image: ghcr.io/meldgrove/updater:0.2
+    image: ghcr.io/meldgrove/updater:${UPDATER_VERSION:-0.2}
     restart: unless-stopped
     mem_limit: 64m
     environment:
