@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { overrideConfigForTests, resetConfigForTests } from "../config";
-import { emailVerified, roleFromGroups } from "./claims";
+import { roleFromGroups } from "./claims";
 
 /** Port of tests/test_auth.py: the claims rules that need no database. */
 
@@ -14,12 +14,11 @@ const claims = (extra: Record<string, unknown> = {}) => ({
 describe("claims", () => {
   afterEach(() => resetConfigForTests());
 
-  it.each([[1], [["true"]], [{ verified: true }]])(
-    "refuses an email_verified claim of another type (%j)",
-    (value) => {
-      expect(emailVerified(claims({ email_verified: value }))).toBe(false);
-    },
-  );
+  it("denies missing or malformed group claims", () => {
+    overrideConfigForTests({ adminGroups: ["admins"] });
+    for (const groups of [undefined, "admins", ["admins", 42], {}])
+      expect(roleFromGroups(claims({ groups }))).toBeNull();
+  });
 
   it("never matches a group of that name further down", () => {
     // Otherwise everyone in any "/team/admins" would become an admin of this app.

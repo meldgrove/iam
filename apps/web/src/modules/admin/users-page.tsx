@@ -20,7 +20,7 @@ export function UsersPage() {
     <Page>
       <PageHeader
         title="Users and roles"
-        description="Who may use this app. Viewers read; approvers manage people, workflows and tasks; admins also manage policy, connections, users and settings."
+        description="An operator must map each user ID to a provider account before sign-in. Viewers read. Approvers manage people, workflows and tasks. Admins also manage policy, connections, users and settings."
         actions={
           <Button asChild>
             <Link to="/admin/users/new">Add user</Link>
@@ -54,6 +54,7 @@ export function UsersPage() {
                     <TableRow key={user.id}>
                       <TableCell>
                         <TextLink to={`/admin/users/${user.id}`}>{user.email}</TextLink>
+                        <div className="text-xs">User ID {user.id}</div>
                       </TableCell>
                       <TableCell>{user.displayName || "—"}</TableCell>
                       <TableCell>{ROLE_LABELS[user.role]}</TableCell>

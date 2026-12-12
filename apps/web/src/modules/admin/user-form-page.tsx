@@ -78,8 +78,8 @@ function UserForm({ user, people }: { user: UserRow | null; people: Ref[] }) {
       <PageHeader
         title={user ? `Edit ${user.email}` : "Add user"}
         description={
-          user?.roleSource === "provider"
-            ? "The role comes from a group claim of the sign-in provider and is updated at each sign-in. Changing it here sets it locally."
+          user?.linked && user.roleSource === "provider"
+            ? "Change this role in the sign-in provider. IAM checks group membership at each sign-in."
             : undefined
         }
       />
@@ -90,7 +90,7 @@ function UserForm({ user, people }: { user: UserRow | null; people: Ref[] }) {
               id="email"
               label="Email"
               type="email"
-              hint="The address the sign-in provider confirms. The first sign-in links the account."
+              hint="For identification only. An operator must map the user ID to a provider account."
               value={email}
               onChange={setEmail}
               error={errors.email}
@@ -106,14 +106,22 @@ function UserForm({ user, people }: { user: UserRow | null; people: Ref[] }) {
               error={errors.displayName}
               maxLength={200}
             />
-            <SelectField
-              id="role"
-              label="Role"
-              value={role}
-              onChange={(value) => setRole(value as Role)}
-              options={ROLE_OPTIONS}
-              error={errors.role}
-            />
+            {user?.linked && user.roleSource === "provider" ? (
+              <div>
+                Role from provider
+                <br />
+                {ROLE_LABELS[role]}
+              </div>
+            ) : (
+              <SelectField
+                id="role"
+                label="Role"
+                value={role}
+                onChange={(value) => setRole(value as Role)}
+                options={ROLE_OPTIONS}
+                error={errors.role}
+              />
+            )}
             <SelectField
               id="person"
               label="Person"

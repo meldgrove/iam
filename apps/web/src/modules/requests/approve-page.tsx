@@ -26,7 +26,7 @@ export function valuesFromRequest(request: IdentityRequestDetail): Partial<Perso
     personalEmail: request.personalEmail,
     jobTitle: request.jobTitle,
     personType: request.personType,
-    teamId: request.team ? String(request.team.id) : "",
+    teamIds: request.team ? [request.team.id] : [],
     managerId: request.manager ? String(request.manager.id) : "",
     startDate: request.startDate ?? "",
     endDate: request.endDate ?? "",

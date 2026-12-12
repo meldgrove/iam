@@ -3,6 +3,7 @@ import {
   accessProfiles,
   connections,
   people,
+  personTeams,
   profileGrantGroups,
   profileGrants,
   providerGroups,
@@ -116,7 +117,7 @@ export async function makeTeam(groups: ProviderGroup[], name = "Engineering"): P
   return team!;
 }
 
-/** Ada Lovelace, planned, with the profile and team. */
+/** Ada Lovelace, planned, with the profile and team (`teamId`: puts her in that team). */
 export async function makePerson(values: Partial<typeof people.$inferInsert> = {}): Promise<Person> {
   const [person] = await getDb()
     .insert(people)
@@ -128,6 +129,8 @@ export async function makePerson(values: Partial<typeof people.$inferInsert> = {
       ...values,
     })
     .returning();
+  if (values.teamId)
+    await getDb().insert(personTeams).values({ personId: person!.id, teamId: values.teamId });
   return person!;
 }
 

@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { and, asc, eq, inArray, ne, or, sql, type SQL } from "drizzle-orm";
 import {
+  addToTeamSchema,
   personInputSchema,
   startWorkflowSchema,
   WORKFLOW_KINDS,
@@ -18,6 +19,7 @@ import {
   connections,
   jobs,
   people,
+  personTeams,
   tasks,
   teams,
   workflows,
@@ -29,7 +31,7 @@ import { atomic, q } from "../db/tx";
 import type { AppEnv } from "../http/env";
 import { idParam, jsonBody, requireRole } from "../http/middleware";
 import { AppError, notFound, validationError } from "../http/errors";
-import { record } from "../engine/audit";
+import { isOperator, record, type Operator } from "../engine/audit";
 import {
   archivePerson,
   canArchive,
@@ -42,6 +44,7 @@ import { lockPerson } from "../engine/jobs";
 import { fullName, loginName } from "../engine/people";
 import { entitledAccess } from "../engine/policy";
 import { defaultProfileFor } from "../engine/sync";
+import { addToTeam, setTeams, suggestedTeams, teamNames, teamsOf } from "../engine/teams";
 import { eventRows, jobRows, pageNumber, paginate, countOf, taskRows, workflowRows, iso } from "./rows";
 
 const router = new Hono<AppEnv>();
@@ -70,7 +73,11 @@ router.get("/people", async (c) => {
   }
   if (status) filters.push(eq(people.status, status as Person["status"]));
   else if (!search) filters.push(ne(people.status, "archived"));
-  if (/^[0-9]+$/.test(team)) filters.push(eq(people.teamId, Number(team)));
+  if (/^[0-9]+$/.test(team)) {
+    filters.push(
+      sql`exists (select 1 from ${personTeams} where ${personTeams.personId} = ${people.id} and ${personTeams.teamId} = ${Number(team)})`,
+    );
+  }
   const where = and(...filters);
   const total = await countOf(people, where);
   const page = await paginate<PersonRow>(
@@ -79,21 +86,21 @@ router.get("/people", async (c) => {
     PER_PAGE,
     async (limit, offset) => {
       const rows = await q()
-        .select({ person: people, team: teams.name, profile: accessProfiles.name })
+        .select({ person: people, profile: accessProfiles.name })
         .from(people)
-        .leftJoin(teams, eq(teams.id, people.teamId))
         .leftJoin(accessProfiles, eq(accessProfiles.id, people.accessProfileId))
         .where(where)
         .orderBy(asc(people.lastName), asc(people.firstName), asc(people.id))
         .limit(limit)
         .offset(offset);
-      return rows.map(({ person, team: teamName, profile }) => ({
+      const memberships = await teamsOf(rows.map((row) => row.person.id));
+      return rows.map(({ person, profile }) => ({
         id: person.id,
         name: fullName(person),
         workEmail: person.workEmail,
         personType: person.personType,
         status: person.status,
-        team: teamName,
+        team: teamNames(memberships.get(person.id)),
         accessProfile: profile,
         startDate: person.startDate,
         endDate: person.endDate,
@@ -127,7 +134,10 @@ router.get("/people/options", async (c) => {
   return c.json(body);
 });
 
-async function personOr404(id: number): Promise<Person> {
+/** Who adds or edits a person: an app user, or the operator (`cli people`, with an admin's rights). */
+type Actor = User | Operator;
+
+export async function personOr404(id: number): Promise<Person> {
   const [person] = await q().select().from(people).where(eq(people.id, id));
   if (!person) throw notFound();
   return person;
@@ -136,7 +146,7 @@ async function personOr404(id: number): Promise<Person> {
 router.get("/people/:id", async (c) => {
   requireRole(c, "viewer");
   const person = await personOr404(idParam(c));
-  const ref = async (table: typeof teams | typeof accessProfiles, id: number | null) => {
+  const ref = async (table: typeof accessProfiles, id: number | null) => {
     if (id === null) return null;
     const [row] = await q().select({ id: table.id, name: table.name }).from(table).where(eq(table.id, id));
     return row ?? null;
@@ -192,11 +202,16 @@ router.get("/people/:id", async (c) => {
     jobTitle: person.jobTitle,
     personType: person.personType,
     status: person.status,
-    team: await ref(teams, person.teamId),
+    teams: (await teamsOf([person.id])).get(person.id) ?? [],
+    department: person.department,
+    suggestedTeams: await suggestedTeams(person),
     manager: manager ? { id: manager.id, name: fullName(manager) } : null,
     accessProfile: await ref(accessProfiles, person.accessProfileId),
     startDate: person.startDate,
     endDate: person.endDate,
+    contractEndDate: person.contractEndDate,
+    terminationDate: person.terminationDate,
+    lastDayAtWork: person.lastDayAtWork,
     source: source ? { connection: source.name, id: person.sourceId } : null,
     notes: person.notes,
     onboardingPaused: person.onboardingPaused,
@@ -216,7 +231,8 @@ router.get("/people/:id", async (c) => {
   return c.json(body);
 });
 
-export type Values = Omit<typeof people.$inferInsert, "id">;
+/** A person's row, and the teams they are in. */
+export type Values = Omit<typeof people.$inferInsert, "id"> & { teamIds: number[] };
 
 /** Validates the form as Django's PersonForm did, beyond the schema: choices that exist, a unique work email. */
 export async function cleanPerson(
@@ -233,13 +249,17 @@ export async function cleanPerson(
       .limit(1);
     if (taken.length > 0) errors.workEmail = "Person with this Work email already exists.";
   }
-  const exists = async (table: typeof teams | typeof accessProfiles | typeof people, id: number | null) => {
+  const exists = async (table: typeof accessProfiles | typeof people, id: number | null) => {
     if (id === null) return true;
     const [row] = await q().select({ id: table.id }).from(table).where(eq(table.id, id));
     return Boolean(row);
   };
   const invalidChoice = "Select a valid choice. That choice is not one of the available choices.";
-  if (!(await exists(teams, input.teamId))) errors.teamId = invalidChoice;
+  const teamIds = [...new Set(input.teamIds)];
+  if (teamIds.length > 0) {
+    const found = await q().select({ id: teams.id }).from(teams).where(inArray(teams.id, teamIds));
+    if (found.length !== teamIds.length) errors.teamIds = invalidChoice;
+  }
   if (!(await exists(accessProfiles, input.accessProfileId))) errors.accessProfileId = invalidChoice;
   if (input.managerId !== null) {
     const [manager] = await q().select().from(people).where(eq(people.id, input.managerId));
@@ -255,7 +275,7 @@ export async function cleanPerson(
     username: input.username,
     jobTitle: input.jobTitle,
     personType: input.personType,
-    teamId: input.teamId,
+    teamIds,
     managerId: input.managerId,
     // Empty: the profile that is the default for the person type.
     accessProfileId: input.accessProfileId ?? (await defaultProfileFor(input.personType)),
@@ -273,7 +293,6 @@ const FIELD_NAMES: Record<string, string> = {
   username: "username",
   jobTitle: "job_title",
   personType: "person_type",
-  teamId: "team",
   managerId: "manager",
   accessProfileId: "access_profile",
   startDate: "start_date",
@@ -282,9 +301,11 @@ const FIELD_NAMES: Record<string, string> = {
 };
 
 /** Adds a person from the checked values of the form, and audits it. */
-export async function addPerson(values: Values, actor: User): Promise<Person> {
+export async function addPerson(values: Values, actor: Actor): Promise<Person> {
   return atomic(async () => {
-    const [created] = await q().insert(people).values(values).returning();
+    const { teamIds, ...row } = values;
+    const [created] = await q().insert(people).values(row).returning();
+    await setTeams(created!.id, teamIds);
     await record("person.created", `Added ${fullName(created!)}`, {
       actor,
       personId: created!.id,
@@ -301,11 +322,15 @@ router.post("/people", async (c) => {
   return c.json({ id: person.id, message: `Added ${fullName(person)}.` }, 201);
 });
 
-router.put("/people/:id", async (c) => {
-  const user = requireRole(c, "approver");
-  const id = idParam(c);
-  await personOr404(id);
-  const input = await jsonBody(c, personInputSchema);
+/**
+ * Saves the edit form of an existing person and audits it. Returns the
+ * page's message, and whether access changed (an access update applies it).
+ */
+export async function updatePerson(
+  id: number,
+  input: ReturnType<typeof personInputSchema.parse>,
+  actor: Actor,
+): Promise<{ message: string; info: boolean }> {
   const result = await atomic(async () => {
     // The form saves the whole row: the lock keeps it from writing back a
     // status a workflow changed meanwhile.
@@ -317,29 +342,67 @@ router.put("/people/:id", async (c) => {
     const changed = Object.keys(FIELD_NAMES).filter(
       (key) => (person[key as keyof Person] ?? null) !== (submitted[key as keyof Values] ?? null),
     );
-    // Changing the last day can cause the worker to turn off the linked app user.
-    if (changed.includes("endDate") && (await higherRoleAppUser(person, user))) {
-      throw validationError({ endDate: "Only an admin can change this person's last day." });
+    const { teamIds, ...row } = values;
+    // Changing the end date can cause the worker to turn off the linked app user.
+    // The operator has an admin's rights, and no app user has a higher role.
+    if (changed.includes("endDate") && !isOperator(actor) && (await higherRoleAppUser(person, actor))) {
+      throw validationError({ endDate: "Only an admin can change this person's end date." });
     }
-    const update: Partial<Person> = { ...values };
+    const update: Partial<Person> = { ...row };
     if (changed.includes("startDate") || changed.includes("accessProfileId")) update.onboardingPaused = false;
     await q().update(people).set(update).where(eq(people.id, id));
+    if (await setTeams(id, teamIds)) changed.push("teamIds");
     const saved = { ...person, ...update };
+    const fields = { ...FIELD_NAMES, teamIds: "teams" };
     await record("person.updated", `Edited ${fullName(saved)}`, {
-      actor: user,
+      actor,
       personId: id,
       target: { type: "person", id },
-      details: { fields: changed.map((key) => FIELD_NAMES[key]!).sort() },
+      details: { fields: changed.map((key) => fields[key as keyof typeof fields]!).sort() },
     });
     return { saved, changed };
   });
   const messages: string[] = [];
-  const accessChanged = result.changed.includes("accessProfileId") || result.changed.includes("teamId");
+  const accessChanged = result.changed.includes("accessProfileId") || result.changed.includes("teamIds");
   if (accessChanged && (result.saved.status === "active" || result.saved.status === "onboarding")) {
     messages.push("Access changed. Start an access update to apply it in the connected apps.");
   }
   messages.push(`Saved ${fullName(result.saved)}.`);
-  return c.json({ id, message: messages.join(" "), info: accessChanged });
+  return { message: messages.join(" "), info: accessChanged };
+}
+
+router.put("/people/:id", async (c) => {
+  const user = requireRole(c, "approver");
+  const id = idParam(c);
+  await personOr404(id);
+  const input = await jsonBody(c, personInputSchema);
+  return c.json({ id, ...(await updatePerson(id, input, user)) });
+});
+
+/** Adds a person to one team, e.g. the one their department suggests. */
+router.post("/people/:id/teams", async (c) => {
+  const user = requireRole(c, "approver");
+  const id = idParam(c);
+  await personOr404(id);
+  const { teamId } = await jsonBody(c, addToTeamSchema);
+  const message = await atomic(async () => {
+    const person = await lockPerson(id);
+    const [team] = await q().select().from(teams).where(eq(teams.id, teamId));
+    if (!team)
+      throw validationError({
+        teamId: "Select a valid choice. That choice is not one of the available choices.",
+      });
+    if (!(await addToTeam(id, team.id))) return `${fullName(person)} is in team ${team.name} already.`;
+    await record("person.updated", `Added ${fullName(person)} to team ${team.name}`, {
+      actor: user,
+      personId: id,
+      target: { type: "person", id },
+      details: { fields: ["teams"] },
+    });
+    const applies = person.status === "active" || person.status === "onboarding";
+    return `Added ${fullName(person)} to team ${team.name}.${applies ? " Start an access update to apply it in the connected apps." : ""}`;
+  });
+  return c.json({ id, message });
 });
 
 router.post("/people/:id/start/:kind", async (c) => {

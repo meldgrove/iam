@@ -91,6 +91,12 @@ function TeamForm({ team, connections }: { team: TeamDetail | null; connections:
               error={errors.name}
               maxLength={200}
               required
+              readOnly={team?.source ? true : undefined}
+              hint={
+                team?.source
+                  ? `The name of the group ${team.source.label} at ${team.source.connection}. Rename the group there; it stays one of the team's groups.`
+                  : undefined
+              }
             />
             <TextareaField
               id="description"

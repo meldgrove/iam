@@ -14,7 +14,7 @@ import {
   SYNC_KIND_LABELS,
   type AdapterKind as AdapterKindName,
 } from "@iam/shared/labels";
-import { AdapterError, AdapterKind, type AdapterClass, type Field } from "../adapters/base";
+import { AdapterKind, type AdapterClass, type Field } from "../adapters/base";
 import { adapterClasses, getAdapterClass } from "../adapters/registry";
 import { SecretUnreadable } from "../core/crypto";
 import {
@@ -35,17 +35,16 @@ import { atomic, q } from "../db/tx";
 import type { AppEnv } from "../http/env";
 import { idParam, jsonBody, requireRole } from "../http/middleware";
 import { AppError, notFound, validationError } from "../http/errors";
-import { logger } from "../logger";
 import { record, type Actor } from "../engine/audit";
 import {
   adapterClassOf,
-  buildAdapter,
   canImportGroups,
   encryptSecrets,
   kindOf,
   secretsOf,
   supportsGroups,
   syncIntervalMinutes,
+  testConnection,
 } from "../engine/connections";
 import { fullName } from "../engine/people";
 import { groupLabel } from "../engine/policy";
@@ -420,6 +419,8 @@ async function saveConnection(
     secretData: encryptSecrets(secrets),
     status: "untested" as const,
     statusMessage: "",
+    checkedAt: null,
+    checkAttemptedAt: null,
   };
   const [connection] = existing
     ? await q().update(connections).set(row).where(eq(connections.id, existing.id)).returning()
@@ -495,41 +496,10 @@ router.put("/connections/:id", async (c) => {
   return c.json(await updateConnection(user, editable, input));
 });
 
-/** The test button (POST /connections/:id/test, `cli settings test connections`): saves and returns the result. */
-export async function testConnection(
-  actor: Actor,
-  connection: Connection,
-): Promise<{ ok: boolean; message: string }> {
-  let ok: boolean;
-  let message: string;
-  try {
-    const result = await buildAdapter(connection).testConnection();
-    ok = result.ok;
-    message = result.message;
-  } catch (error) {
-    ok = false;
-    if (error instanceof AdapterError || error instanceof SecretUnreadable) message = error.message;
-    else {
-      // Shown to the admin; the details are in the log.
-      logger.error({ err: error, connectionId: connection.id }, "connection test failed");
-      message = `Unexpected error (${error instanceof Error ? error.constructor.name : typeof error}).`;
-    }
-  }
-  await q()
-    .update(connections)
-    .set({ status: ok ? "ok" : "error", statusMessage: message.slice(0, 2000), checkedAt: new Date() })
-    .where(eq(connections.id, connection.id));
-  await record("connection.tested", `Tested ${connection.name}: ${ok ? "connected" : "error"}`, {
-    actor,
-    target: { type: "connection", id: connection.id },
-  });
-  return { ok, message };
-}
-
 router.post("/connections/:id/test", async (c) => {
   const user = requireRole(c, "admin");
   const connection = await connectionOr404(idParam(c));
-  return c.json(await testConnection(user, connection));
+  return c.json(await testConnection(connection, user));
 });
 
 router.post("/connections/:id/toggle", async (c) => {
@@ -545,7 +515,7 @@ router.post("/connections/:id/toggle", async (c) => {
   return c.json({ message: `Turned ${connection.name} ${state}.` });
 });
 
-function runAnswer(run: { kind: keyof typeof SYNC_KIND_LABELS; status: string; error: string }) {
+export function runAnswer(run: { kind: keyof typeof SYNC_KIND_LABELS; status: string; error: string }) {
   const label = SYNC_KIND_LABELS[run.kind];
   return run.status === "succeeded"
     ? { ok: true, message: `${label} finished.` }

@@ -4,7 +4,7 @@ Self-hosted identity and access management for organizations that run their
 own tools: one place for the people who work with you, the access each of
 them should have, and the onboarding and offboarding that follow from it.
 
-- **People** with type, team, manager, access profile, start date and last day,
+- **People** with type, teams, manager, access profile and start and end dates,
   added by hand or imported from Personio.
 - **Access profiles** say which apps a kind of person gets an account in, and
   the groups there. **Teams** add their own groups.
@@ -27,9 +27,9 @@ them should have, and the onboarding and offboarding that follow from it.
 - **Read-only mode** (`READ_ONLY=1`) for trying the app with real data: it
   reads every connected app but changes nothing in them and sends no email,
   and each job reports what it would have changed.
-- **Sign-in** with any OpenID Connect provider or Keycloak. The app's own users
-  and roles (viewer, approver, admin) decide what someone may do; roles can
-  also come from the provider's group claim.
+- **Sign-in** with an external OpenID Connect provider such as Keycloak.
+  An operator [maps staff accounts](docs/authentication.md) before sign-in.
+  Choose roles from provider groups or explicit local assignments.
 
 ## Quick start (development)
 
@@ -38,6 +38,9 @@ docker compose -f compose.dev.yaml up -d   # PostgreSQL, Keycloak, Mailpit
 cp .env.example .env
 npm ci
 npm run db:migrate
+# Once on an empty development database, with jq installed
+review=$(npm run --silent cli --workspace @iam/server -- staff plan <dev/staff.json | jq -er .review)
+npm run --silent cli --workspace @iam/server -- staff apply --review "$review" <dev/staff.json
 npm run dev                                # web app, API and worker: http://localhost:5173
 ```
 

@@ -3,7 +3,7 @@
 ## Desired access
 
 A person's **access profile** grants an account at each of its connections,
-with groups. The person's **team** adds the team's groups, but only at
+with groups. Each of the person's **teams** adds its groups, but only at
 connections where the profile grants an account. People who are planned,
 offboarding, offboarded or archived should have no access at all.
 
@@ -12,7 +12,7 @@ app adds and removes only managed groups; memberships it does not manage
 stay as they are in the connected app.
 
 The person page shows, per app, what the person should have (and whether a
-group comes from the profile or the team) next to the account the app last
+group comes from the profile or a team) next to the account the app last
 saw.
 
 ## Workflows and jobs
@@ -24,14 +24,14 @@ per connection:
 | --- | --- | --- | --- |
 | Onboarding | By an approver, or by the schedule a set number of days before the start date | Planned → Onboarding → Active | Create or update the account where the profile grants one |
 | Access update | By an approver after changing profile, team or policy; during onboarding it starts a new onboarding instead | stays Active | Create or update where granted; disable known accounts no longer granted |
-| Offboarding | By an approver, or by the schedule the day after the last day | → Offboarding → Offboarded | Disable every known account (also one the last comparison no longer listed) and every account the profile grants |
+| Offboarding | By an approver, or by the schedule the day after the end date | → Offboarding → Offboarded | Disable every known account (also one the last comparison no longer listed) and every account the profile grants |
 
 A new workflow for the same person replaces the open one: its unfinished jobs
 are cancelled. Onboarding and access updates can be cancelled; offboarding
 cannot (retry or complete its steps instead). A cancelled onboarding returns
 the person to planned, and the schedule does not start it again until the
 start date or the access profile changes (an approver can still start it).
-Onboarding refuses a last day that has passed: clear or change it first, or
+Onboarding refuses an end date that has passed: clear or change it first, or
 the schedule would offboard the person right after. Offboarding turns off the
 person's app user at once.
 
@@ -179,6 +179,11 @@ None of these change anything in a connected app.
   stay, marked missing, so the policy shows what broke. The app neither adds
   nor removes memberships of a missing group until an import lists it again:
   an answer that only seems empty must not strip people of their groups.
+  With the connection's Teams setting (Keycloak), the import also makes a
+  team of each group directly below that path, renames the team when its
+  group is renamed, and links a team made by hand with the same name. It
+  never deletes a team; these are this app's own records, so this happens in
+  read-only mode too.
 - **Account comparison** reads all accounts, links unlinked accounts to people
   by work email or username (only on a unique match, and never by username to
   an account whose email is not the person's work email), marks accounts it no
@@ -191,8 +196,9 @@ None of these change anything in a connected app.
   nothing: such an answer is more likely broken than true. "Compare
   accounts now" records it.
 - **People import** (Personio) creates planned people and updates names,
-  type, team, manager and dates. It never changes a work email, never
-  offboards anyone by itself (the last day does that through the schedule),
+  type, department, manager and dates. It does not put anyone in a team: the
+  person page offers an approver the team named like the department. It never changes a work email, never
+  offboards anyone by itself (the end date does that through the schedule),
   and reports people the HR system no longer lists.
 
 The worker runs comparisons and imports on each connection's interval.
@@ -204,14 +210,15 @@ Once a minute the worker:
 1. starts onboarding for planned people with an access profile whose start
    date is within the lead time (Admin › Settings), unless an approver
    cancelled their last onboarding;
-2. starts offboarding for people whose last day has passed (planned people
+2. starts offboarding for people whose end date has passed (planned people
    only when they have an account or an app user);
 3. completes open workflows whose jobs are all done;
-4. after the queued jobs, runs the one people import or account comparison
-   that is most overdue. A slow connection holds up the jobs for one read,
-   and the jobs queued meanwhile run next. A read that failed, or whose
-   worker stopped during it, comes again after 15 minutes, then 30, 60 and
-   so on, never later than its interval.
+4. after the queued jobs, runs the most overdue people import or account
+   comparison, then one due connection check. A check records the result on
+   the connection and adds an audit event when the status changes. If the
+   worker stops during a check, that connection waits 15 minutes before its
+   next check. An import or comparison that failed or was interrupted comes
+   again after 15 minutes, then 30, 60 and so on, never later than its interval.
 
 Both automatic starts can be turned off in Admin › Settings. With several
 workers, one at a time runs the schedule and one at a time reads from
@@ -225,6 +232,16 @@ no progress for `WORKER_STALL_SECONDS` (every answer from a connected app
 counts), for example one stuck on a database connection whose server went
 away. It logs that it stops, and the container's restart policy starts a
 fresh worker.
+
+## Restarts
+
+During a restart the worker finishes the current job. If it is interrupted,
+its lease expires and the next attempt checks the connected app again.
+The web process stops accepting connections and finishes active requests.
+It then waits up to 30 seconds for background work, including notifications
+for identity requests. If time runs out it logs the number still pending.
+The Compose file allows 40 seconds in total for web and two minutes for
+the worker.
 
 ## Audit log
 

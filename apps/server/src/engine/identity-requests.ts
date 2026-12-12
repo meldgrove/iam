@@ -14,6 +14,7 @@ import {
   type User,
 } from "../db/schema";
 import { atomic, onCommit, q } from "../db/tx";
+import { runInBackground } from "../core/background";
 import { AppError, conflict, notFound, validationError } from "../http/errors";
 import { record } from "./audit";
 import { sendEmail } from "./email";
@@ -200,10 +201,13 @@ export async function receiveRequest(
       target: { type: "identityrequest", id: created.id },
       details: { person_type: created.personType, external_id: created.externalId },
     });
-    // Not awaited: a slow mail server must not hold up the sending app's answer.
+    // Not awaited: a slow mail server must not hold up the sending app's answer. A stop
+    // waits for it (core/background.ts).
     onCommit(() => {
-      void notifyRequest(created).catch((error: unknown) =>
-        logger.warn({ err: error, requestId: created.id }, "identity request email failed"),
+      runInBackground(() =>
+        notifyRequest(created).catch((error: unknown) =>
+          logger.warn({ err: error, requestId: created.id }, "identity request email failed"),
+        ),
       );
     });
     return { request: created, created: true };

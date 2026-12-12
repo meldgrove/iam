@@ -12,15 +12,18 @@ import {
   type TestResult,
 } from "../adapters/base";
 import { registerAdapterForTests } from "../adapters/registry";
+import { overrideConfigForTests } from "../config";
 import { addDays, today } from "../core/time";
 import { getDb } from "../db/client";
 import {
   accessProfiles,
   accounts,
   appSettings,
+  auditEvents,
   connections,
   jobs,
   people,
+  personTeams,
   providerGroups,
   syncRuns,
   teams,
@@ -37,6 +40,7 @@ import { makeConnection, makePerson, makeUser, standardSetup, useEngineFixtures 
 import { noteProgress } from "../worker/liveness";
 import { PROGRESS_SECONDS, Worker } from "../worker";
 import { accountSeams, recordJobResult, recordListing } from "./accounts";
+import { testConnection } from "./connections";
 import { loadJob, locked } from "./jobs";
 import { startWorkflow } from "./lifecycle";
 import type * as LifecycleModule from "./lifecycle";
@@ -50,6 +54,7 @@ import {
   SYNC_LOCK_ID,
 } from "./schedule";
 import { compareAccounts, importGroups, importPeople, importRecord } from "./sync";
+import { suggestedTeams } from "./teams";
 
 /** Port of tests/test_sync.py: group import, account comparison, drift, people import, the schedule's reads. */
 
@@ -180,6 +185,9 @@ function hrRecord(
     managerEmail: "",
     startDate: null,
     endDate: null,
+    contractEndDate: null,
+    terminationDate: null,
+    lastDayAtWork: null,
     active: true,
     ...values,
   };
@@ -351,24 +359,42 @@ describe("reads from connections", () => {
     let run = await importPeople(hr);
     expect(run.status, run.error).toBe("succeeded");
     const [ada] = await getDb().select().from(people).where(eq(people.sourceId, "42"));
-    expect([ada!.workEmail, ada!.teamId, ada!.managerId, ada!.accessProfileId, ada!.startDate]).toEqual([
+    expect([ada!.workEmail, ada!.department, ada!.managerId, ada!.accessProfileId, ada!.startDate]).toEqual([
       "ada@example.invalid",
-      team!.id,
+      "product",
       manager.id,
       staff!.id,
       start,
     ]);
+    // The department only suggests a team: an approver puts her in it.
+    expect(await getDb().select().from(personTeams).where(eq(personTeams.personId, ada!.id))).toEqual([]);
+    expect(await suggestedTeams(ada!)).toEqual([{ id: team!.id, name: "Product" }]);
     expect(ada!.status).toBe("planned");
     expect(await getDb().select().from(people).where(eq(people.sourceId, "43"))).toEqual([]);
-    FAKE_HR.records[0]!.endDate = addDays(start, 90);
-    FAKE_HR.records[0]!.workEmail = "ada.new@example.invalid";
+    Object.assign(FAKE_HR.records[0]!, {
+      endDate: addDays(start, 60),
+      contractEndDate: addDays(start, 365),
+      terminationDate: addDays(start, 90),
+      lastDayAtWork: addDays(start, 60),
+      workEmail: "ada.new@example.invalid",
+    });
     run = await importPeople(hr);
     const updated = await personRow(ada!.id);
-    expect(updated.endDate).toBe(addDays(start, 90));
+    expect([
+      updated.endDate,
+      updated.contractEndDate,
+      updated.terminationDate,
+      updated.lastDayAtWork,
+    ]).toEqual([addDays(start, 60), addDays(start, 365), addDays(start, 90), addDays(start, 60)]);
     expect(updated.workEmail, "a work email never changes by import").toBe("ada@example.invalid");
     const summary = run.summary as { work_email_differs: { id: number }[]; updated: { fields: string[] }[] };
     expect(summary.work_email_differs[0]!.id).toBe(ada!.id);
-    expect(summary.updated[0]!.fields).toEqual(["end_date"]);
+    expect(summary.updated[0]!.fields).toEqual([
+      "contract_end_date",
+      "end_date",
+      "last_day_at_work",
+      "termination_date",
+    ]);
   });
 
   it("claims existing people by work email in a people import", async () => {
@@ -428,7 +454,7 @@ describe("reads from connections", () => {
     expect(await startDueOnboarding()).toEqual([]);
   });
 
-  it("offboards the day after the last day", async () => {
+  it("offboards the day after the end date", async () => {
     const { person } = await standardSetup();
     await updatePerson(person.id, { status: "active", endDate: today() });
     expect(await startDueOffboarding()).toEqual([]);
@@ -445,6 +471,104 @@ describe("reads from connections", () => {
     expect(await runDueSync()).toBeNull();
     await updateConnection(connection.id, { lastSyncAt: minutesAgo(31) });
     expect(await runDueSync()).not.toBeNull();
+  });
+
+  it("refreshes overdue connection checks independently of syncs", async () => {
+    overrideConfigForTests({ READ_ONLY: true });
+    const stale = minutesAgo(16);
+    const recent = minutesAgo(14);
+    const connection = await makeConnection({ mode: "manual", checkedAt: stale, status: "ok" });
+    const interrupted = await makeConnection({ name: "Interrupted check", checkAttemptedAt: recent });
+    const neverChecked = await makeHrConnection();
+    const fresh = await makeConnection({ name: "Recently checked", checkedAt: recent });
+    await makeConnection({ name: "Disabled", checkedAt: stale, enabled: false });
+    await makeConnection({ name: "Manual only", checkedAt: stale, adapter: "manual" });
+    await makeConnection({
+      name: "Slack without a token",
+      checkedAt: stale,
+      adapter: "slack",
+      secretData: "",
+    });
+    await makeConnection({
+      name: "Notion without a token",
+      checkedAt: stale,
+      adapter: "notion",
+      secretData: "",
+    });
+
+    await new Worker().round({ scheduleDue: false });
+    expect(STORE.calls).toEqual([]);
+
+    STORE.failWith = new ConfigurationError("Credentials refused.");
+    await runWorkerOnce();
+    const checks = () =>
+      getDb()
+        .select({
+          id: connections.id,
+          status: connections.status,
+          statusMessage: connections.statusMessage,
+          checkedAt: connections.checkedAt,
+          checkAttemptedAt: connections.checkAttemptedAt,
+        })
+        .from(connections)
+        .orderBy(connections.id);
+    const first = await checks();
+    expect(first[0]).toMatchObject({ id: connection.id, status: "ok", checkedAt: stale });
+    expect(first[1]).toMatchObject({ id: interrupted.id, status: "untested", checkedAt: null });
+    expect(first[2]).toMatchObject({
+      id: neverChecked.id,
+      status: "ok",
+      checkedAt: expect.any(Date),
+      checkAttemptedAt: expect.any(Date),
+    });
+
+    await updateConnection(interrupted.id, { checkAttemptedAt: minutesAgo(15.5) });
+    await runWorkerOnce();
+    const rows = await checks();
+    expect(rows[0]).toMatchObject({
+      id: connection.id,
+      status: "error",
+      statusMessage: "Credentials refused.",
+      checkedAt: expect.any(Date),
+    });
+    expect(rows[0]!.checkedAt!.getTime()).toBeGreaterThan(stale.getTime());
+    expect(rows[1]).toMatchObject({ id: interrupted.id, status: "untested", checkedAt: null });
+    expect(rows[3]).toMatchObject({ id: fresh.id, checkedAt: recent });
+    expect(rows.slice(4).map((row) => row.checkedAt)).toEqual([stale, stale, stale, stale]);
+
+    expect(STORE.calls).toEqual(["test"]);
+    expect(
+      await getDb().select().from(auditEvents).where(eq(auditEvents.action, "connection.tested")),
+    ).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ targetId: String(connection.id), actorLabel: "Worker" }),
+      ]),
+    );
+
+    STORE.failWith = null;
+    await runWorkerOnce();
+    const retried = await checks();
+    expect(retried[1]).toMatchObject({
+      id: interrupted.id,
+      status: "ok",
+      checkedAt: expect.any(Date),
+    });
+    await runWorkerOnce();
+    expect(await checks()).toEqual(retried);
+  });
+
+  it("audits a manual test of superseded connection settings", async () => {
+    const admin = await makeUser("admin");
+    const connection = await makeConnection();
+    await updateConnection(connection.id, { settings: { url: "https://changed.example.invalid" } });
+
+    expect((await testConnection(connection, admin)).ok).toBe(true);
+
+    const [current] = await getDb().select().from(connections).where(eq(connections.id, connection.id));
+    expect(current).toMatchObject({ status: "untested", checkedAt: null });
+    expect(
+      await getDb().select().from(auditEvents).where(eq(auditEvents.action, "connection.tested")),
+    ).toEqual([expect.objectContaining({ targetId: String(connection.id), actorId: admin.id })]);
   });
 
   it("runs a failed read again sooner than its interval", async () => {

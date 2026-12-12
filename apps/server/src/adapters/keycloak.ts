@@ -43,6 +43,14 @@ type Json = Record<string, unknown>;
 type Params = NonNullable<RequestOptions["params"]>;
 type Names = { firstName: string; lastName: string };
 
+/** A group path as Keycloak writes it: a leading slash, no trailing one; empty stays empty. */
+function groupPath(value: unknown): string {
+  const path = String(value ?? "")
+    .trim()
+    .replace(/\/+$/, "");
+  return path && !path.startsWith("/") ? `/${path}` : path;
+}
+
 function isObject(value: unknown): value is Json {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -144,6 +152,12 @@ export class KeycloakAdapter extends Adapter {
     field("group_root", "Group root", {
       placeholder: "/apps",
       help: "Import only the groups below this group path. Empty imports every group.",
+    }),
+    field("team_root", "Teams", {
+      placeholder: "/teams",
+      help:
+        "Make a team of each group directly below this group path, and import those groups " +
+        "too. Members of a team join its group here. Empty: teams are made by hand.",
     }),
     field("username_source", "Username", {
       kind: "choice",
@@ -412,8 +426,8 @@ export class KeycloakAdapter extends Adapter {
   }
 
   override async listGroups(): Promise<ExternalGroup[]> {
-    let root = String(this.setting("group_root", "")).trim().replace(/\/+$/, "");
-    if (root && !root.startsWith("/")) root = `/${root}`;
+    const root = groupPath(this.setting("group_root", ""));
+    const teamRoot = this.teamRoot();
     const seen = new Set<string>();
     let groups: ExternalGroup[] = [];
     for await (const top of this.pages(this.adminPath("groups"), "list groups", {
@@ -421,8 +435,17 @@ export class KeycloakAdapter extends Adapter {
     })) {
       for await (const group of this.walkGroup(top, "", seen)) groups.push(group);
     }
-    if (root) groups = groups.filter((group) => group.path.startsWith(`${root}/`));
+    if (root) {
+      groups = groups.filter(
+        (group) =>
+          group.path.startsWith(`${root}/`) || (teamRoot !== "" && group.path.startsWith(`${teamRoot}/`)),
+      );
+    }
     return groups;
+  }
+
+  override teamRoot(): string {
+    return groupPath(this.setting("team_root", ""));
   }
 
   private async *walkGroup(

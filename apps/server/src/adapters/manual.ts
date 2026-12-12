@@ -24,6 +24,10 @@ export class ManualAdapter extends Adapter {
     return this.setting("app_name", "the app");
   }
 
+  override canTestConnection(): boolean {
+    return false;
+  }
+
   override async testConnection(): Promise<TestResult> {
     return { ok: true, message: "Manual connections need no test: changes become tasks." };
   }

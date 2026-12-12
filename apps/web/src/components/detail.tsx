@@ -32,7 +32,7 @@ export function Detail(props: { label: ReactNode; children: ReactNode; className
   return (
     <div className={cn("grid min-w-0 content-start gap-0.5", props.className)}>
       <dt className="text-muted-foreground text-xs">{props.label}</dt>
-      <dd className="text-sm break-words">{props.children}</dd>
+      <dd className="min-w-0 text-sm wrap-anywhere">{props.children}</dd>
     </div>
   );
 }

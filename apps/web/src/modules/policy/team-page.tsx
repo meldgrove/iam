@@ -27,7 +27,19 @@ export function TeamPage({ id }: { id: number }) {
     <Page>
       <PageHeader
         title={team.name}
-        description={team.description || undefined}
+        description={
+          team.source || team.description ? (
+            <>
+              {team.source ? (
+                <span className="block">
+                  Made from the group {team.source.label} at {team.source.connection}
+                  {team.source.missing ? " (missing there)" : ""}.
+                </span>
+              ) : null}
+              {team.description ? <span className="block">{team.description}</span> : null}
+            </>
+          ) : undefined
+        }
         actions={
           me.isAdmin ? (
             <>
@@ -37,7 +49,11 @@ export function TeamPage({ id }: { id: number }) {
               <DeleteButton
                 path={`/teams/${id}`}
                 title={`Delete ${team.name}?`}
-                description="Its members stay, without a team."
+                description={
+                  team.source
+                    ? "Its members leave it. The next group import makes it again while its group exists."
+                    : "Its members leave it; they keep their other teams."
+                }
                 onDeleted={async () => {
                   await navigate({ to: "/teams" });
                   client.removeQueries({ queryKey: ["teams", id] });

@@ -14,8 +14,8 @@ they may do: a person signs in only when an active app user exists for them.
 An app user can be linked to a person. Starting that person's offboarding
 turns the app user off at once. Because of that, only someone with the same
 or a higher role can start it: an approver cannot offboard an admin of this
-app. The same role rule applies to changing a person's last day. The
-schedule starts offboarding after the last day currently on record has passed.
+app. The same role rule applies to changing a person's end date. The
+schedule starts offboarding after the end date currently on record has passed.
 
 ## Any OpenID Connect provider
 
@@ -26,8 +26,10 @@ schedule starts offboarding after the last day currently on record has passed.
 2. Set `OIDC_ISSUER` (the issuer URL; the app reads
    `<issuer>/.well-known/openid-configuration`), `OIDC_CLIENT_ID` and
    `OIDC_CLIENT_SECRET`. Optionally `OIDC_PROVIDER_NAME` for the button.
-3. The provider must send `email` and `email_verified`; the app links an app
-   user added by email only to a verified address.
+3. Provide a UserInfo endpoint. Its subject must match the signed ID token.
+   IAM uses the exact issuer and client-specific subject to identify each
+   user. A matching email or group never creates or links an account.
+   Production sign-in requires HTTPS.
 
 The app checks the ID token's signature (keys from the provider's JWKS),
 issuer and audience. Sign-out ends the provider session when the provider
@@ -58,37 +60,126 @@ Signing in and managing Keycloak accounts are separate: the Keycloak
 
 ## The first admin
 
-Choose one:
+Sign-in starts locked. On an empty installation, prepare a private
+`staff.json` with the exact issuer, client and administrator's subject
+(`sub`) for this client. Verify the subject at the provider. The email is a
+contact address only. Use example values only for testing.
 
-- `docker compose run --rm migrate cli create-admin --email admin@example.invalid` adds an admin
-  app user. The first sign-in with that verified address links it.
-- `BOOTSTRAP_ADMIN_EMAILS=admin@example.invalid`: a sign-in with that
-  verified address creates an admin, but only while no active admin exists.
-- Group claims (below).
+```json
+{
+  "policy": {
+    "issuer": "https://sso.example.invalid/realms/staff",
+    "clientId": "iam",
+    "mode": "groups",
+    "maxAgeSeconds": 600
+  },
+  "bootstrap": {
+    "subject": "verified-provider-subject",
+    "email": "admin@example.invalid"
+  },
+  "links": []
+}
+```
 
-After that, admins add users in Admin › Users and roles.
+Choose the role source before reviewing the mapping.
 
-## Roles from group claims
+- **groups** requires `OIDC_ADMIN_GROUPS`. Confirm that the mapped administrator
+  is a member. Set `OIDC_APPROVER_GROUPS` and `OIDC_VIEWER_GROUPS` as needed.
+  Each list takes comma-separated names or paths. A name such as `admins`
+  matches `admins` and `/admins` only. Use the full path for `/iam/admins`.
+  UserInfo must return a list of strings under `OIDC_GROUPS_CLAIM` (default
+  `groups`). The highest matching role wins. Missing, malformed or unmatched
+  groups deny access. Change roles at the provider.
+- **local** is for providers without usable groups. The operator assigns the
+  initial administrator. Admins then add users and assign roles in Admin ›
+  Users and roles. An operator must still review every account link.
+  Local roles ignore group claims. Changing the mode requires a new review.
+  A directory outage never selects this mode.
 
-Set any of `OIDC_ADMIN_GROUPS`, `OIDC_APPROVER_GROUPS`, `OIDC_VIEWER_GROUPS`
-(comma-separated). A value must be the group exactly as the provider sends it:
-the name, or for Keycloak with full paths the path (`/iam/admins`). A name
-without a slash also matches the top-level group of that name (`admins`
-matches `/admins`), but never a group further down (`/sales/admins`): give
-the full path for those. Then:
+Run the dry run in a private terminal. Check the planned assignments, group
+settings and input file against the provider records. Use the returned
+`review` hash for the same file. A roster, configuration or mapping change
+can invalidate the review.
 
-- A first sign-in with a verified email and a matching group creates the
-  app user with that role (the highest role wins).
-- Each sign-in updates the role of users whose role came from a group claim.
-  Without a matching group, such a user is turned off, and stays off when
-  the group comes back: an admin turns them on again in Admin › Users and
-  roles. (Offboarding or an admin may have turned them off; a group claim
-  never overrides that.) Role changes and turning off are audited.
-- Users an admin added or changed in the app keep their role; group claims
-  do not change them.
+```sh
+docker compose exec -T web cli staff plan <staff.json
+docker compose exec -T web cli staff apply --review HASH <staff.json
+docker compose exec -T web cli staff status
+```
 
-Group claims are read only at sign-in. Someone removed from a group at the
-provider, or turned off there, keeps their role in this app until their
-sign-in ends, at most `SESSION_HOURS` (12 by default). To end it at once,
-turn the user off in Admin › Users and roles. Set a lower `SESSION_HOURS`
-when that delay is too long for you.
+Keep the mapping private. Status lists IDs, contact emails, local activation,
+roles and link state. It also shows the current revision and whether the
+running configuration matches it. Verify sign-in with the mapped administrator.
+
+## Upgrades and provider replacement
+
+Before upgrading, keep a tested database backup, encryption keys, sign-in
+configuration and the provider records. Sign-in stays locked on upgrade
+until an operator reviews the existing users. The former email bootstrap
+and `create-admin` command no longer grant access.
+
+1. Use `cli staff status` for the app user IDs and active state. For a new
+   provider, configure the destination client and issuer in the operator
+   environment. Use the exact issuer, including a trailing slash if present.
+2. Independently verify the old account and the destination subject for each
+   user. Use email only as a review hint. Keep an existing user's ID and
+   person link. When upgrading an older database and replacing the provider
+   at the same time, verify the former issuer and include its exact URL as
+   top-level `legacyIssuer` in the first mapping. Without that evidence IAM
+   treats the legacy subjects as belonging to the configured issuer and
+   rejects transfers. Different verified issuers can use the same subject
+   text for different people. Replace `bootstrap` with a full roster. With
+   the same `policy` as above, use these remaining fields.
+
+   ```json
+   {
+     "links": [
+       { "userId": 1, "subject": "administrator-subject" },
+       { "userId": 2, "subject": "approver-subject" }
+     ],
+     "unassigned": [3]
+   }
+   ```
+
+3. Explicitly list each active user once in `links` or `unassigned`.
+   An unassigned user cannot sign in. The same applies to a disabled user,
+   even when mapped. Duplicate subjects, conflicting assignments, unknown IDs
+   and stale review hashes stop the operation. For local mode, existing local
+   roles carry over unless the mapping specifies a `role`. Assign one
+   explicitly to each former directory user. Allowed values are `viewer`,
+   `approver` and `admin`. Include an active administrator. In groups mode
+   omit the role and check the administrator's group at the provider.
+4. Run `plan` and `apply` as above. Use the reviewed environment on every
+   web instance. A mismatch in issuer, client or reviewed group rules blocks
+   sign-in and existing sessions. Check the administrator, a regular user
+   and a disabled user. Repeat this review when adding accounts or changing
+   the provider rules.
+5. To roll back a replacement, restore the previous provider settings and
+   group rules. Run `cli staff rollback --revision UUID` with the **current**
+   revision from status. This restores the previous mapping as a fresh
+   revision. It preserves current disabled flags. If local roles changed
+   after cutover, rollback stops to avoid restoring removed access. Review
+   a new mapping and use plan and apply in that case, for initial setup or
+   to correct a mapping.
+
+Apply and rollback are audited and end all browser sessions and pending
+sign-ins. They preserve app user IDs, person links, teams, workflows,
+connected accounts and service API keys. Review service keys separately
+under Admin › API keys. They authorize integration requests independently
+of browser access.
+
+## Session limits and offboarding
+
+Each session expires at the earliest of ID token expiry, `SESSION_HOURS`
+and `maxAgeSeconds` from token issue (60 to 3600 seconds). There is no
+sliding extension or refresh grant. Starting another session requires a fresh
+OIDC exchange and UserInfo response. A provider outage cannot extend access.
+A provider-side change can take up to the reviewed limit to reach IAM.
+When a new group check finds no role or a different role, IAM revokes
+the user's previous sessions immediately. Local role changes, disabling the
+user and offboarding their linked person also revoke sessions. A provider
+login never reactivates a disabled user.
+
+IAM teams and access profiles control grants to connected apps. Assign them
+explicitly on a managed person, then apply access. They do not grant an IAM
+staff role. Use the connected app's comparison to check for drift.

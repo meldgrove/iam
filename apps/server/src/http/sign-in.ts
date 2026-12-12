@@ -1,6 +1,5 @@
 import { Hono, type Context } from "hono";
 import { getCookie, setCookie, deleteCookie } from "hono/cookie";
-import { config } from "../config";
 import { logger } from "../logger";
 import type { AppEnv } from "./env";
 import {
@@ -10,7 +9,9 @@ import {
   ProviderUnavailable,
   type SignInState,
 } from "../auth/oidc";
-import { userForClaims, SignInRefused } from "../auth/claims";
+import { userForClaims } from "../auth/claims";
+import { activePolicy } from "../auth/policy";
+import { atomic } from "../db/tx";
 import { cookieName, secureCookies, sign, startSession, unsign } from "../auth/session";
 
 /**
@@ -27,7 +28,7 @@ const STATE_SECONDS = 600;
 /** Sign-ins a browser may have open at once (several tabs). */
 const MAX_STATES = 5;
 
-type StoredState = SignInState & { expires: number };
+type StoredState = SignInState & { expires: number; revision: string };
 
 /** A path in this app to go to after sign-in; anything else becomes "/". */
 export function safeNext(value: string | undefined | null): string {
@@ -78,17 +79,19 @@ export function signInRoutes() {
   const app = new Hono<AppEnv>();
 
   app.get("/oidc/authenticate/", async (c) => {
-    if (!config().oidcEnabled) return toSignIn(c, "unavailable");
     try {
+      const policy = await activePolicy();
+      if (!policy) return toSignIn(c, "unavailable");
       const { url, state } = await authorizationUrl(safeNext(c.req.query("next")));
-      const states = [...readStates(c), { ...state, expires: Date.now() + STATE_SECONDS * 1000 }].slice(
-        -MAX_STATES,
-      );
+      const states = [
+        ...readStates(c),
+        { ...state, revision: policy.id, expires: Date.now() + STATE_SECONDS * 1000 },
+      ].slice(-MAX_STATES);
       writeStates(c, states);
       c.header("cache-control", "no-store");
       return c.redirect(url, 302);
     } catch (error) {
-      logger.warn({ error: safeError(error) }, "sign-in provider unavailable");
+      logger.warn({ error: safeError(error) }, "sign-in configuration or provider unavailable");
       return toSignIn(c, "unavailable");
     }
   });
@@ -103,7 +106,8 @@ export function signInRoutes() {
       c,
       states.filter((item) => item !== state),
     );
-    if (!state || c.req.query("error")) return toSignIn(c, "denied");
+    if (!state || !state.revision || state.revision !== (await activePolicy())?.id || c.req.query("error"))
+      return toSignIn(c, "denied");
     let signedIn: { claims: Record<string, unknown>; idToken: string };
     try {
       // The provider redirected to the callback URL of APP_URL; behind a
@@ -120,17 +124,12 @@ export function signInRoutes() {
       logger.warn({ error: safeError(error) }, "sign-in did not check out");
       return toSignIn(c, "denied");
     }
-    try {
-      const user = await userForClaims(signedIn.claims);
-      if (!user) return toSignIn(c, "denied");
-      if (!(await startSession(c, user, signedIn.idToken))) return toSignIn(c, "denied");
-    } catch (error) {
-      if (error instanceof SignInRefused) {
-        logger.warn({ reason: error.message }, "sign-in refused");
-        return toSignIn(c, "denied");
-      }
-      throw error;
-    }
+    const session = await atomic(async () => {
+      const verified = await userForClaims(signedIn.claims, state.revision);
+      if (!verified) return null;
+      return startSession(c, verified.user, signedIn.idToken, verified);
+    });
+    if (!session) return toSignIn(c, "denied");
     return c.redirect(state.next, 302);
   });
 
