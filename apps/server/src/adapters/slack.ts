@@ -187,8 +187,12 @@ export class SlackAdapter extends Adapter {
 
   // -- adapter -----------------------------------------------------------------
 
+  override canTestConnection(): boolean {
+    return this.canReadAccounts();
+  }
+
   override async testConnection(): Promise<TestResult> {
-    if (!this.canReadAccounts()) {
+    if (!this.canTestConnection()) {
       return { ok: true, message: "No token: changes become manual tasks and accounts are not compared." };
     }
     const data = await this.api("auth.test");

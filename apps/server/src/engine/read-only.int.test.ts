@@ -20,6 +20,7 @@ import {
   connections,
   jobs,
   people,
+  personTeams,
   tasks,
   workflows,
   type Connection,
@@ -203,7 +204,7 @@ describe("read-only mode", () => {
 
   it("rehearses onboarding and changes nothing", async () => {
     const { person } = await standardSetup();
-    await getDb().update(people).set({ teamId: null }).where(eq(people.id, person.id));
+    await getDb().delete(personTeams).where(eq(personTeams.personId, person.id));
     const before = addAccount({ active: false, groups: ["g-eng", "unmanaged"] });
     const workflow = await startWorkflow(person.id, "onboarding");
     await runAll();

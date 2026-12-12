@@ -8,6 +8,21 @@ import { reportCaughtError, startErrorReporting } from "@/lib/error-reporting";
 import { router } from "@/router";
 import "./styles.css";
 
+declare global {
+  interface Window {
+    /** The style nonce of the Content-Security-Policy (read by Radix's scroll lock). */
+    __webpack_nonce__?: string;
+  }
+}
+
+// Security: the Content-Security-Policy allows no inline styles; the server
+// writes this page's style nonce into it (http/static.ts). Hand it to the
+// one library that writes styles at runtime without support for hashes.
+{
+  const nonce = document.querySelector('meta[name="csp-style-nonce"]')?.getAttribute("content");
+  if (nonce) window.__webpack_nonce__ = nonce;
+}
+
 void startErrorReporting(() => router.state.matches.at(-1)?.fullPath);
 
 // A 401 anywhere means the session ended: show the sign-in page.

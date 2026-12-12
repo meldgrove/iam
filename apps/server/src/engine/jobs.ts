@@ -26,7 +26,6 @@ import {
   people,
   providerGroups,
   tasks,
-  teams,
   workflows,
   type AuditEvent,
   type Connection,
@@ -43,11 +42,12 @@ import { atomic, onCommit, q } from "../db/tx";
 import { logger } from "../logger";
 import { reportError } from "../error-reporting";
 import * as accountsLedger from "./accounts";
-import { record } from "./audit";
+import { record, userIdOf, type AuditActor as Actor } from "./audit";
 import { adapterClassOf, buildAdapter, writesAutomatically } from "./connections";
 import { maskEmail, notifyTasks, sendEmail } from "./email";
 import { fullName, loginName } from "./people";
 import { loadSettings } from "./settings";
+import { teamsOf } from "./teams";
 
 /**
  * Jobs and their tasks: one account change at one connection.
@@ -91,8 +91,6 @@ export function backoffMs(attempts: number): number {
 /** A job with its connection and person, as loaded for a change. */
 export type JobState = Job & { connection: Connection; person: Person };
 
-type Actor = Pick<User, "id" | "email"> | null;
-
 const target = (job: Pick<Job, "id">) => ({ type: "job", id: job.id });
 const actionLabel = (job: Pick<Job, "action">) => JOB_ACTION_LABELS[job.action];
 
@@ -113,11 +111,7 @@ export async function loadJob(id: number): Promise<JobState | null> {
 }
 
 export async function accountSpecOf(person: Person): Promise<AccountSpec> {
-  let team = "";
-  if (person.teamId !== null) {
-    const [row] = await q().select({ name: teams.name }).from(teams).where(eq(teams.id, person.teamId));
-    team = row?.name ?? "";
-  }
+  const team = ((await teamsOf([person.id])).get(person.id) ?? []).map((row) => row.name).join(", ");
   let managerEmail = "";
   if (person.managerId !== null) {
     const [row] = await q()
@@ -482,7 +476,7 @@ async function closeTasks(
     .set({
       status,
       completedAt: new Date(),
-      completedById: options.actor?.id ?? null,
+      completedById: userIdOf(options.actor),
       note: (options.note ?? "").slice(0, 2000),
     })
     .where(inArray(tasks.id, ids));

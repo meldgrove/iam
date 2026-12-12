@@ -7,6 +7,7 @@ import { identityRequests, teams, type ApiKey } from "../db/schema";
 import { q } from "../db/tx";
 import { AppError, notFound } from "../http/errors";
 import { idParam, jsonBody } from "../http/middleware";
+import { rateLimit } from "../http/rate-limit";
 import { apiKeyFrom, cancelRequest, receiveRequest, requestView } from "../engine/identity-requests";
 import { loadSettings } from "../engine/settings";
 
@@ -35,6 +36,17 @@ router.use("*", async (c, next) => {
   c.set("apiKey", key);
   await next();
 });
+// Security: a key that leaks cannot hammer the app without bounds — a
+// sending app needs nothing close to this many calls.
+router.use(
+  "*",
+  rateLimit<KeyEnv>({
+    name: "integration-api",
+    limit: 300,
+    windowSeconds: 60,
+    keyOf: (c) => String(c.get("apiKey").id),
+  }),
+);
 
 const keyOf = (c: Context<KeyEnv>) => c.get("apiKey");
 

@@ -373,6 +373,14 @@ describe("the Keycloak adapter", () => {
     expect(groups.map((group) => group.path)).toEqual(["/apps/wiki", "/apps/wiki/editors"]);
   });
 
+  it("imports the groups below the Teams path too", async () => {
+    const adapter = adapterFor(keycloak, { group_root: "apps/", team_root: "teams/" });
+    expect(adapter.teamRoot()).toBe("/teams");
+    const groups = await adapter.listGroups();
+    expect(groups.map((group) => group.path)).toEqual(["/apps/wiki", "/apps/wiki/editors", "/teams/sales"]);
+    expect(adapterFor(keycloak).teamRoot()).toBe("");
+  });
+
   it("reads the inline subgroups of older versions", async () => {
     keycloak.inlineSubgroups = true;
     const groups = await adapterFor(keycloak).listGroups();

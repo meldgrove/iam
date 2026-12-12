@@ -310,8 +310,12 @@ export type HRRecord = {
   managerEmail: string;
   /** YYYY-MM-DD */
   startDate: string | null;
-  /** YYYY-MM-DD */
+  /** YYYY-MM-DD: the schedule starts offboarding the day after. */
   endDate: string | null;
+  /** YYYY-MM-DD: the dates the end date comes from, as the HR system has them. */
+  contractEndDate: string | null;
+  terminationDate: string | null;
+  lastDayAtWork: string | null;
   /** False once the HR system marks the person as left or inactive. */
   active: boolean;
 };
@@ -553,12 +557,25 @@ export abstract class Adapter {
 
   // -- all kinds -------------------------------------------------------------
 
+  /** Whether a connection test can contact the provider with the current settings. */
+  canTestConnection(): boolean {
+    return true;
+  }
+
   abstract testConnection(): Promise<TestResult>;
 
   // -- provisioning primitives -----------------------------------------------
 
   async listGroups(): Promise<ExternalGroup[]> {
     return [];
+  }
+
+  /**
+   * The group path whose direct subgroups the group import makes teams of
+   * (src/engine/teams.ts); empty when teams are made by hand.
+   */
+  teamRoot(): string {
+    return "";
   }
 
   async findAccount(_spec: AccountSpec, _externalId = ""): Promise<ExternalAccount | null> {
@@ -819,7 +836,9 @@ const READS: ReadonlySet<string> = new Set<string>([
   "supportsGroups",
   "supportsAccountListing",
   "removeGroupsOnDisable",
+  "teamRoot",
   // Reads. Some sign in first (an access token); none changes anything.
+  "canTestConnection",
   "testConnection",
   "listGroups",
   "listAccounts",

@@ -50,6 +50,13 @@
       "when": 1797073332506,
       "tag": "0006_staff_identity",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1797083760147,
+      "tag": "0007_teams_and_hr",
+      "breakpoints": true
     }
   ]
 }

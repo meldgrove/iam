@@ -50,6 +50,8 @@ describe("person form", () => {
     const user = userEvent.setup();
     const { router } = renderPage(<PersonForm person={personDetail()} options={personOptions} />);
     await user.selectOptions(await screen.findByLabelText("Manager"), "Grace Hopper");
+    expect(screen.getByRole("checkbox", { name: "Engineering" })).toBeChecked();
+    await user.click(screen.getByRole("checkbox", { name: "Design" }));
     await user.type(screen.getByLabelText("End date"), "2027-03-31");
     await user.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(router.state.location.pathname).toBe("/people/7"));
@@ -62,7 +64,7 @@ describe("person form", () => {
       username: "",
       jobTitle: "Engineer",
       personType: "employee",
-      teamId: 3,
+      teamIds: [3, 4],
       managerId: 9,
       accessProfileId: 2,
       startDate: "2026-12-01",

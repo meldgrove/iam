@@ -5,7 +5,14 @@ import { closeDb } from "./db/client";
 import { runMigrations } from "./db/migrate";
 import { createApp } from "./http/app";
 import { flushErrorReports } from "./error-reporting";
+import { settleBackground } from "./core/background";
 import { startWorker, type Stop } from "./worker";
+
+/**
+ * How long a stop waits for background work: below compose.yaml's
+ * stop_grace_period of web (40 seconds), above an email's timeouts.
+ */
+const BACKGROUND_SECONDS = 30;
 
 /**
  * One entry point for every process. APP_ROLE selects what runs:
@@ -46,6 +53,9 @@ async function main() {
       server ? new Promise<void>((resolve) => server!.close(() => resolve())) : Promise.resolve(),
       ...stops.map((stopJob) => stopJob()),
     ]);
+    // Emails after a commit that went out with the answer (an identity request's).
+    const unfinished = await settleBackground(BACKGROUND_SECONDS * 1000);
+    if (unfinished > 0) logger.warn({ unfinished }, "stopped before background work finished");
     await closeDb();
     await flushErrorReports();
     process.exit(typeof process.exitCode === "number" ? process.exitCode : 0);
