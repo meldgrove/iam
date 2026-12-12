@@ -39,7 +39,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
@@ -137,7 +137,7 @@ jobs:
     name: Compose files of the newest release
     permissions:
       contents: read
-    uses: meldgrove/.github/.github/workflows/compose-compat.yml@be24d5a706d2e266492e3e910a23cde3d04aef36 # v1.2.1
+    uses: meldgrove/.github/.github/workflows/compose-compat.yml@59d337a835dc775663d1efe39867e9c257fe7c48 # v1.3.0
     with:
       version_variable: IAM_VERSION
       env_file: .github/compose-compat.env
@@ -153,7 +153,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.NODE_VERSION }}
 
