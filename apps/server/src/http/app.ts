@@ -11,6 +11,7 @@ import { styleSources } from "./csp";
 import { compression } from "./compression";
 import { webApp } from "./static";
 import { config } from "../config";
+import nativeAdmin from "../native/admin";
 import { API_MODULES } from "../modules";
 import health from "../modules/health";
 import integration from "../modules/integration";
@@ -64,7 +65,8 @@ export function createApp() {
         baseUri: ["'self'"],
         objectSrc: ["'none'"],
       },
-      referrerPolicy: "same-origin",
+      // A cross-origin logout POST needs the app origin so the issuer can verify it.
+      referrerPolicy: config().IAM_NATIVE ? "strict-origin" : "same-origin",
       xFrameOptions: "DENY",
       crossOriginEmbedderPolicy: false,
       strictTransportSecurity: config().APP_URL.startsWith("https://")
@@ -129,6 +131,7 @@ export function createApp() {
     await next();
   });
   api.use("*", bodyLimit({ maxSize: 2 * 1024 * 1024 }), sameOrigin, authenticate);
+  api.route("/admin/native", nativeAdmin);
   for (const module of API_MODULES) api.route("/", module);
   app.route("/api/v1", api);
   // Other apps, with an API key instead of a session (docs/api.md).

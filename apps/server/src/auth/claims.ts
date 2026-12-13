@@ -72,7 +72,9 @@ export async function userForClaims(claims: Claims, revision: string) {
     if (user.roleSource !== (fromDirectory ? "provider" : "local")) return null;
     const role = fromDirectory ? roleFromGroups(claims, link.allowSuperadmin) : user.role;
     const expiresAt = new Date(
-      Math.min(exp, iat + active.policy.maxAgeSeconds, Date.now() / 1000 + active.policy.maxAgeSeconds) *
+      (config().IAM_NATIVE
+        ? exp
+        : Math.min(exp, iat + active.policy.maxAgeSeconds, Date.now() / 1000 + active.policy.maxAgeSeconds)) *
         1000,
     );
     if (!role || !(expiresAt > new Date())) {

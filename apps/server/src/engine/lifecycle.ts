@@ -22,6 +22,7 @@ import {
   type WorkflowKind,
 } from "../db/schema";
 import { atomic, q } from "../db/tx";
+import { revokeForOffboarding } from "../native/enrollment";
 import { protectedSuperadmin } from "../auth/policy";
 import { addDays, formatDate, today } from "../core/time";
 import { removableGroups } from "./accounts";
@@ -163,7 +164,10 @@ export async function startWorkflow(
       person.status = during;
       person.onboardingPaused = false;
     }
-    if (kind === "offboarding") await deactivateAppUser(person, actor);
+    if (kind === "offboarding") {
+      await deactivateAppUser(person, actor);
+      await revokeForOffboarding(person.id, actor);
+    }
     const [workflow] = await q()
       .insert(workflows)
       .values({

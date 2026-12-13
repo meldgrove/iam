@@ -2,7 +2,8 @@ import type { ReadStream } from "node:tty";
 import { eq, ne } from "drizzle-orm";
 import { closeDb } from "./db/client";
 import { runMigrations } from "./db/migrate";
-import { connections } from "./db/schema";
+import { runNative } from "./cli/native";
+import { connections, nativeClients } from "./db/schema";
 import { atomic, q } from "./db/tx";
 import { generateKey, rotate } from "./core/crypto";
 import { runStaff } from "./cli/staff";
@@ -49,6 +50,8 @@ const HELP = `Meldgrove IAM operator commands. On a server: docker compose run -
                                              docker compose exec -T web cli …: Docker logs what "run" prints
   tokens list [--json]                       the API keys (never a key)
   tokens revoke <id>                         revoke an API key
+  native bootstrap                           first superadmin (JSON email on stdin), prints enrollment code
+  native recover --id <userId>               verify a privileged app user, replace access with a code
   staff status                               show app user IDs and link state
   staff plan                                 review provider and user mappings on stdin
   staff apply --review HASH                  apply the same reviewed mapping
@@ -134,6 +137,7 @@ function option(args: string[], name: string): string | undefined {
 
 async function rotateSecrets() {
   let count = 0;
+  let clients = 0;
   await atomic(async () => {
     const rows = await q().select().from(connections).where(ne(connections.secretData, "")).for("update");
     for (const connection of rows) {
@@ -143,7 +147,16 @@ async function rotateSecrets() {
         .where(eq(connections.id, connection.id));
       count += 1;
     }
+    const registrations = await q().select().from(nativeClients).for("update");
+    for (const client of registrations) {
+      await q()
+        .update(nativeClients)
+        .set({ secret: rotate(client.secret) })
+        .where(eq(nativeClients.id, client.id));
+      clients++;
+    }
   });
+  if (clients) process.stdout.write(`Re-encrypted ${clients} native client secret(s).\n`);
   process.stdout.write(`Re-encrypted the secrets of ${count} connection(s).\n`);
 }
 
@@ -152,6 +165,9 @@ async function main(args: string[]) {
   switch (command) {
     case "generate-key":
       process.stdout.write(`${generateKey()}\n`);
+      return;
+    case "native":
+      process.exitCode = await runNative(rest, processIo);
       return;
     case "staff":
       process.exitCode = await runStaff(rest, processIo);

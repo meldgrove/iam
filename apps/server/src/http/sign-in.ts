@@ -1,5 +1,7 @@
 import { Hono, type Context } from "hono";
 import { getCookie, setCookie, deleteCookie } from "hono/cookie";
+import { bodyLimit } from "hono/body-limit";
+import { backchannel } from "../native/session";
 import { logger } from "../logger";
 import type { AppEnv } from "./env";
 import {
@@ -78,11 +80,15 @@ const toSignIn = (c: Context, error: "denied" | "unavailable") => c.redirect(`/l
 export function signInRoutes() {
   const app = new Hono<AppEnv>();
 
+  app.post("/api/auth/backchannel-logout", bodyLimit({ maxSize: 16384 }), backchannel);
   app.get("/oidc/authenticate/", async (c) => {
     try {
       const policy = await activePolicy();
       if (!policy) return toSignIn(c, "unavailable");
-      const { url, state } = await authorizationUrl(safeNext(c.req.query("next")));
+      const { url, state } = await authorizationUrl(
+        safeNext(c.req.query("next")),
+        c.req.query("reauth") === "1",
+      );
       const states = [
         ...readStates(c),
         { ...state, revision: policy.id, expires: Date.now() + STATE_SECONDS * 1000 },

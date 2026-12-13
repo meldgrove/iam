@@ -1,5 +1,14 @@
 # How it works
 
+## Sign-in
+
+In [native mode](native-login.md) a separate Node process handles OpenID
+Connect protocol state and WebAuthn ceremonies. PostgreSQL holds public
+credentials, encrypted short-lived artifacts, client assignments and pending
+logout notifications. The issuer has a separate origin, signing key and
+cookie key. IAM web remains a relying party. The same approved subject
+can receive different groups in each registered app.
+
 ## Desired access
 
 A person's **access profile** grants an account at each of its connections,

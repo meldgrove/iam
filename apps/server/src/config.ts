@@ -44,7 +44,7 @@ const schema = z
   .object({
     NODE_ENV: withDefault(z.enum(["development", "test", "production"]), "production"),
     /** Which part of the application this process runs. */
-    APP_ROLE: withDefault(z.enum(["all", "web", "worker", "migrate"]), "all"),
+    APP_ROLE: withDefault(z.enum(["all", "web", "worker", "migrate", "login"]), "all"),
     PORT: withDefault(z.coerce.number().int().min(1).max(65535), 8000),
     /** The address the web process listens on: all in production (the image), only this machine in development. */
     HOST: optional(z.string()),
@@ -84,6 +84,10 @@ const schema = z
     /** The time zone of dates, start and end days, and the schedule. */
     TZ: withDefault(z.string(), "UTC"),
     /** Sign-in: any OpenID Connect provider (OIDC_ISSUER), or Keycloak by base URL and realm. */
+    IAM_NATIVE: strictFlag,
+    NATIVE_BRAND: withDefault(z.string().trim().min(1).max(80), "Meldgrove"),
+    NATIVE_SIGNING_KEYS: optional(z.string()),
+    NATIVE_SECRET: optional(z.string().min(32)),
     OIDC_ISSUER: optional(z.string()),
     KEYCLOAK_URL: optional(z.string()),
     KEYCLOAK_REALM: optional(z.string()),
@@ -283,6 +287,48 @@ export function config(): Config {
     ? `${keycloakUrl}/realms/${value.KEYCLOAK_REALM}`
     : (value.OIDC_ISSUER ?? "").replace(/\/+$/, "");
   const oidcProviderKind = fromKeycloak || oidcIssuer.includes("/realms/") ? "keycloak" : "oidc";
+  if (value.APP_ROLE === "login" && (!value.IAM_NATIVE || !value.NATIVE_SECRET || !value.NATIVE_SIGNING_KEYS))
+    problems.push("APP_ROLE: login requires IAM_NATIVE=1, NATIVE_SECRET and NATIVE_SIGNING_KEYS");
+  if (value.IAM_NATIVE) {
+    const url = URL.parse(oidcIssuer);
+    if (
+      !url ||
+      url.origin !== value.OIDC_ISSUER ||
+      (url.protocol !== "https:" && !(isDevelopment && url.protocol === "http:" && isLocal(url.href))) ||
+      url.origin === appUrl ||
+      URL.parse(appUrl)?.origin !== appUrl ||
+      (!isDevelopment && !appUrl.startsWith("https://")) ||
+      (!isDevelopment && url.hostname === URL.parse(appUrl)?.hostname)
+    )
+      problems.push("OIDC_ISSUER: set a dedicated HTTPS login origin without a trailing slash");
+    if (
+      value.KEYCLOAK_URL ||
+      value.KEYCLOAK_REALM ||
+      value.DEV_LOGIN ||
+      value.OIDC_AUTHORIZATION_ENDPOINT ||
+      value.OIDC_TOKEN_ENDPOINT ||
+      value.OIDC_USERINFO_ENDPOINT ||
+      value.OIDC_JWKS_ENDPOINT ||
+      value.OIDC_SIGN_ALGO !== "RS256"
+    )
+      problems.push("IAM_NATIVE: remove external provider overrides and development login");
+    if (
+      value.NATIVE_SECRET &&
+      [secret, value.OIDC_CLIENT_SECRET, ...encryptionKeys].includes(value.NATIVE_SECRET)
+    )
+      problems.push("NATIVE_SECRET: use an independent login secret");
+    if (
+      !/^[a-zA-Z0-9_-]{1,80}$/.test(value.OIDC_CLIENT_ID) ||
+      value.OIDC_CLIENT_ID in Object.prototype ||
+      value.OIDC_CLIENT_SECRET.length < 32 ||
+      value.OIDC_CLIENT_SECRET === secret
+    )
+      problems.push(
+        "IAM_NATIVE: set OIDC_CLIENT_ID and an independent OIDC_CLIENT_SECRET of at least 32 characters",
+      );
+    value.OIDC_PROVIDER_NAME = value.NATIVE_BRAND;
+    value.OIDC_SCOPES = "openid email profile groups";
+  }
   if (problems.length > 0) throw new Error(`Invalid configuration:\n  ${problems.join("\n  ")}`);
 
   cached = {

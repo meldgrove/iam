@@ -37,6 +37,7 @@ const PUBLIC_HOSTS = new Set([
   "orm.drizzle.team",
   "hono.dev",
   "openid.net",
+  "schemas.openid.net",
   "datatracker.ietf.org",
   // Funding links of dependencies in package-lock.json.
   "polar.sh",

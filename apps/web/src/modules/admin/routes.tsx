@@ -7,6 +7,7 @@ import { ConnectionPage } from "./connection-page";
 import { UsersPage } from "./users-page";
 import { UserFormPage } from "./user-form-page";
 import { SettingsPage } from "./settings-page";
+import { NativePage } from "./native-page";
 import { ApiKeysPage } from "./api-keys-page";
 
 /** A route parameter of the current page. */
@@ -79,5 +80,6 @@ export const routes: AnyRoute[] = [
   userNewRoute,
   userRoute,
   apiKeysRoute,
+  createRoute({ ...admin, path: "/admin/native", component: NativePage }),
   settingsRoute,
 ];

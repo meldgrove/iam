@@ -36,6 +36,7 @@ async function main() {
     logger.warn("read-only mode: connected apps are read, never changed, and no email is sent");
   let server: ReturnType<typeof serve> | undefined;
   const stops: Stop[] = [];
+  if (role === "login") stops.push((await import("./native/login")).startLogin());
   if (role === "all" || role === "web") {
     const app = createApp();
     server = serve({ fetch: app.fetch, port: settings.PORT, hostname: settings.HOST }, (info) => {

@@ -26,6 +26,29 @@ describe("config", () => {
     resetConfigForTests();
   });
 
+  it("defaults to external sign-in and refuses mixed or incomplete native settings", () => {
+    expect(configWith({ IAM_NATIVE: undefined })().IAM_NATIVE).toBe(false);
+    const native = {
+      IAM_NATIVE: "1",
+      APP_URL: "https://iam.example.invalid",
+      OIDC_ISSUER: "https://login.example.invalid",
+      OIDC_CLIENT_SECRET: "test-client-secret-test-client-secret",
+    };
+    expect(configWith(native)().OIDC_SCOPES).toContain("groups");
+    for (const override of [
+      { DEV_LOGIN: "1" },
+      { KEYCLOAK_REALM: "external" },
+      { OIDC_TOKEN_ENDPOINT: "https://external.example.invalid" },
+      { OIDC_ISSUER: native.APP_URL },
+      { OIDC_ISSUER: native.OIDC_ISSUER + "/path" },
+      { APP_ROLE: "login" },
+      { IAM_NATIVE: "typo" },
+    ]) {
+      process.env = { ...original };
+      expect(configWith({ ...native, ...override })).toThrow();
+    }
+  });
+
   it("needs the secrets in production", () => {
     expect(
       configWith({

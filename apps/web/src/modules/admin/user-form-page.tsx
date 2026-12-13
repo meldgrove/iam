@@ -16,7 +16,7 @@ import {
 import { ROLE_LABELS, type Role } from "@iam/shared/labels";
 import { api, ApiError, errorMessage } from "@/lib/api";
 import { otherErrors, serverFieldErrors, validate, type FieldErrors } from "@/lib/form";
-import { useIsSuperadmin } from "@/hooks/use-me";
+import { useIsSuperadmin, useMe } from "@/hooks/use-me";
 import { useRecordTitle } from "@/app/record-name";
 import { CheckboxField, FormActions, FormErrors, SelectField, TextField } from "@/components/form-fields";
 import { refresh, userOptionsQuery, userQuery } from "./api";
@@ -44,6 +44,7 @@ export function UserFormPage({ id }: { id?: number }) {
 
 function UserForm({ user, people }: { user: UserRow | null; people: Ref[] }) {
   const superadmin = useIsSuperadmin();
+  const nativeSignIn = useMe().nativeSignIn;
   const navigate = useNavigate();
   const client = useQueryClient();
   const [email, setEmail] = useState(user?.email ?? "");
@@ -99,7 +100,11 @@ function UserForm({ user, people }: { user: UserRow | null; people: Ref[] }) {
               id="email"
               label="Email"
               type="email"
-              hint="For identification only. An operator must map the user ID to a provider account."
+              hint={
+                nativeSignIn
+                  ? "Choose a person below. A superadmin must link the exact sign-in identity under Passkeys and apps."
+                  : "For identification only. An operator must map the user ID to a provider account."
+              }
               value={email}
               onChange={setEmail}
               error={errors.email}

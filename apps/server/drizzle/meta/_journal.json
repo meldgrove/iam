@@ -64,6 +64,13 @@
       "when": 1797150520475,
       "tag": "0008_superadmin_switcher",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1797170498241,
+      "tag": "0009_native_login",
+      "breakpoints": true
     }
   ]
 }

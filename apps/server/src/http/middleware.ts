@@ -4,6 +4,7 @@ import type { z } from "zod";
 import { ROLE_RANK } from "@iam/shared/labels";
 import { config } from "../config";
 import type { Role, User } from "../db/schema";
+import { freshNativeSession } from "../native/session";
 import { currentSession } from "../auth/session";
 import { logger } from "../logger";
 import type { AppEnv } from "./env";
@@ -42,6 +43,16 @@ export const authentication: { resolve: (c: Context<AppEnv>) => Promise<User | n
 
 export const authenticate: MiddlewareHandler<AppEnv> = async (c, next) => {
   c.set("user", await authentication.resolve(c));
+  if (
+    config().IAM_NATIVE &&
+    c.get("user") &&
+    !SAFE_METHODS.has(c.req.method) &&
+    /^\/api\/v1\/(users|api-keys|identity-requests|connections|settings|teams|profiles|people|switcher|admin\/updates)(?:\/|$)/.test(
+      c.req.path,
+    ) &&
+    !(await freshNativeSession(c))
+  )
+    throw new AppError(403, "native_reauth", "Verify your passkey again.");
   await next();
 };
 

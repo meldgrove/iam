@@ -1,7 +1,8 @@
+import { updateTransport } from "@/lib/update-transport";
 import type { ReactNode } from "react";
 import { UpdatesProvider } from "@meldgrove/ui/updates";
 import { useIsSuperadmin } from "@/hooks/use-me";
-import { apiUrl, sessionEnded } from "@/lib/api";
+import { sessionEnded } from "@/lib/api";
 
 /**
  * The update guide of the released version, which the Updates settings link
@@ -22,7 +23,7 @@ export function AdminUpdates({ appName, children }: { appName: string; children:
       appName={appName}
       // The systemd unit of a server set up as in docs/deployment.md (/srv/iam).
       project="iam"
-      url={apiUrl("/admin/updates")}
+      transport={updateTransport}
       guideUrl={UPDATES_GUIDE}
       // US English dates, as everywhere in the app.
       dateLocale="en-US"

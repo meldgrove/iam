@@ -16,7 +16,7 @@ x-application: &application
   pull_policy: always
   restart: unless-stopped
   mem_limit: 512m
-  environment:
+  environment: &app-env
     # The public URL, e.g. https://iam.example.invalid. Settings of the Django
     # version (0.2) have none: its CSRF_TRUSTED_ORIGINS stands in.
     # Without either, the app does not start and names APP_URL. No :? inside:
@@ -33,6 +33,8 @@ x-application: &application
     # 1: read connected apps, change nothing in them and send no email (docs/architecture.md).
     READ_ONLY: ${READ_ONLY:-0}
     # Sign-in: OIDC_ISSUER for any OpenID Connect provider, or KEYCLOAK_URL and KEYCLOAK_REALM.
+    IAM_NATIVE: ${IAM_NATIVE:-0}
+    NATIVE_BRAND: ${NATIVE_BRAND:-Meldgrove}
     OIDC_ISSUER: ${OIDC_ISSUER:-}
     KEYCLOAK_URL: ${KEYCLOAK_URL:-}
     KEYCLOAK_REALM: ${KEYCLOAK_REALM:-}
@@ -83,6 +85,33 @@ services:
         ]
       interval: 30s
       start_period: 30s
+      timeout: 5s
+      retries: 3
+
+  # Opt in with COMPOSE_PROFILES=native and IAM_NATIVE=1 on a new installation.
+  login:
+    <<: *application
+    profiles: ["native"]
+    command: ["login"]
+    environment:
+      <<: *app-env
+      NATIVE_SECRET: ${NATIVE_SECRET:-}
+      NATIVE_SIGNING_KEYS: ${NATIVE_SIGNING_KEYS:-}
+      SENTRY_DSN: ""
+      UPDATER_TOKEN: ""
+    expose: ["8000"]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:8000/-/readyz',{signal:AbortSignal.timeout(3000)}).then(r=>process.exit(r.ok?0:1))",
+        ]
+      interval: 30s
       timeout: 5s
       retries: 3
 

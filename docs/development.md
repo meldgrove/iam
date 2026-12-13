@@ -114,3 +114,22 @@ CI runs it against the production image.
   (`record` in `apps/server/src/engine/audit.ts`), never with secret values.
 - Use only `example.invalid` in examples; `scripts/check-public-repository.mjs`
   rejects other hosts and credential-shaped values.
+
+## Six-app passkey check
+
+Use isolated development databases, a fresh IAM installation and HTTPS
+origins under separate `.localhost` names. Follow [native setup](native-login.md)
+and [client registration](native-admin.md). Install Playwright in
+`tests/browser` with `npm ci` and install Chromium or set `CHROME` to its
+executable. The test only allows local stacks. Never use a real account.
+
+Create a disposable active person with protected recovery, access to the
+five registered clients and a linked IAM staff account. Review each
+app's assignments ahead of time. Export `APP_URL` (IAM), `OIDC_ISSUER`
+(login), `HUB_URL`, `CRM_URL`, `HELPDESK_URL`, `EVENT_URL` and
+`BACKUPS_URL` as exact HTTPS origins without a trailing slash. Supply
+the one-time code on standard input to `node tests/browser/native.mjs`.
+The check consumes the code and discards the virtual passkey when it
+finishes. It checks code reuse, access to six apps from two browser
+profiles and browser-specific sign-out initiated by each app. Use recovery
+to repeat.
