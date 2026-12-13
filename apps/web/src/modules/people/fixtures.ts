@@ -8,7 +8,7 @@ export function me(role: Me["role"]): Me {
     email: `${role}@example.invalid`,
     name: role,
     role,
-    isAdmin: role === "admin",
+    isAdmin: role === "admin" || role === "superadmin",
     isApprover: role !== "viewer",
     organizationName: "Example",
     accountUrl: "",

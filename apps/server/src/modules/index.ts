@@ -1,3 +1,4 @@
+import switcher from "./switcher/routes";
 import connections from "./connections";
 import dashboard from "./dashboard";
 import identityRequests from "./identity-requests";
@@ -11,6 +12,7 @@ import work from "./work";
 
 /** Routers mounted under /api/v1. */
 export const API_MODULES = [
+  switcher,
   meta,
   dashboard,
   people,

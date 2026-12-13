@@ -113,7 +113,7 @@ describe("cli settings and cli tokens", () => {
     expect(secretsOf(connection)).toEqual({ client_secret: SECRET });
 
     // `show --id` is the page's form read with the ID; the adapter's fields are its API read.
-    const admin = await makeUser("admin");
+    const admin = await makeUser("superadmin");
     const form = await request("GET", `/api/v1/connections/${shown.id}/form`, { user: admin });
     expect(shown).toEqual({ id: shown.id, ...form.body });
     const again = await settings(["show", "connections", "--id", String(shown.id)]);
@@ -346,7 +346,7 @@ describe("cli settings and cli tokens", () => {
   });
 
   it("shows and saves Admin › Settings with the page's body and checks", async () => {
-    const admin = await makeUser("admin");
+    const admin = await makeUser("superadmin");
     const shown = await settings(["show", "app"]);
     expect(JSON.parse(shown.out)).toEqual((await request("GET", "/api/v1/settings", { user: admin })).body);
 
@@ -392,7 +392,7 @@ describe("cli settings and cli tokens", () => {
     expect(listed.out).toMatch(
       new RegExp(`^api-key ${saved!.id}\\s+active\\s+Helpdesk; ${saved!.prefix}…; created `),
     );
-    const page = await request("GET", "/api/v1/api-keys", { user: await makeUser("admin") });
+    const page = await request("GET", "/api/v1/api-keys", { user: await makeUser("superadmin") });
     expect(page.body).toMatchObject([{ id: saved!.id, createdBy: "Operator" }]);
     expect(JSON.parse((await tokens(["list", "--json"])).out)).toEqual(page.body);
 

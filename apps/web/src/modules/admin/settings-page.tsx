@@ -1,3 +1,4 @@
+import { SwitcherSettings } from "@/components/switching";
 import { useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -7,7 +8,14 @@ import { Page, PageHeader } from "@meldgrove/ui/page";
 import { Spinner } from "@meldgrove/ui/spinner";
 import { ErrorState, LoadingState } from "@meldgrove/ui/states";
 import { UpdatesSettingsCard } from "@meldgrove/ui/updates";
-import { settingsInputSchema, type Settings, type SettingsInput } from "@iam/shared/api/iam";
+import { useIsSuperadmin } from "@/hooks/use-me";
+import {
+  lifecycleSchema,
+  settingsInputSchema,
+  type LifecycleSettings,
+  type Settings,
+  type SettingsInput,
+} from "@iam/shared/api/iam";
 import { PERSON_TYPE_LABELS, type PersonType } from "@iam/shared/labels";
 import { api, ApiError, errorMessage } from "@/lib/api";
 import { otherErrors, serverFieldErrors, validate, type FieldErrors } from "@/lib/form";
@@ -16,24 +24,31 @@ import { refresh, settingsQuery } from "./api";
 
 /** Admin › Settings: lifecycle rules, notifications and identity requests, then the updates of the app. */
 export function SettingsPage() {
+  const superadmin = useIsSuperadmin();
   const query = useQuery(settingsQuery);
   return (
     <Page className="max-w-4xl">
       <PageHeader
         title="Settings"
-        description="Lifecycle rules, notifications and identity requests. Sign-in and deployment settings are environment variables (docs/configuration.md)."
+        description={
+          superadmin
+            ? "Lifecycle rules, notifications and identity requests."
+            : "Lifecycle rules for onboarding and offboarding."
+        }
       />
       {query.isPending ? (
         <LoadingState />
       ) : query.isError ? (
         <ErrorState error={query.error} onRetry={() => void query.refetch()} />
       ) : (
-        <SettingsForm settings={query.data} />
+        <SettingsForm settings={query.data} superadmin={superadmin} />
       )}
-      {/* The app layout's AdminUpdates provides the update status for admins. */}
-      <div id="updates" className="scroll-mt-20">
-        <UpdatesSettingsCard />
-      </div>
+      {superadmin ? (
+        <div id="updates" className="scroll-mt-20">
+          <UpdatesSettingsCard />
+          <SwitcherSettings />
+        </div>
+      ) : null}
     </Page>
   );
 }
@@ -49,21 +64,30 @@ function wholeNumber(text: string): { value: number } | { error: string } {
   return match ? { value: Number(match[1]) } : { error: "Enter a whole number." };
 }
 
-function SettingsForm({ settings }: { settings: Settings }) {
+function SettingsForm({
+  settings,
+  superadmin,
+}: {
+  settings: Settings | LifecycleSettings;
+  superadmin: boolean;
+}) {
   const client = useQueryClient();
   const [organizationName, setOrganizationName] = useState(settings.organizationName);
   const [automaticOnboarding, setAutomaticOnboarding] = useState(settings.automaticOnboarding);
   const [onboardingLeadDays, setOnboardingLeadDays] = useState(String(settings.onboardingLeadDays));
   const [automaticOffboarding, setAutomaticOffboarding] = useState(settings.automaticOffboarding);
   const [removalLimitPerDay, setRemovalLimitPerDay] = useState(String(settings.removalLimitPerDay));
-  const [notificationEmails, setNotificationEmails] = useState(settings.notificationEmails);
+  const [notificationEmails, setNotificationEmails] = useState(
+    "notificationEmails" in settings ? settings.notificationEmails : "",
+  );
   const [identityRequestTypes, setIdentityRequestTypes] = useState<PersonType[]>(
-    settings.identityRequestTypes,
+    "identityRequestTypes" in settings ? settings.identityRequestTypes : [],
   );
   const [errors, setErrors] = useState<FieldErrors>({});
 
   const save = useMutation({
-    mutationFn: (input: SettingsInput) => api.put<Settings & { message: string }>("/settings", input),
+    mutationFn: (input: SettingsInput | LifecycleSettings) =>
+      api.put<(Settings | LifecycleSettings) & { message: string }>("/settings", input),
     onSuccess: async (result) => {
       toast.success(result.message);
       client.setQueryData(settingsQuery.queryKey, result);
@@ -80,20 +104,21 @@ function SettingsForm({ settings }: { settings: Settings }) {
     event.preventDefault();
     const leadDays = wholeNumber(onboardingLeadDays);
     const removalLimit = wholeNumber(removalLimitPerDay);
-    const input: SettingsInput = {
+    const common: LifecycleSettings = {
       organizationName,
       automaticOnboarding,
       onboardingLeadDays: "value" in leadDays ? leadDays.value : 0,
       automaticOffboarding,
       removalLimitPerDay: "value" in removalLimit ? removalLimit.value : 0,
-      notificationEmails,
-      identityRequestTypes,
     };
-    const invalid: FieldErrors = { ...validate(settingsInputSchema, input) };
+    const full = { ...common, notificationEmails, identityRequestTypes };
+    const invalid: FieldErrors = {
+      ...(superadmin ? validate(settingsInputSchema, full) : validate(lifecycleSchema, common)),
+    };
     if ("error" in leadDays) invalid.onboardingLeadDays = leadDays.error;
     if ("error" in removalLimit) invalid.removalLimitPerDay = removalLimit.error;
     setErrors(invalid);
-    if (Object.keys(invalid).length === 0) save.mutate(input);
+    if (Object.keys(invalid).length === 0) save.mutate(superadmin ? full : common);
   };
 
   return (
@@ -151,39 +176,43 @@ function SettingsForm({ settings }: { settings: Settings }) {
             error={errors.removalLimitPerDay}
             required
           />
-          <div className="sm:col-span-2">
-            <TextareaField
-              id="notification-emails"
-              label="Notification emails"
-              hint="Addresses that get an email for new manual tasks and identity requests, one per line."
-              value={notificationEmails}
-              onChange={setNotificationEmails}
-              error={errors.notificationEmails}
-              rows={3}
-            />
-          </div>
-          <fieldset className="grid gap-3 sm:col-span-2" aria-describedby="identity-request-types-hint">
-            <legend className="mb-1 text-sm font-medium">Identity requests</legend>
-            <p id="identity-request-types-hint" className="text-muted-foreground text-sm">
-              The person types other apps, such as Meldgrove Helpdesk, may request with an API key (Admin ›
-              API keys). None: the app accepts no requests.
-            </p>
-            <div className="grid gap-3 sm:grid-cols-3">
-              {(Object.entries(PERSON_TYPE_LABELS) as [PersonType, string][]).map(([type, label]) => (
-                <CheckboxField
-                  key={type}
-                  id={`identity-request-type-${type}`}
-                  label={label}
-                  checked={identityRequestTypes.includes(type)}
-                  onChange={(checked) =>
-                    setIdentityRequestTypes((current) =>
-                      checked ? [...current, type] : current.filter((value) => value !== type),
-                    )
-                  }
+          {superadmin ? (
+            <>
+              <div className="sm:col-span-2">
+                <TextareaField
+                  id="notification-emails"
+                  label="Notification emails"
+                  hint="Addresses that get an email for new manual tasks and identity requests, one per line."
+                  value={notificationEmails}
+                  onChange={setNotificationEmails}
+                  error={errors.notificationEmails}
+                  rows={3}
                 />
-              ))}
-            </div>
-          </fieldset>
+              </div>
+              <fieldset className="grid gap-3 sm:col-span-2" aria-describedby="identity-request-types-hint">
+                <legend className="mb-1 text-sm font-medium">Identity requests</legend>
+                <p id="identity-request-types-hint" className="text-muted-foreground text-sm">
+                  The person types other apps, such as Meldgrove Helpdesk, may request with an API key (Admin
+                  › API keys). None: the app accepts no requests.
+                </p>
+                <div className="grid gap-3 sm:grid-cols-3">
+                  {(Object.entries(PERSON_TYPE_LABELS) as [PersonType, string][]).map(([type, label]) => (
+                    <CheckboxField
+                      key={type}
+                      id={`identity-request-type-${type}`}
+                      label={label}
+                      checked={identityRequestTypes.includes(type)}
+                      onChange={(checked) =>
+                        setIdentityRequestTypes((current) =>
+                          checked ? [...current, type] : current.filter((value) => value !== type),
+                        )
+                      }
+                    />
+                  ))}
+                </div>
+              </fieldset>
+            </>
+          ) : null}
         </CardContent>
       </Card>
       <FormErrors

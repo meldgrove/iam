@@ -73,7 +73,7 @@ export function ProfilePage({ id }: { id: number }) {
                   {profile.grants.map((grant) => (
                     <TableRow key={grant.connection.id}>
                       <TableCell className="align-top font-medium">
-                        {me.isAdmin ? (
+                        {me.role === "superadmin" ? (
                           <TextLink to={`/admin/connections/${grant.connection.id}`}>
                             {grant.connection.name}
                           </TextLink>

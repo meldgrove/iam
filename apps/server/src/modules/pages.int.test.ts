@@ -32,6 +32,7 @@ async function world() {
 
 /** Admin › pages: their reads. Team, profile and user forms load the choices here. */
 const ADMIN_READS = [
+  "/audit?q=onboarding",
   "/connections",
   "/adapters",
   "/users",
@@ -67,7 +68,6 @@ describe("pages and permissions", () => {
       `/jobs/${w.job.id}`,
       "/tasks",
       `/tasks/${w.task.id}`,
-      "/audit?q=onboarding",
     ];
     for (const page of pages) {
       const response = await request("GET", `/api/v1${page}`, { user: w.viewer });
@@ -97,8 +97,26 @@ describe("pages and permissions", () => {
     }
   });
 
-  it("shows admins the admin pages, and never a saved secret", async () => {
+  it("does not give normal admins audit events, integration settings or sync", async () => {
     const w = await world();
+    for (const path of ["/audit", "/connections", "/adapters", "/api-keys", "/switcher/settings"]) {
+      expect((await request("GET", "/api/v1" + path, { user: w.admin })).status, path).toBe(403);
+    }
+    expect(
+      (await request("POST", "/api/v1/connections/" + w.connection.id + "/sync", { user: w.admin, body: {} }))
+        .status,
+    ).toBe(403);
+    expect(
+      (await request("POST", "/api/v1/switcher", { user: w.admin, body: { action: "offer" } })).status,
+    ).toBe(403);
+    expect((await request("GET", "/api/v1/dashboard", { user: w.admin })).body.recentEvents).toEqual([]);
+    expect((await request("GET", "/api/v1/people/" + w.person.id, { user: w.admin })).body.events).toEqual(
+      [],
+    );
+  });
+
+  it("shows superadmins the admin pages, and never a saved secret", async () => {
+    const w = { ...(await world()), admin: await makeUser("superadmin") };
     for (const page of ADMIN_READS) {
       expect((await request("GET", `/api/v1${page}`, { user: w.admin })).status, page).toBe(200);
     }

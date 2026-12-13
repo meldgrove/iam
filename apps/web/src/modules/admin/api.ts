@@ -7,6 +7,7 @@ import type {
   ConnectionForm,
   ConnectionRow,
   Ref,
+  LifecycleSettings,
   Settings,
   UserRow,
 } from "@iam/shared/api/iam";
@@ -58,7 +59,10 @@ export const userOptionsQuery = {
   queryFn: () => api.get<{ people: Ref[] }>("/users/options"),
 };
 
-export const settingsQuery = { queryKey: ["settings"], queryFn: () => api.get<Settings>("/settings") };
+export const settingsQuery = {
+  queryKey: ["settings"],
+  queryFn: () => api.get<Settings | LifecycleSettings>("/settings"),
+};
 
 export const apiKeysQuery = { queryKey: ["api-keys"], queryFn: () => api.get<ApiKeyRow[]>("/api-keys") };
 

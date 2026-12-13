@@ -16,6 +16,7 @@ import {
 import { ROLE_LABELS, type Role } from "@iam/shared/labels";
 import { api, ApiError, errorMessage } from "@/lib/api";
 import { otherErrors, serverFieldErrors, validate, type FieldErrors } from "@/lib/form";
+import { useIsSuperadmin } from "@/hooks/use-me";
 import { useRecordTitle } from "@/app/record-name";
 import { CheckboxField, FormActions, FormErrors, SelectField, TextField } from "@/components/form-fields";
 import { refresh, userOptionsQuery, userQuery } from "./api";
@@ -24,6 +25,7 @@ const ROLE_OPTIONS = ROLES.map((role) => ({ value: role, label: ROLE_LABELS[role
 
 /** Add an app user (`id` undefined) or edit one: email, name, role, active, person. */
 export function UserFormPage({ id }: { id?: number }) {
+  const superadmin = useIsSuperadmin();
   const user = useQuery({ ...userQuery(id ?? 0), enabled: id !== undefined });
   const options = useQuery(userOptionsQuery);
   useRecordTitle(`/admin/users/${id}`, id === undefined ? undefined : user.data?.email);
@@ -31,10 +33,17 @@ export function UserFormPage({ id }: { id?: number }) {
     return <ErrorState error={user.error} onRetry={() => void user.refetch()} />;
   if (options.isError) return <ErrorState error={options.error} onRetry={() => void options.refetch()} />;
   if ((id !== undefined && user.isPending) || options.isPending) return <LoadingState />;
+  if (user.data?.role === "superadmin" && !superadmin)
+    return (
+      <Page>
+        <PageHeader title="Only superadmins can manage superadmins." />
+      </Page>
+    );
   return <UserForm user={id === undefined ? null : (user.data ?? null)} people={options.data.people} />;
 }
 
 function UserForm({ user, people }: { user: UserRow | null; people: Ref[] }) {
+  const superadmin = useIsSuperadmin();
   const navigate = useNavigate();
   const client = useQueryClient();
   const [email, setEmail] = useState(user?.email ?? "");
@@ -118,7 +127,7 @@ function UserForm({ user, people }: { user: UserRow | null; people: Ref[] }) {
                 label="Role"
                 value={role}
                 onChange={(value) => setRole(value as Role)}
-                options={ROLE_OPTIONS}
+                options={ROLE_OPTIONS.filter((option) => superadmin || option.value !== "superadmin")}
                 error={errors.role}
               />
             )}

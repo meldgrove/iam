@@ -17,6 +17,7 @@ import {
   type FakeProvider,
 } from "../test/fake-provider";
 import { resetDiscoveryCache } from "./oidc";
+import { switchAccess, switchIdentity } from "../switch-access";
 import { userForClaims } from "./claims";
 
 const policy = { issuer: ISSUER, clientId: "iam", mode: "local", maxAgeSeconds: 120 };
@@ -82,6 +83,76 @@ describe("reviewed staff identities", () => {
     expect((await me(session)).body).toMatchObject({ role: "admin", email: bootstrap.email });
     await staff(["plan"], initial, 1);
     expect((await staff(["status"])).people).toEqual([expect.objectContaining({ id: 1, linked: true })]);
+  });
+
+  it("requires explicit superadmin approval and checks current mapped identity without a session", async () => {
+    const identity = { issuer: ISSUER, subject: bootstrap.subject };
+    await apply(initial);
+    expect(await switchAccess(identity)).toBe("user");
+    expect(await switchAccess({ ...identity, issuer: ISSUER + "/other" })).toBeNull();
+    expect(await switchIdentity("1")).toEqual(identity);
+    await apply({ policy, links: [{ userId: 1, subject: bootstrap.subject, role: "superadmin" }] });
+    expect(await switchAccess(identity)).toBe("superadmin");
+    expect((await me((await signIn(provider)).session)).body).toMatchObject({
+      role: "superadmin",
+      isAdmin: true,
+    });
+    await getDb().update(users).set({ isActive: false });
+    expect(await switchAccess(identity)).toBeNull();
+    expect(await switchIdentity("1")).toBeNull();
+  });
+
+  it("requires fresh provider evidence and a reviewed superadmin group", async () => {
+    const identity = { issuer: ISSUER, subject: bootstrap.subject };
+    overrideConfigForTests({ superadminGroups: ["/iam/superadmins"] });
+    await apply(groups);
+    expect(await switchAccess(identity)).toBeNull();
+    provider.userInfo = claims({ groups: ["/iam/admins", "/iam/superadmins"] });
+    expect((await me((await signIn(provider)).session)).body.role).toBe("admin");
+    const approved = {
+      policy: groups.policy,
+      links: [{ userId: 1, subject: bootstrap.subject, allowSuperadmin: true }],
+    };
+    await apply(approved);
+    expect((await me((await signIn(provider)).session)).body.role).toBe("superadmin");
+    await getDb().delete(sessions);
+    expect(await switchAccess(identity)).toBe("superadmin");
+    await getDb()
+      .update(users)
+      .set({ directoryExpiresAt: new Date(1) });
+    expect(await switchAccess(identity)).toBeNull();
+    provider.userInfo = claims({ groups: ["/iam/admins"] });
+    await signIn(provider);
+    expect(await switchAccess(identity)).toBe("user");
+    const { revision } = await apply({
+      policy: groups.policy,
+      links: [{ userId: 1, subject: bootstrap.subject }],
+    });
+    await staff(["rollback", "--revision", revision], undefined, 1);
+    provider.userInfo = claims({ groups: ["/iam/superadmins"] });
+    expect((await signIn(provider)).session).toBeUndefined();
+    provider.userInfo = claims({ groups: [] });
+    await signIn(provider);
+    expect(await switchAccess(identity)).toBeNull();
+  });
+
+  it("requires a reviewed subject for a superadmin-only provider", async () => {
+    overrideConfigForTests({ superadminGroups: ["/iam/superadmins"], adminGroups: [] });
+    await staff(["plan"], groups, 1);
+    await staff(["plan"], { ...initial, bootstrap: { ...bootstrap, allowSuperadmin: true } }, 1);
+    await apply({ ...groups, bootstrap: { ...bootstrap, allowSuperadmin: true } });
+    provider.userInfo = claims({ groups: ["/iam/superadmins"] });
+    expect((await me((await signIn(provider)).session)).body.role).toBe("superadmin");
+  });
+
+  it("never restores revoked superadmin access by rolling back a staff review", async () => {
+    await apply({ ...initial, bootstrap: { ...bootstrap, role: "superadmin" } });
+    const { revision } = await apply({
+      policy,
+      links: [{ userId: 1, subject: bootstrap.subject, role: "admin" }],
+    });
+    await staff(["rollback", "--revision", revision], undefined, 1);
+    expect(await switchAccess({ issuer: ISSUER, subject: bootstrap.subject })).toBe("user");
   });
 
   it("denies a verified recycled address and an unassigned group administrator, even on concurrent callbacks", async () => {

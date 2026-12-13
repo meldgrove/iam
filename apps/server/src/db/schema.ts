@@ -29,7 +29,7 @@ const ref = (name: string) => bigint(name, { mode: "number" });
 const stamp = (name: string) => timestamp(name, { withTimezone: true, mode: "date" });
 const now = () => new Date();
 
-export const ROLES = ["viewer", "approver", "admin"] as const;
+export const ROLES = ["viewer", "approver", "admin", "superadmin"] as const;
 export type Role = (typeof ROLES)[number];
 export const ROLE_SOURCES = ["local", "provider"] as const;
 export type RoleSource = (typeof ROLE_SOURCES)[number];
@@ -100,6 +100,8 @@ export const users = pgTable(
       .notNull()
       .$default(() => ""),
     oidcSubject: varchar("oidc_subject", { length: 255 }),
+    /** Latest verified group assignment, independent of browser sessions. */
+    directoryExpiresAt: stamp("directory_expires_at"),
     role: varchar("role", { length: 20 })
       .$type<Role>()
       .notNull()
@@ -134,7 +136,7 @@ export type StaffPolicy = {
   directory: string | null;
 };
 
-export type StaffBinding = { userId: number; subject: string; role: Role };
+export type StaffBinding = { userId: number; subject: string; role: Role; allowSuperadmin?: boolean };
 
 // Existing users keep their IDs. An operator reviews each issuer and subject
 // before any new session is accepted, including on an upgrade.
@@ -977,3 +979,4 @@ export type SyncRun = typeof syncRuns.$inferSelect;
 export type AuditEvent = typeof auditEvents.$inferSelect;
 export type ApiKey = typeof apiKeys.$inferSelect;
 export type IdentityRequest = typeof identityRequests.$inferSelect;
+export * from "./switcher-pairs";

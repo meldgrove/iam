@@ -14,8 +14,8 @@ export function useMaybeMe(): Me | undefined {
   return useQuery({ ...meQuery, retry: false }).data;
 }
 
-export function useIsAdmin(): boolean {
-  return useMe().isAdmin;
+export function useIsSuperadmin(): boolean {
+  return useMe().role === "superadmin";
 }
 
 export function useIsApprover(): boolean {

@@ -6,6 +6,7 @@
     "maxAgeSeconds": 600
   },
   "bootstrap": {
+    "allowSuperadmin": true,
     "email": "admin@example.invalid",
     "subject": "31a9ec6d-3576-456a-8fb2-8eb02e15fe53"
   },

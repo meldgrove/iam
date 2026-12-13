@@ -16,6 +16,7 @@
       "name": "iam",
       "path": "/iam",
       "subGroups": [
+        { "name": "superadmins", "path": "/iam/superadmins" },
         { "name": "admins", "path": "/iam/admins" },
         { "name": "approvers", "path": "/iam/approvers" }
       ]
@@ -92,7 +93,7 @@
       "enabled": true,
       "emailVerified": true,
       "credentials": [{ "type": "password", "value": "admin", "temporary": false }],
-      "groups": ["/iam/admins"]
+      "groups": ["/iam/superadmins"]
     },
     {
       "username": "service-account-iam-provisioner",

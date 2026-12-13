@@ -134,7 +134,7 @@ router.get("/people/options", async (c) => {
   return c.json(body);
 });
 
-/** Who adds or edits a person: an app user, or the operator (`cli people`, with an admin's rights). */
+/** Who adds or edits a person: an app user, or the operator (`cli people`, with a superadmin's rights). */
 type Actor = User | Operator;
 
 export async function personOr404(id: number): Promise<Person> {
@@ -144,7 +144,7 @@ export async function personOr404(id: number): Promise<Person> {
 }
 
 router.get("/people/:id", async (c) => {
-  requireRole(c, "viewer");
+  const user = requireRole(c, "viewer");
   const person = await personOr404(idParam(c));
   const ref = async (table: typeof accessProfiles, id: number | null) => {
     if (id === null) return null;
@@ -220,7 +220,7 @@ router.get("/people/:id", async (c) => {
     workflows: await workflowRows(eq(workflows.personId, person.id), 20),
     openJobs: await jobRows(and(eq(jobs.personId, person.id), inArray(jobs.status, [...OPEN_JOB_STATUSES]))),
     tasks: await taskRows(eq(tasks.personId, person.id), 20),
-    events: await eventRows(eq(auditEvents.personId, person.id), 30),
+    events: user.role === "superadmin" ? await eventRows(eq(auditEvents.personId, person.id), 30) : [],
     can: {
       onboard: canStart(person, "onboarding"),
       update: canStart(person, "access_update"),
@@ -344,8 +344,11 @@ export async function updatePerson(
     );
     const { teamIds, ...row } = values;
     // Changing the end date can cause the worker to turn off the linked app user.
-    // The operator has an admin's rights, and no app user has a higher role.
-    if (changed.includes("endDate") && !isOperator(actor) && (await higherRoleAppUser(person, actor))) {
+    // The operator can manage every app user.
+    const higher = !isOperator(actor) && (await higherRoleAppUser(person, actor));
+    if (higher && higher.role === "superadmin")
+      throw new AppError(403, "forbidden", "Only superadmins can manage a superadmin's person record.");
+    if (changed.includes("endDate") && higher) {
       throw validationError({ endDate: "Only an admin can change this person's end date." });
     }
     const update: Partial<Person> = { ...row };
@@ -387,6 +390,8 @@ router.post("/people/:id/teams", async (c) => {
   const { teamId } = await jsonBody(c, addToTeamSchema);
   const message = await atomic(async () => {
     const person = await lockPerson(id);
+    if ((await higherRoleAppUser(person, user))?.role === "superadmin")
+      throw new AppError(403, "forbidden", "Only superadmins can manage a superadmin's teams.");
     const [team] = await q().select().from(teams).where(eq(teams.id, teamId));
     if (!team)
       throw validationError({

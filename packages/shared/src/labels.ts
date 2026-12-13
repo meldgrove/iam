@@ -3,9 +3,14 @@
  * named them. The server writes texts with them; the web app shows them.
  */
 
-export const ROLE_LABELS = { viewer: "Viewer", approver: "Approver", admin: "Admin" } as const;
+export const ROLE_LABELS = {
+  viewer: "Viewer",
+  approver: "Approver",
+  admin: "Admin",
+  superadmin: "Superadmin",
+} as const;
 export type Role = keyof typeof ROLE_LABELS;
-export const ROLE_RANK: Record<Role, number> = { viewer: 1, approver: 2, admin: 3 };
+export const ROLE_RANK: Record<Role, number> = { viewer: 1, approver: 2, admin: 3, superadmin: 4 };
 
 export const ROLE_SOURCE_LABELS = {
   local: "Set in this app",

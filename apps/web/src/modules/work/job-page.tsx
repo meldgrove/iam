@@ -10,6 +10,7 @@ import { Detail, Details, Section } from "@/components/detail";
 import { StatusBadge } from "@/components/status";
 import { Empty, EventsTable, TasksTable, TextLink } from "@/components/lists";
 import { jobQuery } from "./api";
+import { useMe } from "@/hooks/use-me";
 import { JobActions } from "@/components/job-actions";
 
 /** A value of a job's result as text: yes or no for true and false, "—" for nothing. */
@@ -24,6 +25,7 @@ export function resultText(value: unknown): string {
 
 /** /jobs/$jobId: one change at one connection, its result, tasks and history. */
 export function JobPage({ id }: { id: number }) {
+  const superadmin = useMe().role === "superadmin";
   const format = useFormatter();
   const query = useQuery(jobQuery(id));
   const job = query.data;
@@ -104,9 +106,11 @@ export function JobPage({ id }: { id: number }) {
         <Section title="Tasks">
           <TasksTable tasks={job.tasks} showPerson={false} />
         </Section>
-        <Section title="History">
-          <EventsTable events={job.events} />
-        </Section>
+        {superadmin ? (
+          <Section title="History">
+            <EventsTable events={job.events} />
+          </Section>
+        ) : null}
       </div>
     </Page>
   );

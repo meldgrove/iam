@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { eq, sql } from "drizzle-orm";
 import { z } from "zod";
+import { config } from "../config";
 import { configured, directoryFingerprint } from "../auth/policy";
 import { ROLES, sessions, staffRevisions, users, type StaffBinding, type StaffPolicy } from "../db/schema";
 import { atomic, q } from "../db/tx";
@@ -21,6 +22,7 @@ const issuer = z
     (value) =>
       URL.canParse(value) && !/[?#]/.test(value) && !new URL(value).username && !new URL(value).password,
   );
+const allowSuperadmin = z.literal(true).optional();
 const mapping = z.strictObject({
   legacyIssuer: issuer.optional(),
   policy: z.strictObject({
@@ -29,8 +31,15 @@ const mapping = z.strictObject({
     mode: z.enum(["local", "groups"]),
     maxAgeSeconds: z.int().min(60).max(3600),
   }),
-  bootstrap: z.strictObject({ email: z.email().max(254).toLowerCase(), subject }).optional(),
-  links: z.array(z.strictObject({ userId, subject, role: z.enum(ROLES).optional() })),
+  bootstrap: z
+    .strictObject({
+      email: z.email().max(254).toLowerCase(),
+      subject,
+      role: z.enum(["admin", "superadmin"]).optional(),
+      allowSuperadmin,
+    })
+    .optional(),
+  links: z.array(z.strictObject({ userId, subject, role: z.enum(ROLES).optional(), allowSuperadmin })),
   unassigned: z.array(userId).default([]),
 });
 
@@ -58,6 +67,22 @@ async function reviewMapping(input: z.infer<typeof mapping>, people: Roster) {
     directory: input.policy.mode === "groups" ? directoryFingerprint() : null,
   };
   if (!configured(policy)) throw refused("Check the configured provider, client and administrator group.");
+  if (
+    (input.bootstrap?.allowSuperadmin || input.links.some((link) => link.allowSuperadmin)) &&
+    (policy.mode !== "groups" || !config().superadminGroups.length)
+  )
+    throw refused("Only approve group superadmins with a configured superadmin group.");
+  if (
+    policy.mode === "groups" &&
+    !config().adminGroups.length &&
+    !input.bootstrap?.allowSuperadmin &&
+    !input.links.some(
+      (link) => link.allowSuperadmin && people.some((person) => person.id === link.userId && person.active),
+    )
+  )
+    throw refused("Approve an active superadmin or configure an ordinary administrator group.");
+  if (input.bootstrap?.role && policy.mode === "groups")
+    throw refused("Group roles come only from the provider.");
   if (Boolean(input.bootstrap) !== (people.length === 0))
     throw refused("Bootstrap is required and allowed only on an empty installation.");
   const byId = new Map(people.map((person) => [person.id, person]));
@@ -91,12 +116,21 @@ async function reviewMapping(input: z.infer<typeof mapping>, people: Roster) {
     if (policy.mode === "groups" && link.role) throw refused("Group roles come only from the provider.");
     if (policy.mode === "local" && person.roleSource === "provider" && !link.role)
       throw refused("Assign an explicit local role to each former directory user.");
+    if (
+      policy.mode === "local" &&
+      !link.role &&
+      person.role === "superadmin" &&
+      person.subject !== link.subject
+    )
+      throw refused("Assign an explicit local role when replacing a superadmin identity.");
     return { ...link, role: link.role ?? person.role };
   });
   if (
     !input.bootstrap &&
     !links.some(
-      (link) => byId.get(link.userId)?.active && (policy.mode === "groups" || link.role === "admin"),
+      (link) =>
+        byId.get(link.userId)?.active &&
+        (policy.mode === "groups" || link.role === "admin" || link.role === "superadmin"),
     )
   )
     throw refused("Map an active administrator.");
@@ -106,7 +140,7 @@ async function reviewMapping(input: z.infer<typeof mapping>, people: Roster) {
 async function activate(policy: StaffPolicy, links: StaffBinding[], previousId?: string | null) {
   // The unique subject column stores only the live assignment. Historical
   // revisions retain the old mappings so replacement and rollback are reviewed.
-  await q().update(users).set({ oidcSubject: null });
+  await q().update(users).set({ oidcSubject: null, directoryExpiresAt: null });
   for (const link of links) {
     await q()
       .update(users)
@@ -150,7 +184,11 @@ export function runStaff(args: string[], io: Io) {
           revision: current?.id ?? null,
           mode: current?.policy.mode ?? "locked",
           configured: current ? configured(current.policy) : false,
-          people: people.map(({ subject, ...rest }) => ({ ...rest, linked: Boolean(current && subject) })),
+          people: people.map(({ subject, ...rest }) => ({
+            ...rest,
+            linked: Boolean(current && subject),
+            allowSuperadmin: current?.links.find((link) => link.userId === rest.id)?.allowSuperadmin,
+          })),
         };
       const byId = new Map(people.map((person) => [person.id, person]));
       let next;
@@ -162,6 +200,26 @@ export function runStaff(args: string[], io: Io) {
           .where(eq(staffRevisions.id, current.previousId));
         if (!previous || !configured(previous.policy))
           throw refused("Restore the former provider and group settings first.");
+        // A rollback may undo configuration changes but cannot designate a
+        // new superadmin or resurrect a withdrawn designation.
+        const elevated = (policy: StaffPolicy, link: StaffBinding) =>
+          policy.mode === "groups" ? link.allowSuperadmin === true : link.role === "superadmin";
+        if (
+          previous.links.some(
+            (link) =>
+              elevated(previous.policy, link) &&
+              !(
+                previous.policy.issuer === current.policy.issuer &&
+                current.links.some(
+                  (candidate) =>
+                    candidate.userId === link.userId &&
+                    candidate.subject === link.subject &&
+                    elevated(current.policy, candidate),
+                )
+              ),
+          )
+        )
+          throw refused("Superadmin designation changed. Review a new mapping.");
         // Users omitted at cutover keep their last local role. Rollback
         // would restore those users too, even though current.links omits them.
         const assigned = new Set(current.links.map((link) => link.userId));
@@ -174,7 +232,8 @@ export function runStaff(args: string[], io: Io) {
         if (
           !previous.links.some(
             (link) =>
-              byId.get(link.userId)?.active && (previous.policy.mode === "groups" || link.role === "admin"),
+              byId.get(link.userId)?.active &&
+              (previous.policy.mode === "groups" || link.role === "admin" || link.role === "superadmin"),
           )
         )
           throw refused("No active administrator in the prior mapping.");
@@ -191,10 +250,15 @@ export function runStaff(args: string[], io: Io) {
             review,
             policy,
             bootstrap: Boolean(input.data.bootstrap),
+            bootstrapAllowSuperadmin: input.data.bootstrap?.allowSuperadmin,
+            bootstrapRole:
+              input.data.bootstrap &&
+              (policy.mode === "groups" ? "provider" : (input.data.bootstrap.role ?? "admin")),
             legacyIssuer: input.data.legacyIssuer,
             assignments: links.map((link) => ({
               userId: link.userId,
               role: policy.mode === "groups" ? "provider" : link.role,
+              allowSuperadmin: link.allowSuperadmin,
             })),
             unassigned: input.data.unassigned,
           };
@@ -225,9 +289,14 @@ export function runStaff(args: string[], io: Io) {
               .values({ active: false, policy: { ...policy, issuer: legacyIssuer }, links: legacy });
         }
         if (input.data.bootstrap) {
-          const { email, subject } = input.data.bootstrap;
-          const [user] = await q().insert(users).values({ email, role: "admin" }).returning({ id: users.id });
-          links.push({ userId: user!.id, subject, role: "admin" });
+          const { email, subject, role = "admin" } = input.data.bootstrap;
+          const [user] = await q().insert(users).values({ email, role }).returning({ id: users.id });
+          links.push({
+            userId: user!.id,
+            subject,
+            role,
+            allowSuperadmin: input.data.bootstrap.allowSuperadmin,
+          });
         }
         next = await activate(policy, links, current?.id);
       }

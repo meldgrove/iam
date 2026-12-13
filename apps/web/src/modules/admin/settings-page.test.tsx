@@ -6,7 +6,13 @@ import type { Settings } from "@iam/shared/api/iam";
 import { renderPage, requests, stubApi } from "@/test-utils";
 import { SettingsPage } from "./settings-page";
 
-afterEach(() => vi.unstubAllGlobals());
+const access = vi.hoisted(() => ({ superadmin: true }));
+vi.mock("@/hooks/use-me", () => ({ useIsSuperadmin: () => access.superadmin, useMe: () => ({ id: 1 }) }));
+
+afterEach(() => {
+  access.superadmin = true;
+  vi.unstubAllGlobals();
+});
 
 const settings: Settings = {
   organizationName: "Example",
@@ -27,9 +33,20 @@ function renderSettings() {
 }
 
 describe("settings", () => {
+  it("shows a normal admin only lifecycle controls", async () => {
+    access.superadmin = false;
+    const fetch = stubApi({ "GET /settings": { body: settings } });
+    renderSettings();
+    expect(await screen.findByLabelText("Onboarding lead days")).toBeVisible();
+    expect(screen.queryByLabelText("Notification emails")).toBeNull();
+    expect(screen.queryByText("Identity requests")).toBeNull();
+    expect(requests(fetch, "GET /switcher/settings")).toHaveLength(0);
+  });
+
   it("reads the counts as Django's IntegerField does", async () => {
     const fetch = stubApi({
       "GET /settings": { body: settings },
+      "GET /switcher/settings": { body: { peers: [] } },
       "PUT /settings": { body: { ...settings, onboardingLeadDays: 10, message: "Saved the settings." } },
     });
     const user = userEvent.setup();
@@ -58,6 +75,7 @@ describe("settings", () => {
   it("chooses the person types other apps may request", async () => {
     const fetch = stubApi({
       "GET /settings": { body: settings },
+      "GET /switcher/settings": { body: { peers: [] } },
       "PUT /settings": { body: { ...settings, identityRequestTypes: ["volunteer"], message: "Saved." } },
     });
     const user = userEvent.setup();

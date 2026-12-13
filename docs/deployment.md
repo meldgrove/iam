@@ -8,7 +8,7 @@ from `compose.yaml`:
 | `migrate` | `migrate` | Applies the database migrations once per deploy; web and worker wait for it. Takes over a database of the Django version ([below](#upgrade-from-the-django-version)). |
 | `web` | `web`: the server (Node.js) on port 8000 | The API and the web app, behind a reverse proxy that terminates HTTPS. |
 | `worker` | `worker` | Runs jobs, the schedule and reads from connections. One is enough; with a second, one runs jobs while the other reads a big directory. |
-| `updater` | Meldgrove Updater | Checks for and installs updates; the admins' update button talks to it ([updates.md](updates.md)). |
+| `updater` | Meldgrove Updater | Checks for and installs updates; the superadmins' update button talks to it ([updates.md](updates.md)). |
 
 PostgreSQL 16 or newer runs separately (a managed database or a PostgreSQL
 server of your own), or next to the app with `compose.postgres.yaml`.
@@ -48,7 +48,8 @@ server first.
    | `HEALTHCHECK_TOKEN` | random |
    | `KEYCLOAK_URL`, `KEYCLOAK_REALM` or `OIDC_ISSUER` | the sign-in provider ([authentication.md](authentication.md)) |
    | `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` | the sign-in client |
-   | `OIDC_ADMIN_GROUPS` | required in groups mode, for example `/iam/admins` |
+   | `OIDC_ADMIN_GROUPS` | ordinary admin groups, for example `/iam/admins` |
+   | `OIDC_SUPERADMIN_GROUPS` | dedicated groups for approved superadmins, for example `/iam/superadmins` |
    | `UPDATER_TOKEN` | recommended, random: `openssl rand -hex 32` ([it protects the update service](updates.md#protect-the-update-service)) |
 
 4. **Database:** set `DATABASE_URL` to a PostgreSQL 16 or newer of your own
@@ -114,6 +115,11 @@ when a deploy stops it, and web 40 seconds to finish its requests.
 
 ## First steps after the first sign-in
 
+[Designate a superadmin](authentication.md#designate-or-recover-a-superadmin)
+to set up connections, directory sync, integration settings and updates.
+Existing admins keep their ordinary role. In groups mode configure at
+least one administrator group and approve each superadmin's subject.
+
 1. **Admin › Connections:** add the directory (Keycloak, Google Workspace or a
    SCIM app), test it and import its groups. Add an email connection (SMTP)
    for initial passwords and task notifications. Leave connections off until
@@ -142,12 +148,12 @@ Connections, Admin › Settings and API keys can also be set on the server
 
 ## Settings from the command line
 
-Everything an admin sets in **Admin › Connections**, **Admin › Settings**
+Everything a superadmin sets in **Admin › Connections**, **Admin › Settings**
 and **Admin › API keys**, the teams, the access profiles and the people
 can also be set on the server, without a browser, by an operator or by AI
 with access to the server. The command runs the same code as the pages:
 the same checks, the same encryption, the same audit log, where it appears
-as `operator` with the command. The operator has an admin's rights.
+as `operator` with the command. The operator has a superadmin's rights.
 
 ```sh
 docker compose run --rm -T migrate cli settings list

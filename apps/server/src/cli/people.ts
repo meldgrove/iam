@@ -14,7 +14,7 @@ import { idOption, json, parseArgs, readJsonBody, run, UsageError, type Io } fro
 /**
  * `cli people`: what an admin does on the People pages (add, edit, start a
  * workflow), through the same functions as their routes, as the operator
- * with an admin's rights (docs/deployment.md, "Settings from the command
+ * with a superadmin's rights (docs/deployment.md, "Settings from the command
  * line").
  */
 

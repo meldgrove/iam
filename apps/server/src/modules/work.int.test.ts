@@ -69,7 +69,8 @@ describe("work", () => {
     );
 
     await runJob(job);
-    const jobPage = await request("GET", `/api/v1/jobs/${job.id}`, { user: approver });
+    expect((await request("GET", `/api/v1/jobs/${job.id}`, { user: approver })).body.events).toEqual([]);
+    const jobPage = await request("GET", `/api/v1/jobs/${job.id}`, { user: await makeUser("superadmin") });
     // Shown as "Done", never as "Cancelled".
     expect(JOB_STATUS_LABELS[jobPage.body.status as JobStatus]).toBe("Done");
     expect(jobPage.body.events.map((event: { summary: string }) => event.summary).join("\n")).toContain(

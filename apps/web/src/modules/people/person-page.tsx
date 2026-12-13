@@ -330,9 +330,11 @@ export function PersonPage({ id }: { id: number }) {
           <TasksTable tasks={person.tasks} showPerson={false} />
         </Section>
       </div>
-      <Section title="History">
-        <EventsTable events={person.events} />
-      </Section>
+      {me.role === "superadmin" ? (
+        <Section title="History">
+          <EventsTable events={person.events} />
+        </Section>
+      ) : null}
     </Page>
   );
 }

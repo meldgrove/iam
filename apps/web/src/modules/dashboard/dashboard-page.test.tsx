@@ -42,7 +42,8 @@ describe("dashboard", () => {
       "/people?status=active",
     );
     expect(screen.getByRole("link", { name: /Open tasks/ })).toHaveAttribute("href", "/tasks");
-    for (const name of ["Starting in the next 30 days", "Leaving in the next 30 days", "Recent activity"]) {
+    expect(screen.queryByText("Recent activity")).not.toBeInTheDocument();
+    for (const name of ["Starting in the next 30 days", "Leaving in the next 30 days"]) {
       expect(screen.getByRole("heading", { level: 2, name })).toBeInTheDocument();
     }
   });

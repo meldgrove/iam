@@ -92,7 +92,7 @@ function connectionRow(connection: Connection): ConnectionRow {
   };
 }
 
-/** The saved secrets. Secrets no configured key can read count as not saved, so the admin enters them again. */
+/** The saved secrets. Secrets no configured key can read count as not saved, so the superadmin enters them again. */
 export function savedSecrets(connection: Connection | null): Record<string, string> {
   if (connection === null || !connection.secretData) return {};
   try {
@@ -125,12 +125,12 @@ export async function connectionList() {
 }
 
 router.get("/connections", async (c) => {
-  requireRole(c, "admin");
+  requireRole(c, "superadmin");
   return c.json(await connectionList());
 });
 
 router.get("/adapters", (c) => {
-  requireRole(c, "admin");
+  requireRole(c, "superadmin");
   const sections = (Object.keys(ADAPTER_KIND_LABELS) as AdapterKindName[]).map((kind) => ({
     kind,
     label: ADAPTER_KIND_LABELS[kind],
@@ -142,7 +142,7 @@ router.get("/adapters", (c) => {
 });
 
 router.get("/adapters/:slug", (c) => {
-  requireRole(c, "admin");
+  requireRole(c, "superadmin");
   const cls = getAdapterClass(c.req.param("slug"));
   if (!cls) throw notFound();
   return c.json(adapterInfo(cls));
@@ -174,7 +174,7 @@ const pythonish = (value: unknown) =>
   value === true ? "True" : value === false ? "False" : value === null ? "None" : String(value);
 
 router.get("/connections/:id", async (c) => {
-  requireRole(c, "admin");
+  requireRole(c, "superadmin");
   const connection = await connectionOr404(idParam(c));
   const cls = adapterClassOf(connection);
   const saved = savedSecrets(connection);
@@ -286,7 +286,7 @@ export function connectionForm(connection: Connection, cls: AdapterClass): Conne
 }
 
 router.get("/connections/:id/form", async (c) => {
-  requireRole(c, "admin");
+  requireRole(c, "superadmin");
   const { connection, cls } = await editableConnection(idParam(c));
   return c.json(connectionForm(connection, cls));
 });
@@ -457,7 +457,7 @@ export async function createConnection(
 }
 
 router.post("/connections", async (c) => {
-  const user = requireRole(c, "admin");
+  const user = requireRole(c, "superadmin");
   const body = await jsonBody(c, newConnectionSchema);
   return c.json(await createConnection(user, body), 201);
 });
@@ -490,20 +490,20 @@ export async function updateConnection(
 }
 
 router.put("/connections/:id", async (c) => {
-  const user = requireRole(c, "admin");
+  const user = requireRole(c, "superadmin");
   const editable = await editableConnection(idParam(c));
   const input = await jsonBody(c, connectionInputSchema);
   return c.json(await updateConnection(user, editable, input));
 });
 
 router.post("/connections/:id/test", async (c) => {
-  const user = requireRole(c, "admin");
+  const user = requireRole(c, "superadmin");
   const connection = await connectionOr404(idParam(c));
   return c.json(await testConnection(connection, user));
 });
 
 router.post("/connections/:id/toggle", async (c) => {
-  const user = requireRole(c, "admin");
+  const user = requireRole(c, "superadmin");
   const connection = await connectionOr404(idParam(c));
   const enabled = !connection.enabled;
   await q().update(connections).set({ enabled }).where(eq(connections.id, connection.id));
@@ -523,13 +523,13 @@ export function runAnswer(run: { kind: keyof typeof SYNC_KIND_LABELS; status: st
 }
 
 router.post("/connections/:id/import-groups", async (c) => {
-  const user = requireRole(c, "admin");
+  const user = requireRole(c, "superadmin");
   const connection = await connectionOr404(idParam(c));
   return c.json(runAnswer(await importGroups(connection, user)));
 });
 
 router.post("/connections/:id/sync", async (c) => {
-  const user = requireRole(c, "admin");
+  const user = requireRole(c, "superadmin");
   const connection = await connectionOr404(idParam(c));
   const run =
     kindOf(connection) === AdapterKind.HR_SOURCE
@@ -539,7 +539,7 @@ router.post("/connections/:id/sync", async (c) => {
 });
 
 router.post("/connections/:id/groups", async (c) => {
-  const user = requireRole(c, "admin");
+  const user = requireRole(c, "superadmin");
   const connection = await connectionOr404(idParam(c));
   const cls = adapterClassOf(connection);
   const parsed = manualGroupSchema.safeParse(await c.req.json().catch(() => ({})));
@@ -562,7 +562,7 @@ router.post("/connections/:id/groups", async (c) => {
 });
 
 router.delete("/connections/:id/groups/:groupId", async (c) => {
-  const user = requireRole(c, "admin");
+  const user = requireRole(c, "superadmin");
   const connectionId = idParam(c);
   const groupId = idParam(c, "groupId");
   const [group] = await q()
@@ -628,7 +628,7 @@ export async function deleteConnection(actor: Actor, connection: Connection): Pr
 }
 
 router.delete("/connections/:id", async (c) => {
-  const user = requireRole(c, "admin");
+  const user = requireRole(c, "superadmin");
   const connection = await connectionOr404(idParam(c));
   return c.json(await deleteConnection(user, connection));
 });

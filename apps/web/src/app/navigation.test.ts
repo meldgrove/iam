@@ -2,22 +2,35 @@ import { describe, expect, it } from "vitest";
 import { breadcrumbsFor, navigationFor } from "./navigation";
 
 const items = (isAdmin: boolean) =>
-  navigationFor({ isAdmin }).flatMap((group) => group.items.map((item) => ({ ...item, href: item.to })));
+  navigationFor({ isAdmin, role: isAdmin ? "superadmin" : "viewer" }).flatMap((group) =>
+    group.items.map((item) => ({ ...item, href: item.to })),
+  );
 
 const crumbs = (pathname: string, record?: string) =>
   breadcrumbsFor(pathname, { items: items(true), record, preferences: "My settings" });
 
 describe("navigation", () => {
   it("shows the admin section to admins only", () => {
-    expect(navigationFor({ isAdmin: false }).map((group) => group.label)).toEqual([
+    expect(navigationFor({ isAdmin: false, role: "viewer" }).map((group) => group.label)).toEqual([
       undefined,
       "Access policy",
     ]);
-    expect(navigationFor({ isAdmin: true }).map((group) => group.label)).toEqual([
+    expect(navigationFor({ isAdmin: true, role: "admin" }).map((group) => group.label)).toEqual([
       undefined,
       "Access policy",
       "Admin",
     ]);
+  });
+
+  it("keeps audit, connections and API keys out of a normal admin's navigation", () => {
+    const links = navigationFor({ isAdmin: true, role: "admin" }).flatMap((group) =>
+      group.items.map((item) => item.to),
+    );
+    for (const to of ["/audit", "/admin/connections", "/admin/api-keys"]) {
+      expect(links).not.toContain(to);
+      expect(items(true).map((item) => item.href)).toContain(to);
+    }
+    expect(links).toContain("/admin/users");
   });
 
   it("gives G keys to the main pages only, with a letter one can guess", () => {
@@ -35,7 +48,7 @@ describe("navigation", () => {
       j: "Jobs",
       a: "Access profiles",
     });
-    const admin = navigationFor({ isAdmin: true }).find((group) => group.label === "Admin")!;
+    const admin = navigationFor({ isAdmin: true, role: "admin" }).find((group) => group.label === "Admin")!;
     expect(admin.items.filter((item) => item.shortcut)).toEqual([]);
   });
 });

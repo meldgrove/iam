@@ -1,10 +1,16 @@
 # Connections
 
-A connection links Meldgrove IAM to one app or service. Admins add, test and
+A connection links Meldgrove IAM to one app or service. Superadmins add, test and
 change connections in **Admin > Connections**; an operator does the same on
 the server with `cli settings` ([deployment.md](deployment.md#settings-from-the-command-line)).
 Every setting lives in the database; no connection needs an environment
 variable.
+
+Keep all apps’ superadmin groups outside IAM provisioning. Limit the
+provider service account so it cannot change them. Do not assign those
+groups through profiles or teams. Grant membership directly at the
+provider and [approve the IAM subject](authentication.md#designate-or-recover-a-superadmin)
+on the server.
 
 ## How connections work
 

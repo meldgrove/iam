@@ -10,7 +10,7 @@ const OPERATOR = Symbol("operator");
 
 /**
  * Whoever runs an operator command on the server (`cli`, docs/deployment.md),
- * with an admin's rights. Only the command line creates one (src/cli): a
+ * with a superadmin's rights. Only the command line creates one (src/cli): a
  * request carries no symbol, so no HTTP route can stand for it.
  */
 export type Operator = { readonly [OPERATOR]: true; readonly command: string };

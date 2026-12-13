@@ -32,6 +32,7 @@ x-application: &application
     # version (0.2) has none: its CSRF_TRUSTED_ORIGINS stands in.
     # Without either, the app does not start and names APP_URL. No :? inside:
     # Docker Compose 2.x would then require the old name even next to the new.
+    HUB_ORIGIN: ${HUB_ORIGIN:-}
     APP_URL: ${APP_URL:-${CSRF_TRUSTED_ORIGINS:-}}
     # Signs sessions: at least 32 random characters. The Django version's
     # DJANGO_SECRET_KEY stands in. Without either, the app does not start.
@@ -52,13 +53,14 @@ x-application: &application
     OIDC_SCOPES: ${OIDC_SCOPES:-openid email profile}
     OIDC_GROUPS_CLAIM: ${OIDC_GROUPS_CLAIM:-groups}
     OIDC_ADMIN_GROUPS: ${OIDC_ADMIN_GROUPS:-}
+    OIDC_SUPERADMIN_GROUPS: ${OIDC_SUPERADMIN_GROUPS:-}
     OIDC_APPROVER_GROUPS: ${OIDC_APPROVER_GROUPS:-}
     OIDC_VIEWER_GROUPS: ${OIDC_VIEWER_GROUPS:-}
     SESSION_HOURS: ${SESSION_HOURS:-12}
     SENTRY_DSN: ${SENTRY_DSN:-}
     SENTRY_ENVIRONMENT: ${SENTRY_ENVIRONMENT:-}
     SENTRY_RELEASE: ${SENTRY_RELEASE:-}
-    # The updater below, for the admins' update button (docs/updates.md), with
+    # The updater below, for the superadmins' update button (docs/updates.md), with
     # UPDATER_TOKEN (openssl rand -hex 32), which the updater then requires.
     UPDATER_URL: ${UPDATER_URL:-http://updater:8080}
     UPDATER_TOKEN: ${UPDATER_TOKEN:-}

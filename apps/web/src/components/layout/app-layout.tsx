@@ -1,3 +1,4 @@
+import { useApplications } from "@/hooks/use-switcher";
 import { useEffect } from "react";
 import { Link, Outlet, useRouter, useRouterState } from "@tanstack/react-router";
 import { ShieldCheck } from "lucide-react";
@@ -51,6 +52,7 @@ async function findPeople(query: string, signal: AbortSignal): Promise<SearchRes
 /** The signed-in application frame: @meldgrove/ui's AppFrame with the navigation of IAM. */
 export function AppLayout() {
   const me = useMe();
+  const applications = useApplications();
   const router = useRouter();
   const pathname = useRouterState({ select: (state) => state.location.pathname });
   const record = useRecordName(pathname);
@@ -93,6 +95,7 @@ export function AppLayout() {
   return (
     <AdminUpdates appName="Meldgrove IAM">
       <AppFrame
+        applications={applications}
         app={{
           name: appName,
           icon: <ShieldCheck />,

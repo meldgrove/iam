@@ -17,14 +17,20 @@ function useParam(name: "connectionId" | "userId" | "adapter"): string {
 
 const admin = { getParentRoute: () => appRoute, beforeLoad: requireRole("admin") } as const;
 
-const connectionsRoute = createRoute({ ...admin, path: "/admin/connections", component: ConnectionsPage });
+const superadmin = { getParentRoute: () => appRoute, beforeLoad: requireRole("superadmin") } as const;
+
+const connectionsRoute = createRoute({
+  ...superadmin,
+  path: "/admin/connections",
+  component: ConnectionsPage,
+});
 const chooseAdapterRoute = createRoute({
-  ...admin,
+  ...superadmin,
   path: "/admin/connections/new",
   component: ChooseAdapterPage,
 });
 const connectionNewRoute = createRoute({
-  ...admin,
+  ...superadmin,
   path: "/admin/connections/new/$adapter",
   component: function ConnectionNewRoute() {
     const adapter = useParam("adapter");
@@ -32,7 +38,7 @@ const connectionNewRoute = createRoute({
   },
 });
 const connectionRoute = createRoute({
-  ...admin,
+  ...superadmin,
   path: "/admin/connections/$connectionId",
   component: function ConnectionRoute() {
     const id = Number(useParam("connectionId"));
@@ -40,7 +46,7 @@ const connectionRoute = createRoute({
   },
 });
 const connectionEditRoute = createRoute({
-  ...admin,
+  ...superadmin,
   path: "/admin/connections/$connectionId/edit",
   component: function ConnectionEditRoute() {
     const id = Number(useParam("connectionId"));
@@ -60,9 +66,9 @@ const userRoute = createRoute({
 });
 
 const settingsRoute = createRoute({ ...admin, path: "/admin/settings", component: SettingsPage });
-const apiKeysRoute = createRoute({ ...admin, path: "/admin/api-keys", component: ApiKeysPage });
+const apiKeysRoute = createRoute({ ...superadmin, path: "/admin/api-keys", component: ApiKeysPage });
 
-/** Admin: connections, users and roles, API keys, settings (admins only; the server checks too). */
+/** Admins manage users and lifecycle rules. Superadmins also manage connections and API keys. */
 export const routes: AnyRoute[] = [
   connectionsRoute,
   chooseAdapterRoute,

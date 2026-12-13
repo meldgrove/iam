@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { and, asc, eq, ne } from "drizzle-orm";
 import { userInputSchema, type UserRow } from "@iam/shared/api/iam";
 import { ROLE_LABELS } from "@iam/shared/labels";
+import { protectedSuperadmin } from "../auth/policy";
 import { people, sessions, users, type User } from "../db/schema";
 import { atomic, q } from "../db/tx";
 import type { AppEnv } from "../http/env";
@@ -64,6 +65,12 @@ const FIELD_NAMES: Record<string, string> = {
 };
 
 async function saveUser(actor: User, existing: User | null, input: ReturnType<typeof userInputSchema.parse>) {
+  if (
+    actor.role !== "superadmin" &&
+    (input.role === "superadmin" || (existing && (await protectedSuperadmin(existing))))
+  ) {
+    throw new AppError(403, "forbidden", "Only superadmins can manage superadmins.");
+  }
   const email = input.email.trim().toLowerCase();
   const errors: Record<string, string> = {};
   const others = (column: typeof users.email | typeof users.personId, value: string | number) =>
@@ -81,7 +88,7 @@ async function saveUser(actor: User, existing: User | null, input: ReturnType<ty
     }
   }
   if (Object.keys(errors).length > 0) throw validationError(errors);
-  if (existing?.id === actor.id && (!input.isActive || input.role !== "admin")) {
+  if (existing?.id === actor.id && (!input.isActive || input.role !== actor.role)) {
     throw new AppError(409, "own_access", "You cannot remove your own admin access.");
   }
   const values = {
@@ -106,6 +113,7 @@ async function saveUser(actor: User, existing: User | null, input: ReturnType<ty
     } else {
       const update: Partial<User> = {};
       for (const key of changed) Object.assign(update, { [key]: values[key as keyof typeof values] });
+      if (changed.includes("isActive")) update.directoryExpiresAt = null;
       if (changed.includes("role")) {
         if (existing.roleSource === "provider" && existing.oidcSubject)
           throw new AppError(409, "directory_role", "Change this role in the sign-in provider.");
