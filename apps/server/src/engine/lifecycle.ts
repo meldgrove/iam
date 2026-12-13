@@ -22,6 +22,7 @@ import {
   type WorkflowKind,
 } from "../db/schema";
 import { atomic, q } from "../db/tx";
+import { protectedSuperadmin } from "../auth/policy";
 import { addDays, formatDate, today } from "../core/time";
 import { removableGroups } from "./accounts";
 import { isOperator, record, userIdOf, type Operator } from "./audit";
@@ -68,7 +69,7 @@ const STATUS_DURING: Partial<Record<WorkflowKind, PersonStatus>> = {
 
 const ARCHIVABLE: PersonStatus[] = ["planned", "offboarded"];
 
-/** An app user, the operator (`cli`, with an admin's rights), or nobody: the schedule. */
+/** An app user, the operator (`cli`, with a superadmin's rights), or nobody: the schedule. */
 type Actor = Pick<User, "id" | "email" | "role"> | Operator | null;
 
 /** Whether a workflow of this kind may start for the person now. */
@@ -138,7 +139,7 @@ export async function startWorkflow(
     // Every workflow can disable accounts (offboarding all of them, the others
     // where access was taken away): nobody starts one for someone with a higher
     // role in this app than their own.
-    // The operator has an admin's rights, and no app user has a higher role.
+    // The operator can manage every app user.
     if (actor !== null && !isOperator(actor)) await checkMayChange(person, actor, kind);
     if (kind === "offboarding") {
       if (automatic) {
@@ -216,12 +217,10 @@ export async function higherRoleAppUser(
   person: Pick<Person, "id">,
   actor: Pick<User, "role">,
 ): Promise<User | null> {
-  const [user] = await q()
-    .select()
-    .from(users)
-    .where(and(eq(users.personId, person.id), eq(users.isActive, true)))
-    .limit(1);
-  if (user && (ROLE_RANK[user.role] ?? 0) > (ROLE_RANK[actor.role] ?? 0)) return user;
+  const [user] = await q().select().from(users).where(eq(users.personId, person.id)).limit(1);
+  if (user && actor.role !== "superadmin" && (await protectedSuperadmin(user)))
+    return { ...user, role: "superadmin" };
+  if (user?.isActive && (ROLE_RANK[user.role] ?? 0) > (ROLE_RANK[actor.role] ?? 0)) return user;
   return null;
 }
 
@@ -354,7 +353,7 @@ async function overRemovalLimit(connection: Connection, limit: number): Promise<
  */
 export async function cancelWorkflow(
   workflowId: number,
-  options: { actor: Pick<User, "id" | "email"> },
+  options: { actor: Pick<User, "id" | "email" | "role"> },
 ): Promise<JobState[]> {
   const [current] = await q().select().from(workflows).where(eq(workflows.id, workflowId));
   if (!current) throw new LifecycleError("This workflow does not exist.");
@@ -362,7 +361,9 @@ export async function cancelWorkflow(
     throw new LifecycleError("Offboarding cannot be cancelled. Retry or complete its steps instead.");
   }
   return atomic(async () => {
-    await lockPerson(current.personId);
+    const owner = await lockPerson(current.personId);
+    if ((await higherRoleAppUser(owner, options.actor))?.role === "superadmin")
+      throw new LifecycleError("Only superadmins can cancel a superadmin's workflow.");
     const [workflow] = await q().select().from(workflows).where(eq(workflows.id, workflowId)).for("update");
     if (!workflow || !(OPEN_WORKFLOW_STATUSES as readonly string[]).includes(workflow.status)) {
       throw new LifecycleError("This workflow is already finished.");
@@ -399,11 +400,13 @@ export function tooLateFor(running: { connection: { name: string } }[]): string 
 
 export async function archivePerson(
   personId: number,
-  options: { actor: Pick<User, "id" | "email"> },
+  options: { actor: Pick<User, "id" | "email" | "role"> },
 ): Promise<void> {
   await atomic(async () => {
     // Serialize with workflow transitions before checking eligibility.
     const person = await lockPerson(personId);
+    if ((await higherRoleAppUser(person, options.actor))?.role === "superadmin")
+      throw new LifecycleError("Only superadmins can archive a superadmin.");
     if (!ARCHIVABLE.includes(person.status)) {
       throw new LifecycleError("Only planned or offboarded people can be archived.");
     }

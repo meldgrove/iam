@@ -61,18 +61,21 @@ describe("updates API", () => {
   beforeEach(async () => {
     useUpdater({ UPDATER_URL: updater.url, UPDATER_TOKEN: TOKEN });
     await resetDatabase();
-    admin = await createUser("admin");
+    admin = await createUser("superadmin");
     updater.calls.length = 0;
     updater.respond(() => ({ body: updaterStatus() }));
   });
 
-  it.each(["viewer", "approver"] as const)("lets only admins reach the updater (%s)", async (role) => {
-    const user = await createUser(role);
-    for (const [method, url, body] of ROUTES) {
-      expect((await request(method, url, { user, body })).status, url).toBe(403);
-    }
-    expect(updater.calls).toEqual([]);
-  });
+  it.each(["viewer", "approver", "admin"] as const)(
+    "lets only superadmins reach the updater (%s)",
+    async (role) => {
+      const user = await createUser(role);
+      for (const [method, url, body] of ROUTES) {
+        expect((await request(method, url, { user, body })).status, url).toBe(403);
+      }
+      expect(updater.calls).toEqual([]);
+    },
+  );
 
   it("asks signed-out requests to sign in", async () => {
     for (const [method, url, body] of ROUTES) {
@@ -260,7 +263,7 @@ describe("updates API", () => {
   it("shows the update button to admins only, without waiting for the updater", async () => {
     // The button's attributes (URL, app name, guide, dates) are the web app's (@meldgrove/ui).
     expect((await request("GET", "/api/v1/me", { user: admin })).body.updatesButton).toBe(true);
-    for (const role of ["viewer", "approver"] as const) {
+    for (const role of ["viewer", "approver", "admin"] as const) {
       const user = await createUser(role);
       expect((await request("GET", "/api/v1/me", { user })).body.updatesButton, role).toBe(false);
     }

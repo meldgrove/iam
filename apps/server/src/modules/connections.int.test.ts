@@ -46,7 +46,7 @@ describe("connections", () => {
   afterAll(() => stopTestHeader());
 
   it("keeps connection secrets write-only", async () => {
-    const admin = await makeUser("admin");
+    const admin = await makeUser("superadmin");
     const created = await request("POST", "/api/v1/connections", {
       user: admin,
       body: {
@@ -100,7 +100,7 @@ describe("connections", () => {
   });
 
   it("keeps secrets write-only in an invalid form", async () => {
-    const admin = await makeUser("admin");
+    const admin = await makeUser("superadmin");
     for (const name of ["", "Google"]) {
       const response = await request("POST", "/api/v1/connections", {
         user: admin,
@@ -135,7 +135,7 @@ describe("connections", () => {
         2,
       );
       const pasted = keyFile.split("\n").join(lineBreak);
-      const admin = await makeUser("admin");
+      const admin = await makeUser("superadmin");
       const response = await request("POST", "/api/v1/connections", {
         user: admin,
         body: {
@@ -175,7 +175,7 @@ describe("connections", () => {
 
   it("asks for a saved secret again when its URL changes", async () => {
     // Otherwise an admin session could send a stored secret to any server.
-    const admin = await makeUser("admin");
+    const admin = await makeUser("superadmin");
     const fake = await makeConnection();
     const url = `/api/v1/connections/${fake.id}`;
     const data = {
@@ -209,7 +209,7 @@ describe("connections", () => {
   });
 
   it("asks for the SMTP password again when the server changes", async () => {
-    const admin = await makeUser("admin");
+    const admin = await makeUser("superadmin");
     const data = {
       name: "Mail",
       enabled: false,
@@ -249,7 +249,7 @@ describe("connections", () => {
 
   it("lets secrets no key can read be entered again", async () => {
     // A lost ENCRYPTION_KEY must not turn the edit form into an error.
-    const admin = await makeUser("admin");
+    const admin = await makeUser("superadmin");
     const fake = await makeConnection();
     const keys = config().encryptionKeys;
     overrideConfigForTests({ encryptionKeys: [generateKey()] });
@@ -278,7 +278,7 @@ describe("connections", () => {
   });
 
   it("records the result of a connection test", async () => {
-    const admin = await makeUser("admin");
+    const admin = await makeUser("superadmin");
     const fake = await makeConnection();
     expect(
       (await request("POST", `/api/v1/connections/${fake.id}/test`, { user: admin, body: {} })).status,
@@ -296,7 +296,7 @@ describe("connections", () => {
   });
 
   it("imports groups and compares accounts from the connection page", async () => {
-    const admin = await makeUser("admin");
+    const admin = await makeUser("superadmin");
     const fake = await makeConnection();
     expect(
       (await request("POST", `/api/v1/connections/${fake.id}/import-groups`, { user: admin, body: {} })).body
@@ -322,7 +322,7 @@ describe("connections", () => {
   });
 
   it("adds and removes manual groups", async () => {
-    const admin = await makeUser("admin");
+    const admin = await makeUser("superadmin");
     const figma = await makeConnection({
       adapter: "manual",
       name: "Figma",
@@ -351,7 +351,7 @@ describe("connections", () => {
   });
 
   it("offers no group import for SCIM without groups", async () => {
-    const admin = await makeUser("admin");
+    const admin = await makeUser("superadmin");
     const detail = async (connection: Connection) =>
       (await request("GET", `/api/v1/connections/${connection.id}`, { user: admin })).body;
     const scim = await makeConnection({
@@ -371,7 +371,7 @@ describe("connections", () => {
   });
 
   it("fits the external ID of a long manual group name", async () => {
-    const admin = await makeUser("admin");
+    const admin = await makeUser("superadmin");
     const figma = await makeConnection({ adapter: "manual", name: "Figma", settings: {}, secretData: "" });
     for (const name of ["x".repeat(300), "İ".repeat(300)]) {
       const response = await request("POST", `/api/v1/connections/${figma.id}/groups`, {

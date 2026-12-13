@@ -124,6 +124,8 @@ describe("taking over the database of the Django version", () => {
       // The alternate lineage added HR fields and multiple teams before reviewed staff
       // sign-in. Its last migration was 0009_person_teams. The old team_id is stale.
       await client.query(`
+        drop table switcher_pairs;
+        alter table iam_user drop column directory_expires_at;
         alter table iam_session drop column staff_revision;
         drop table iam_staff_revision;
         delete from drizzle.__drizzle_migrations where created_at >= 1797073332506;

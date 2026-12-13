@@ -171,7 +171,8 @@ jobs:
             -e APP_URL=http://localhost:8000
             -e KEYCLOAK_URL=http://localhost:8098 -e KEYCLOAK_REALM=iam
             -e OIDC_CLIENT_ID=iam -e OIDC_CLIENT_SECRET=iam-dev-client-secret
-            -e OIDC_ADMIN_GROUPS=/iam/admins -e WORKER_POLL_SECONDS=1
+            -e OIDC_ADMIN_GROUPS=/iam/admins -e OIDC_SUPERADMIN_GROUPS=/iam/superadmins
+            -e WORKER_POLL_SECONDS=1
             -e UPDATER_URL=
           )
           docker run --rm --network host "${env_args[@]}" iam:ci migrate

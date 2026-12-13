@@ -3,8 +3,8 @@ import { z } from "zod";
 /**
  * Settings from the environment. Read them only through `config()`; blank
  * values count as unset (compose.yaml passes optional variables as empty
- * strings). Document every variable in docs/configuration.md. Everything an
- * admin changes while the app runs (connections, users, lifecycle rules)
+ * strings). Document every variable in docs/configuration.md. Everything a
+ * superadmin changes while the app runs (connections, users, lifecycle rules)
  * lives in the database.
  *
  * Variables of the Django version (0.1, 0.2) still work, so an existing
@@ -53,6 +53,12 @@ const schema = z
      * compose.yaml passes CSRF_TRUSTED_ORIGINS of the Django version): its one
      * entry without a wildcard (publicUrl).
      */
+    HUB_ORIGIN: optional(
+      z.string().refine((value) => {
+        const url = URL.parse(value);
+        return url?.protocol === "https:" && value === url.origin;
+      }, "Use an exact HTTPS origin without a path"),
+    ),
     APP_URL: optional(z.string()),
     /** Django version: the public origins. Stands in for APP_URL (publicUrl). */
     CSRF_TRUSTED_ORIGINS: optional(z.string()),
@@ -88,6 +94,7 @@ const schema = z
     OIDC_SIGN_ALGO: withDefault(z.string().regex(/^(RS|ES|PS|HS)(256|384|512)$|^EdDSA$/), "RS256"),
     OIDC_GROUPS_CLAIM: withDefault(z.string().min(1).max(100), "groups"),
     OIDC_ADMIN_GROUPS: list,
+    OIDC_SUPERADMIN_GROUPS: list,
     OIDC_APPROVER_GROUPS: list,
     OIDC_VIEWER_GROUPS: list,
     /** Only for providers without a discovery document; they win over its values. */
@@ -118,7 +125,7 @@ const schema = z
     /** Version of a release image, set by the release workflow; unset in images built from source. */
     APP_VERSION: optional(z.string().max(100)),
     /**
-     * The Meldgrove Updater's API, for the update button of admins. Unlike
+     * The Meldgrove Updater's API, for the update button of superadmins. Unlike
      * other settings, an empty value is not unset: it switches the button off.
      * compose.yaml never passes it empty (`${UPDATER_URL:-…}`).
      */
@@ -209,6 +216,7 @@ export type Config = Omit<Parsed, "APP_URL" | "AUTH_SECRET" | "ENCRYPTION_KEY" |
   oidcProviderName: string;
   oidcEnabled: boolean;
   adminGroups: string[];
+  superadminGroups: string[];
   approverGroups: string[];
   viewerGroups: string[];
 };
@@ -291,6 +299,7 @@ export function config(): Config {
       value.OIDC_PROVIDER_NAME ?? (oidcProviderKind === "keycloak" ? "Keycloak" : "single sign-on"),
     oidcEnabled: Boolean(oidcIssuer && value.OIDC_CLIENT_ID),
     adminGroups: splitList(value.OIDC_ADMIN_GROUPS),
+    superadminGroups: splitList(value.OIDC_SUPERADMIN_GROUPS),
     approverGroups: splitList(value.OIDC_APPROVER_GROUPS),
     viewerGroups: splitList(value.OIDC_VIEWER_GROUPS),
   };

@@ -103,7 +103,7 @@ export type Me = {
   organizationName: string;
   /** The provider's account page (Keycloak), or empty. */
   accountUrl: string;
-  /** Whether the update button shows (admins, with an updater). */
+  /** Whether the update button shows (superadmins, with an updater). */
   updatesButton: boolean;
   readOnly: boolean;
   version: string;
@@ -541,6 +541,10 @@ export const settingsInputSchema = z.object({
     .transform((types) => PERSON_TYPES.filter((type) => types.includes(type))),
 });
 export type SettingsInput = z.input<typeof settingsInputSchema>;
+export const lifecycleSchema = settingsInputSchema
+  .omit({ notificationEmails: true, identityRequestTypes: true })
+  .strict();
+export type LifecycleSettings = z.infer<typeof lifecycleSchema>;
 
 // -- identity requests and API keys ----------------------------------------------------
 

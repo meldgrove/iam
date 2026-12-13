@@ -22,7 +22,7 @@ import { countOf, eventRows } from "./rows";
 const router = new Hono<AppEnv>();
 
 router.get("/dashboard", async (c) => {
-  requireRole(c, "viewer");
+  const user = requireRole(c, "viewer");
   const day = today();
   const peopleCounts = Object.fromEntries(
     Object.keys(PERSON_STATUS_LABELS).map((status) => [status, 0]),
@@ -71,7 +71,7 @@ router.get("/dashboard", async (c) => {
     })),
     starting: dateRows(starting, "startDate"),
     leaving: dateRows(leaving, "endDate"),
-    recentEvents: await eventRows(undefined, 12),
+    recentEvents: user.role === "superadmin" ? await eventRows(undefined, 12) : [],
     worker: {
       stale: !beat || beat.beatAt.getTime() < Date.now() - maxAgeSeconds * 1000,
       beatAt: beat ? beat.beatAt.toISOString() : null,

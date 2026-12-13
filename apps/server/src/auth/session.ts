@@ -102,7 +102,13 @@ export async function currentSession(c: Context): Promise<{ user: User; idToken:
     .where(and(eq(sessions.id, hash(token)), gt(sessions.expiresAt, new Date()), eq(users.isActive, true)));
   if (!row) return null;
   if (!row.revision) return !row.idToken && (await devLoginEnabled()) ? row : null;
-  if ((await activePolicy())?.id !== row.revision) return null;
+  const active = await activePolicy();
+  if (active?.id !== row.revision) return null;
+  if (
+    active.policy.mode === "groups" &&
+    (!row.user.directoryExpiresAt || row.user.directoryExpiresAt <= new Date())
+  )
+    return null;
   return row;
 }
 

@@ -10,14 +10,14 @@ them should have, and the onboarding and offboarding that follow from it.
   the groups there. **Teams** add their own groups.
 - **Identity requests** from other apps, such as Meldgrove Helpdesk: they
   ask for a new person through an API with a key; an approver adds the
-  person, links one who is already here, or rejects the request. Admins
+  person, links one who is already here, or rejects the request. Superadmins
   choose which person types other apps may request.
 - **Workflows** carry out onboarding, access updates and offboarding. The worker
   makes each change in the connected app, retries what fails for a moment, and
   hands everything else to a person as a task.
 - **Connections** to Keycloak, Google Workspace, any SCIM 2.0 app, HubSpot,
   Slack, Notion, Relution and apps without an API (manual tasks), plus
-  Personio as a people source and SMTP for email. Admins add, test and
+  Personio as a people source and SMTP for email. Superadmins add, test and
   configure every connection in the admin section, or an operator on the
   server with `cli settings`; credentials are stored encrypted.
 - **Safety**: the app only adds and removes the groups its policy manages,

@@ -6,7 +6,7 @@ images get a version such as `0.3.1-main.3` for one-time manual installation.
 Release candidates use `-rc.N`.
 
 The `updater` service in `compose.yaml` checks for new versions once an hour, shows them
-to admins in the app, and installs them through a request in its volume `updater`
+to superadmins in the app, and installs them through a request in its volume `updater`
 that the server carries out: the server pulls the image, runs the migrations, and
 replaces web and worker. It is
 [Meldgrove Updater](https://github.com/meldgrove/updater), the same for every Meldgrove
@@ -15,7 +15,7 @@ app. Until it is [switched on](#switch-it-on), it only checks.
 ## Automatic updates
 
 Only **Stable** supports automatic installation. With a compatible updater
-and a refreshed host setup, administrators can confirm a single **Unstable**
+and a refreshed host setup, superadmins can confirm a single **Unstable**
 release candidate or the checked build of the current **main** commit.
 Both may contain untested features. The confirmation pins the version
 and image digest. Neither changes automatic updates. An unavailable build
@@ -36,7 +36,7 @@ check the upgrade steps and database compatibility. Do not downgrade
 a migrated database.
 
 Stable installs releases in the current series after three days by default.
-Admins can check the settings in Admin › Settings › Updates.
+Superadmins can check the settings in Admin › Settings › Updates.
 
 A release that operators must act on starts a new series (0.1 → 0.2; from 1.0.0,
 1 → 2). Stable shows it as needing upgrade steps and never installs it on its own:
@@ -49,7 +49,7 @@ the update button shows it without "Install anyway…".
 
 ## The update button
 
-Admins (and only they) see an update icon in the top bar. A click checks for updates.
+Only superadmins see an update icon in the top bar. A click checks for updates.
 An available update shows a dot; the button then shows its changes, when it installs
 automatically, and **Install now**. While it installs, the button shows the progress;
 Meldgrove IAM restarts, and the page reloads once the installation has finished (once

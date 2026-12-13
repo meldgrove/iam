@@ -7,9 +7,10 @@ they may do: a person signs in only when an active app user exists for them.
 
 | Role | May |
 | --- | --- |
-| Viewer | Read everything outside the admin section. |
+| Viewer | Read people, teams, access profiles and work queues. |
 | Approver | Also add and edit people, start onboarding, access updates and offboarding, retry jobs, complete and cancel tasks. |
-| Admin | Also manage access profiles and teams, approve held removals, and use the admin section: connections, users and roles, settings. |
+| Admin | Also manage access profiles, teams, ordinary users and lifecycle rules, and approve held removals. |
+| Superadmin | Also manage superadmins and their linked people, connections, directory sync, notification settings, API keys, identity request settings, Hub connections and software updates. Only superadmins can read the audit log. |
 
 An app user can be linked to a person. Starting that person's offboarding
 turns the app user off at once. Because of that, only someone with the same
@@ -75,7 +76,8 @@ contact address only. Use example values only for testing.
   },
   "bootstrap": {
     "subject": "verified-provider-subject",
-    "email": "admin@example.invalid"
+    "email": "admin@example.invalid",
+    "allowSuperadmin": true
   },
   "links": []
 }
@@ -83,16 +85,24 @@ contact address only. Use example values only for testing.
 
 Choose the role source before reviewing the mapping.
 
-- **groups** requires `OIDC_ADMIN_GROUPS`. Confirm that the mapped administrator
-  is a member. Set `OIDC_APPROVER_GROUPS` and `OIDC_VIEWER_GROUPS` as needed.
+- **groups** requires at least one administrator group. Use
+  `OIDC_ADMIN_GROUPS` for admins and a separate `OIDC_SUPERADMIN_GROUPS`
+  for superadmins. The example grants superadmin only when the verified
+  subject is also in the dedicated group. Without `"allowSuperadmin": true`,
+  IAM ignores that group even if a profile adds the person to it. Omit
+  this field for ordinary users. Set `OIDC_APPROVER_GROUPS` and
+  `OIDC_VIEWER_GROUPS` as needed.
   Each list takes comma-separated names or paths. A name such as `admins`
   matches `admins` and `/admins` only. Use the full path for `/iam/admins`.
   UserInfo must return a list of strings under `OIDC_GROUPS_CLAIM` (default
   `groups`). The highest matching role wins. Missing, malformed or unmatched
   groups deny access. Change roles at the provider.
 - **local** is for providers without usable groups. The operator assigns the
-  initial administrator. Admins then add users and assign roles in Admin ›
-  Users and roles. An operator must still review every account link.
+  initial administrator. Remove `allowSuperadmin` and set
+  `"role": "superadmin"` in `bootstrap` for a superadmin. Omitting `role`
+  creates a normal admin. Admins can add users in Admin › Users and roles.
+  Only superadmins can assign the superadmin role there. An operator must
+  still review every account link.
   Local roles ignore group claims. Changing the mode requires a new review.
   A directory outage never selects this mode.
 
@@ -111,11 +121,27 @@ Keep the mapping private. Status lists IDs, contact emails, local activation,
 roles and link state. It also shows the current revision and whether the
 running configuration matches it. Verify sign-in with the mapped administrator.
 
+## Designate or recover a superadmin
+
+Existing admins keep their role on upgrade. To grant or recover superadmin
+access, use `cli staff status` on the server to identify an active account.
+Verify its issuer and subject independently. Follow the review below with
+the complete roster and the same app user ID. In local mode add
+`"role": "superadmin"` to that link. In groups mode set
+`OIDC_SUPERADMIN_GROUPS` on every instance, restart the services, grant
+membership at the provider and add `"allowSuperadmin": true` to that link.
+Keep this field in each subsequent review for each approved subject.
+Removing it revokes approval. The provider alone cannot grant the role.
+
+Plan and apply the mapping, sign in again and check access to the audit log.
+This works without any existing superadmin session. A rollback cannot
+restore a revoked designation. Use a new reviewed mapping instead.
+
 ## Upgrades and provider replacement
 
 Before upgrading, keep a tested database backup, encryption keys, sign-in
-configuration and the provider records. Sign-in stays locked on upgrade
-until an operator reviews the existing users. The former email bootstrap
+configuration and the provider records. For an upgrade from a version without reviewed mappings, sign-in stays
+locked until an operator reviews the existing users. The former email bootstrap
 and `create-admin` command no longer grant access.
 
 1. Use `cli staff status` for the app user IDs and active state. For a new
@@ -134,7 +160,7 @@ and `create-admin` command no longer grant access.
    ```json
    {
      "links": [
-       { "userId": 1, "subject": "administrator-subject" },
+       { "userId": 1, "subject": "administrator-subject", "allowSuperadmin": true },
        { "userId": 2, "subject": "approver-subject" }
      ],
      "unassigned": [3]
@@ -147,7 +173,7 @@ and `create-admin` command no longer grant access.
    and stale review hashes stop the operation. For local mode, existing local
    roles carry over unless the mapping specifies a `role`. Assign one
    explicitly to each former directory user. Allowed values are `viewer`,
-   `approver` and `admin`. Include an active administrator. In groups mode
+   `approver`, `admin` and `superadmin`. Include an active administrator. In groups mode
    omit the role and check the administrator's group at the provider.
 4. Run `plan` and `apply` as above. Use the reviewed environment on every
    web instance. A mismatch in issuer, client or reviewed group rules blocks

@@ -97,7 +97,7 @@ try {
     }
   });
 
-  // Sign in through Keycloak; /iam/admins makes the user an admin.
+  // Sign in through Keycloak; /iam/superadmins makes this fixture a superadmin.
   await page.goto(`${BASE_URL}/`);
   await page.waitForURL(/\/login/);
   await shot(page, "01-login");
@@ -108,7 +108,7 @@ try {
   await page.click("#kc-login");
   await page.waitForURL(`${BASE_URL}/`);
   await page.getByRole("heading", { name: "Dashboard" }).waitFor();
-  console.log("Signed in through Keycloak as admin");
+  console.log("Signed in through Keycloak as superadmin");
 
   // Connect Keycloak in the admin section.
   await page.goto(`${BASE_URL}/admin/connections/new/keycloak`);

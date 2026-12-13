@@ -98,7 +98,7 @@ export function DashboardPage() {
           ) : null
         }
       />
-      {data.connections === 0 && me.isAdmin ? (
+      {data.connections === 0 && me.role === "superadmin" ? (
         <Alert>
           <AlertDescription>
             <span>
@@ -122,7 +122,7 @@ export function DashboardPage() {
           <AlertDescription>
             <span>
               Connection{" "}
-              {me.isAdmin ? (
+              {me.role === "superadmin" ? (
                 <TextLink to={`/admin/connections/${connection.id}`}>{connection.name}</TextLink>
               ) : (
                 connection.name
@@ -156,12 +156,14 @@ export function DashboardPage() {
         <PeopleDates title="Starting in the next 30 days" rows={data.starting} />
         <PeopleDates title="Leaving in the next 30 days" rows={data.leaving} />
       </div>
-      <Section title="Recent activity">
-        <EventsTable events={data.recentEvents} showPerson />
-        <p className="text-sm">
-          <TextLink to="/audit">Full audit log</TextLink>
-        </p>
-      </Section>
+      {me.role === "superadmin" ? (
+        <Section title="Recent activity">
+          <EventsTable events={data.recentEvents} showPerson />
+          <p className="text-sm">
+            <TextLink to="/audit">Full audit log</TextLink>
+          </p>
+        </Section>
+      ) : null}
     </Page>
   );
 }

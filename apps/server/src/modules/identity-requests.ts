@@ -224,7 +224,7 @@ function keyRow(key: ApiKey, user: Pick<User, "displayName" | "email"> | null): 
 }
 
 router.get("/api-keys", async (c) => {
-  requireRole(c, "admin");
+  requireRole(c, "superadmin");
   return c.json(await keyRows());
 });
 
@@ -255,7 +255,7 @@ export async function createApiKey(
 }
 
 router.post("/api-keys", async (c) => {
-  const user = requireRole(c, "admin");
+  const user = requireRole(c, "superadmin");
   const input = await jsonBody(c, apiKeyInputSchema);
   return c.json(await createApiKey(user, input), 201);
 });
@@ -283,7 +283,7 @@ export async function revokeApiKey(actor: Actor, id: number): Promise<{ id: numb
 }
 
 router.post("/api-keys/:id/revoke", async (c) => {
-  const user = requireRole(c, "admin");
+  const user = requireRole(c, "superadmin");
   return c.json(await revokeApiKey(user, idParam(c)));
 });
 

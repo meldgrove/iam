@@ -1,5 +1,6 @@
 import { createRoute, notFound, redirect } from "@tanstack/react-router";
 import type { QueryClient } from "@tanstack/react-query";
+import { ROLE_RANK } from "@iam/shared/labels";
 import type { Me } from "@iam/shared/api/iam";
 import { ApiError } from "@/lib/api";
 import { meQuery } from "@/hooks/use-me";
@@ -36,9 +37,9 @@ export async function requireSignIn({
 }
 
 /** `beforeLoad` of pages for a role: others see "not found" (the server enforces the role too). */
-export function requireRole(role: "approver" | "admin") {
+export function requireRole(role: "approver" | "admin" | "superadmin") {
   return async ({ context }: { context: { queryClient: QueryClient } }) => {
     const me: Me = await context.queryClient.ensureQueryData(meQuery);
-    if (role === "admin" ? !me.isAdmin : !me.isApprover) throw notFound();
+    if (ROLE_RANK[me.role] < ROLE_RANK[role]) throw notFound();
   };
 }

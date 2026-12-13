@@ -7,7 +7,7 @@
 | Service | Address | Login |
 | --- | --- | --- |
 | PostgreSQL 18 | `localhost:55438`, database `iam` | `iam` / `iam` |
-| Keycloak 26 | http://localhost:8098 | console `admin` / `admin`; realm `iam`, user `admin` / `admin` (member of `/iam/admins`) |
+| Keycloak 26 | http://localhost:8098 | console `admin` / `admin`; realm `iam`, user `admin` / `admin` (approved superadmin in `/iam/superadmins`) |
 | Mailpit | http://localhost:8027, SMTP `localhost:1027` | none |
 
 The realm (`dev/keycloak/iam-realm.json`) has the sign-in client `iam`

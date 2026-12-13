@@ -21,7 +21,7 @@ import { api, ApiError, errorMessage } from "@/lib/api";
 import { otherErrors, serverFieldErrors, validate, type FieldErrors } from "@/lib/form";
 import { shortMode } from "@/lib/text";
 import { useRecordTitle } from "@/app/record-name";
-import { TextLink } from "@/components/lists";
+
 import { CheckboxField, FormActions, FormErrors, TextareaField, TextField } from "@/components/form-fields";
 import { GroupChecklist } from "./group-picker";
 import { groupConnectionsQuery, profileQuery, refreshPolicy } from "./api";
@@ -173,8 +173,7 @@ function ProfileForm({
           <CardContent className="grid gap-3">
             {connections.length === 0 ? (
               <p className="text-muted-foreground text-sm">
-                No account connections yet. Add one in{" "}
-                <TextLink to="/admin/connections">Admin › Connections</TextLink>.
+                No account connections yet. A superadmin can add one under Admin › Connections.
               </p>
             ) : null}
             {connections.map((connection) => {

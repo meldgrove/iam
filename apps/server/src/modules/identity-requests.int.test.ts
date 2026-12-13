@@ -16,7 +16,7 @@ async function allow(...types: PersonType[]) {
 
 /** Creates a key through Admin › API keys and returns it. */
 async function createKey(name = "Helpdesk"): Promise<string> {
-  const admin = await makeUser("admin", `admin-${name.toLowerCase()}@example.invalid`);
+  const admin = await makeUser("superadmin", `admin-${name.toLowerCase()}@example.invalid`);
   const response = await request("POST", "/api/v1/api-keys", { user: admin, body: { name } });
   expect(response.status).toBe(201);
   return response.body.key as string;
@@ -75,7 +75,7 @@ describe("identity requests", () => {
     expect(response.headers.get("cache-control")).toBe("no-store");
 
     // A signed-in user without a key does not reach the API for other apps.
-    const admin = await makeUser("admin", "boss@example.invalid");
+    const admin = await makeUser("superadmin", "boss@example.invalid");
     const withSession = await request("GET", "/api/integration/v1/identity-requests/options", {
       user: admin,
     });
@@ -328,7 +328,7 @@ describe("identity requests", () => {
     );
     const key = await createKey("Scripts");
     expect(key).toMatch(/^iam_[A-Za-z0-9_-]{43}$/);
-    const admin = await makeUser("admin");
+    const admin = await makeUser("superadmin");
     const list = await request("GET", "/api/v1/api-keys", { user: admin });
     expect(list.body).toEqual([
       expect.objectContaining({ name: "Scripts", prefix: key.slice(0, 12), revokedAt: null }),
@@ -361,7 +361,7 @@ describe("identity requests", () => {
   });
 
   it("saves the person types other apps may request", async () => {
-    const admin = await makeUser("admin");
+    const admin = await makeUser("superadmin");
     const response = await request("PUT", "/api/v1/settings", {
       user: admin,
       body: {

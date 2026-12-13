@@ -40,8 +40,8 @@ router.get("/me", async (c) => {
     isApprover: hasRole(user, "approver"),
     organizationName: (await loadSettings()).organizationName,
     accountUrl: accountUrl(),
-    // The update button (docs/updates.md): admins only, off without an updater.
-    updatesButton: hasRole(user, "admin") && Boolean(settings.UPDATER_URL),
+    // The update button (docs/updates.md): superadmins only, off without an updater.
+    updatesButton: hasRole(user, "superadmin") && Boolean(settings.UPDATER_URL),
     readOnly: settings.READ_ONLY,
     version: settings.APP_VERSION ?? "",
     counts: {

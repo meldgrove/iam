@@ -1,14 +1,14 @@
 import { createHash } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { config } from "../config";
-import { staffRevisions, type StaffPolicy } from "../db/schema";
+import { staffRevisions, type StaffPolicy, type User } from "../db/schema";
 import { q } from "../db/tx";
 
 // Directory rules are configured by the operator. A change requires another
 // review. Losing the provider or its group configuration cannot enable local roles.
 export function directoryFingerprint() {
   const settings = config();
-  if (!settings.adminGroups.length) return null;
+  if (!settings.adminGroups.length && !settings.superadminGroups.length) return null;
   return createHash("sha256")
     .update(
       JSON.stringify([
@@ -16,6 +16,8 @@ export function directoryFingerprint() {
         settings.adminGroups,
         settings.approverGroups,
         settings.viewerGroups,
+        // Existing reviews stay valid until superadmin groups are configured.
+        ...(settings.superadminGroups.length ? [settings.superadminGroups] : []),
       ]),
     )
     .digest("hex");
@@ -33,6 +35,18 @@ export function configured(policy: StaffPolicy) {
     (policy.mode === "local" ||
       (policy.mode === "groups" && policy.directory !== null && policy.directory === directoryFingerprint()))
   );
+}
+
+// A reviewed superadmin may not have signed in yet, or may temporarily
+// lack the group. Normal admins must not be able to modify this account.
+export async function protectedSuperadmin(user: Pick<User, "id" | "role" | "roleSource">) {
+  if (user.role === "superadmin") return true;
+  if (user.roleSource !== "provider") return false;
+  const [active] = await q()
+    .select({ links: staffRevisions.links })
+    .from(staffRevisions)
+    .where(eq(staffRevisions.active, true));
+  return !!active?.links.some((link) => link.userId === user.id && link.allowSuperadmin);
 }
 
 export async function activePolicy() {

@@ -31,7 +31,7 @@ import {
   rejectJob,
   retryJob,
 } from "../engine/jobs";
-import { cancelWorkflow, LifecycleError, tooLateFor } from "../engine/lifecycle";
+import { higherRoleAppUser, cancelWorkflow, LifecycleError, tooLateFor } from "../engine/lifecycle";
 import { countOf, eventRows, iso, jobRows, pageNumber, paginate, taskRows, workflowRows } from "./rows";
 
 /** Workflows, jobs, tasks and the audit log. */
@@ -119,7 +119,7 @@ router.get("/jobs", async (c) => {
 });
 
 router.get("/jobs/:id", async (c) => {
-  requireRole(c, "viewer");
+  const user = requireRole(c, "viewer");
   const id = idParam(c);
   const [row] = await jobRows(eq(jobs.id, id));
   if (!row) throw notFound();
@@ -130,10 +130,10 @@ router.get("/jobs/:id", async (c) => {
     finishedAt: iso(job.finishedAt),
     result: job.result,
     tasks: await taskRows(eq(tasks.jobId, id)),
-    events: await eventRows(
-      and(eq(auditEvents.targetType, "job"), eq(auditEvents.targetId, String(id))),
-      1000,
-    ),
+    events:
+      user.role === "superadmin"
+        ? await eventRows(and(eq(auditEvents.targetType, "job"), eq(auditEvents.targetId, String(id))), 1000)
+        : [],
   };
   return c.json(body);
 });
@@ -146,8 +146,13 @@ for (const [path, role, run, message] of [
   router.post(`/jobs/:id/${path}`, async (c) => {
     const user = requireRole(c, role);
     const id = idParam(c);
-    const [job] = await q().select({ id: jobs.id }).from(jobs).where(eq(jobs.id, id));
+    const [job] = await q()
+      .select({ id: jobs.id, personId: jobs.personId })
+      .from(jobs)
+      .where(eq(jobs.id, id));
     if (!job) throw notFound();
+    if ((await higherRoleAppUser({ id: job.personId }, user))?.role === "superadmin")
+      throw new AppError(403, "forbidden", "Only superadmins can manage a superadmin's jobs.");
     await actionOr409(() => run(id, { actor: user }));
     return c.json({ id, message });
   });
@@ -194,8 +199,13 @@ for (const [path, run, message] of [
   router.post(`/tasks/:id/${path}`, async (c) => {
     const user = requireRole(c, "approver");
     const id = idParam(c);
-    const [task] = await q().select({ id: tasks.id }).from(tasks).where(eq(tasks.id, id));
+    const [task] = await q()
+      .select({ id: tasks.id, personId: tasks.personId })
+      .from(tasks)
+      .where(eq(tasks.id, id));
     if (!task) throw notFound();
+    if (task.personId && (await higherRoleAppUser({ id: task.personId }, user))?.role === "superadmin")
+      throw new AppError(403, "forbidden", "Only superadmins can manage a superadmin's tasks.");
     const { note } = await jsonBody(c, taskCloseSchema);
     await actionOr409(() => run(id, { actor: user, note: (note ?? "").trim() }));
     return c.json({ id, message });
@@ -205,7 +215,7 @@ for (const [path, run, message] of [
 // -- audit log ----------------------------------------------------------------------------
 
 router.get("/audit", async (c) => {
-  requireRole(c, "viewer");
+  requireRole(c, "superadmin");
   const search = (c.req.query("q") ?? "").trim();
   const pattern = `%${search.replace(/[\\%_]/g, (character) => `\\${character}`)}%`;
   const where = search ? sql`${auditEvents.summary} ilike ${pattern}` : undefined;

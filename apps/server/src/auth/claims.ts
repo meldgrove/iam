@@ -25,10 +25,11 @@ export function groupMatches(name: string, groups: Set<string>): boolean {
   return groups.has(name) || (!name.includes("/") && groups.has(`/${name}`));
 }
 
-export function roleFromGroups(claims: Claims): Role | null {
+export function roleFromGroups(claims: Claims, allowSuperadmin = false): Role | null {
   const groups = claimGroups(claims);
   const settings = config();
   const rules: [Role, string[]][] = [
+    ["superadmin", allowSuperadmin ? settings.superadminGroups : []],
     ["admin", settings.adminGroups],
     ["approver", settings.approverGroups],
     ["viewer", settings.viewerGroups],
@@ -69,12 +70,14 @@ export async function userForClaims(claims: Claims, revision: string) {
     if (!user?.isActive) return null;
     const fromDirectory = active.policy.mode === "groups";
     if (user.roleSource !== (fromDirectory ? "provider" : "local")) return null;
-    const role = fromDirectory ? roleFromGroups(claims) : user.role;
+    const role = fromDirectory ? roleFromGroups(claims, link.allowSuperadmin) : user.role;
     const expiresAt = new Date(
       Math.min(exp, iat + active.policy.maxAgeSeconds, Date.now() / 1000 + active.policy.maxAgeSeconds) *
         1000,
     );
     if (!role || !(expiresAt > new Date())) {
+      if (fromDirectory)
+        await q().update(users).set({ directoryExpiresAt: null }).where(eq(users.id, user.id));
       await q().delete(sessions).where(eq(sessions.userId, user.id));
       await record("user.access_denied", "Ended staff sessions after a failed directory check", {
         actor: user,
@@ -83,8 +86,14 @@ export async function userForClaims(claims: Claims, revision: string) {
       return null;
     }
     const displayName = nameOf(claims) || user.displayName;
-    if (role !== user.role || displayName !== user.displayName) {
-      await q().update(users).set({ role, displayName }).where(eq(users.id, user.id));
+    const changed = role !== user.role || displayName !== user.displayName;
+    if (fromDirectory || changed) {
+      await q()
+        .update(users)
+        .set({ role, displayName, directoryExpiresAt: fromDirectory ? expiresAt : null })
+        .where(eq(users.id, user.id));
+    }
+    if (changed) {
       if (role !== user.role) await q().delete(sessions).where(eq(sessions.userId, user.id));
       await record("user.signed_in", "Updated app user at sign-in", {
         actor: user,

@@ -1,9 +1,8 @@
 # Configuration
 
-Everything an admin changes while the app runs lives in the admin section:
-connections and their credentials (Admin › Connections), app users and roles
-(Admin › Users and roles), lifecycle rules and notifications (Admin ›
-Settings). An operator sets connections and Admin › Settings on the server
+Admins manage users and lifecycle rules in the admin section. Superadmins
+also manage connections, credentials, notifications, integration settings
+and other superadmins. An operator sets connections and Admin › Settings on the server
 with `cli settings` too
 ([deployment.md](deployment.md#settings-from-the-command-line)).
 Environment variables hold only what the process needs before it can read
@@ -30,12 +29,13 @@ Before sign-in, review and apply the [staff mapping](authentication.md#the-first
 | `OIDC_SCOPES` | `openid email profile` | Add `groups` if the provider needs a scope for the group claim. |
 | `OIDC_SIGN_ALGO` | `RS256` | ID token signature algorithm. |
 | `OIDC_GROUPS_CLAIM` | `groups` | UserInfo claim with a list of group names or paths. |
-| `OIDC_ADMIN_GROUPS`, `OIDC_APPROVER_GROUPS`, `OIDC_VIEWER_GROUPS` | empty | For mapped users in groups mode. Set the admin group and any other role groups as comma-separated lists ([authentication.md](authentication.md)). |
+| `OIDC_SUPERADMIN_GROUPS` | empty | Dedicated group names or paths for individually [approved superadmins](authentication.md#designate-or-recover-a-superadmin). |
+| `OIDC_ADMIN_GROUPS`, `OIDC_APPROVER_GROUPS`, `OIDC_VIEWER_GROUPS` | empty | For mapped users in groups mode. Set the role groups as comma-separated lists ([authentication.md](authentication.md)). |
 | `OIDC_AUTHORIZATION_ENDPOINT`, `OIDC_TOKEN_ENDPOINT`, `OIDC_USERINFO_ENDPOINT`, `OIDC_JWKS_ENDPOINT` | from discovery | Only for providers without a discovery document; they win over its values. With all four set, sign-in also works when the provider has none (sign-out then stays local). |
 | `SESSION_HOURS` | `12` | Session ceiling. The ID token and reviewed staff freshness limit also apply ([authentication.md](authentication.md)). |
 | `SECURE_HSTS_INCLUDE_SUBDOMAINS` | `1` | With an `https` `APP_URL`, HSTS covers subdomains too. Browsers then refuse plain HTTP for a year for *every* subdomain of the app's own host — for `iam.example.invalid`, also `mail.iam.example.invalid` and anything under it — so set `0` first if any subdomain of that host is not on HTTPS. |
 | `HEALTHCHECK_TOKEN` | empty | Shows details on `/-/readyz` for requests with `X-Health-Token`. |
-| `UPDATER_URL` | `http://updater:8080` | The `updater` service that the admins' update button and Admin › Settings › Updates talk to ([updates.md](updates.md)). Under `compose.yaml`, an empty value falls back to this default; empty switches the update button off only where the app reads its environment directly, such as `npm run dev` with `.env`. The `updater` service's own variables (`UPDATE_*`) are in updates.md. |
+| `UPDATER_URL` | `http://updater:8080` | The `updater` service that the superadmins' update button and Admin › Settings › Updates talk to ([updates.md](updates.md)). Under `compose.yaml`, an empty value falls back to this default; empty switches the update button off only where the app reads its environment directly, such as `npm run dev` with `.env`. The `updater` service's own variables (`UPDATE_*`) are in updates.md. |
 | `UPDATER_TOKEN` | empty | Recommended: the token the app sends to the updater. `compose.yaml` gives the updater the same value (`API_TOKEN`), and it then refuses requests without it. Make one with `openssl rand -hex 32` ([updates.md](updates.md#protect-the-update-service)). Empty: no token. |
 | `READ_ONLY` | `0` | `1`: read-only mode. The app reads connected apps but changes nothing in them and sends no email; jobs only check what they would change ([architecture.md](architecture.md#read-only-mode)). Set it for web and worker alike (`compose.yaml` does). Any value other than `1`/`0` (or `true`/`false`, `yes`/`no`, `on`/`off`) stops the app from starting. |
 | `TZ` | `UTC` | Time zone for dates, start and end days, and the schedule. |
@@ -81,3 +81,28 @@ No longer read (Django version): `ALLOWED_HOSTS`, `TRUST_PROXY_HEADERS`,
 2. Set `ENCRYPTION_KEY=<new>,<old>` and redeploy.
 3. Run `docker compose run --rm migrate cli rotate-secrets` once.
 4. Set `ENCRYPTION_KEY=<new>` and redeploy.
+
+## Switch between Meldgrove apps
+
+Set `HUB_ORIGIN` to the exact HTTPS origin of Hub, for example
+`https://hub.example.invalid`. In Hub set `IAM_ORIGIN` to the
+HTTPS origin of IAM. Use different origins without paths or trailing
+slashes. Restart both apps. Keep request and response bodies out of
+logs. Both servers must reach `POST /api/v1/hooks/switcher` on the other.
+
+The same account must be an explicitly assigned superadmin in both apps.
+Both clients must receive the same OpenID Connect issuer and subject.
+In **Admin → Settings**, find **App switcher**, verify the Hub address
+and choose **Create connection code**. Within ten minutes, enter the
+code in **Hub → Administration → App switcher** for this installation.
+
+People can now open the sidebar switcher in any connected app. The menu
+includes only destinations that confirm current access for that person.
+The servers share the issuer and subject for this check. Each destination
+still checks sign-in and access. An unavailable app stays hidden.
+Switching grants no access to records or AI clients. Personal session
+links are no longer used.
+
+A superadmin can disconnect from either app. If a server is offline,
+disconnect its remaining entry before reconnecting. For more detail see
+[Hub's setup guide](https://github.com/meldgrove/hub/blob/main/docs/app-switching.md).

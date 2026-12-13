@@ -69,7 +69,7 @@ export function hasRole(user: Pick<User, "role" | "isActive"> | null, role: Role
 /**
  * The signed-in user with at least `role`: 401 without a session, 403 with
  * a lower role. Viewers read; approvers manage people, workflows and tasks;
- * admins also manage policy, connections, users and settings.
+ * admins manage policy and users. Superadmins also manage integrations.
  */
 export function requireRole(c: Context<AppEnv>, role: Role): User {
   const user = c.get("user");

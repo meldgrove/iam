@@ -7,6 +7,7 @@ import { Page, PageHeader } from "@meldgrove/ui/page";
 import { ErrorState, LoadingState } from "@meldgrove/ui/states";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@meldgrove/ui/table";
 import { ROLE_LABELS, ROLE_SOURCE_LABELS } from "@iam/shared/labels";
+import { useIsSuperadmin } from "@/hooks/use-me";
 import { useFormatter } from "@/lib/format";
 import { Empty, TextLink } from "@/components/lists";
 import { ToneBadge } from "@/components/status";
@@ -14,13 +15,14 @@ import { usersQuery } from "./api";
 
 /** Who may use this app, with which role. */
 export function UsersPage() {
+  const superadmin = useIsSuperadmin();
   const format = useFormatter();
   const query = useQuery(usersQuery);
   return (
     <Page>
       <PageHeader
         title="Users and roles"
-        description="An operator must map each user ID to a provider account before sign-in. Viewers read. Approvers manage people, workflows and tasks. Admins also manage policy, connections, users and settings."
+        description="An operator must map each user ID to a provider account before sign-in. Viewers read. Approvers manage people, workflows and tasks. Admins manage policy and users. Superadmins also manage integrations, updates and the audit log."
         actions={
           <Button asChild>
             <Link to="/admin/users/new">Add user</Link>
@@ -53,7 +55,11 @@ export function UsersPage() {
                   {query.data.map((user) => (
                     <TableRow key={user.id}>
                       <TableCell>
-                        <TextLink to={`/admin/users/${user.id}`}>{user.email}</TextLink>
+                        {user.role === "superadmin" && !superadmin ? (
+                          user.email
+                        ) : (
+                          <TextLink to={`/admin/users/${user.id}`}>{user.email}</TextLink>
+                        )}
                         <div className="text-xs">User ID {user.id}</div>
                       </TableCell>
                       <TableCell>{user.displayName || "—"}</TableCell>

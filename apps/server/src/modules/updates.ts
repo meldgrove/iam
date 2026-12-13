@@ -8,7 +8,7 @@ import { logger } from "../logger";
 import { record } from "../engine/audit";
 
 /**
- * Updates of the app, for admins in the web app (never agents or service
+ * Updates of the app, for superadmins in the web app (never agents or service
  * tokens): the status, a check, an installation and the channel. The shared
  * handler of @meldgrove/ui asks the Meldgrove Updater at UPDATER_URL with
  * UPDATER_TOKEN and answers as the update button expects (docs/updates.md).
@@ -43,17 +43,17 @@ async function bodyOf(request: Request): Promise<Record<string, unknown> | null>
 }
 
 router.get("/admin/updates", (c) => {
-  requireRole(c, "admin");
+  requireRole(c, "superadmin");
   return answer(c, updates.respond("status"));
 });
 
 router.post("/admin/updates/check", (c) => {
-  requireRole(c, "admin");
+  requireRole(c, "superadmin");
   return answer(c, updates.respond("check"));
 });
 
 router.post("/admin/updates/install", async (c) => {
-  const user = requireRole(c, "admin");
+  const user = requireRole(c, "superadmin");
   const body = await bodyOf(c.req.raw);
   const response = await updates.respond("install", c.req.raw);
   // 202: the updater took the version, which the handler checked.
@@ -70,7 +70,7 @@ router.post("/admin/updates/install", async (c) => {
 const CHANNEL_LABELS = { stable: "Stable" } as const;
 
 router.post("/admin/updates/channel", async (c) => {
-  const user = requireRole(c, "admin");
+  const user = requireRole(c, "superadmin");
   const body = await bodyOf(c.req.raw);
   const response = await updates.respond("channel", c.req.raw);
   if (response.status >= 300) return answer(c, response);

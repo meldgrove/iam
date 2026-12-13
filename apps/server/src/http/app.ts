@@ -1,3 +1,4 @@
+import { switcherHooks } from "../modules/switcher/routes";
 import { Hono, type Context } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { secureHeaders } from "hono/secure-headers";
@@ -120,6 +121,7 @@ export function createApp() {
 
   app.route("/", signInRoutes());
 
+  app.route("/api/v1/hooks/switcher", switcherHooks);
   const api = new Hono<AppEnv>();
   // API responses can carry private content.
   api.use("*", async (c, next) => {

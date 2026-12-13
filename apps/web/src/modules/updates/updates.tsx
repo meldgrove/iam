@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { UpdatesProvider } from "@meldgrove/ui/updates";
-import { useIsAdmin } from "@/hooks/use-me";
+import { useIsSuperadmin } from "@/hooks/use-me";
 import { apiUrl, sessionEnded } from "@/lib/api";
 
 /**
@@ -11,12 +11,12 @@ import { apiUrl, sessionEnded } from "@/lib/api";
 const UPDATES_GUIDE = "https://github.com/meldgrove/iam/blob/stable/docs/updates.md";
 
 /**
- * Admins: the update status that the header button and the Updates page
+ * Superadmins: the update status that the header button and the Updates page
  * share (polling, installing, following the restart). Everyone else gets
- * 404 from the routes, so nothing asks for them.
+ * 403 from the routes, so nothing asks for them.
  */
 export function AdminUpdates({ appName, children }: { appName: string; children: ReactNode }) {
-  if (!useIsAdmin()) return children;
+  if (!useIsSuperadmin()) return children;
   return (
     <UpdatesProvider
       appName={appName}
@@ -27,7 +27,7 @@ export function AdminUpdates({ appName, children }: { appName: string; children:
       // US English dates, as everywhere in the app.
       dateLocale="en-US"
       // An ended session (401, sign-in page): the app's sign-in handler, as for a 401 of any
-      // API request. A lost admin role (403, 404) only stops the requests.
+      // API request. A lost superadmin role (403, 404) only stops the requests.
       onSignedOut={(reason) => {
         if (reason === "signed-out") sessionEnded();
       }}
