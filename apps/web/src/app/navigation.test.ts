@@ -11,15 +11,15 @@ const crumbs = (pathname: string, record?: string) =>
 
 describe("navigation", () => {
   it("shows the admin section to admins only", () => {
-    expect(navigationFor({ isAdmin: false, role: "viewer" }).map((group) => group.label)).toEqual([
-      undefined,
-      "Access policy",
-    ]);
-    expect(navigationFor({ isAdmin: true, role: "admin" }).map((group) => group.label)).toEqual([
-      undefined,
-      "Access policy",
-      "Admin",
-    ]);
+    const groups = navigationFor({ isAdmin: false, role: "viewer" });
+    expect(groups.some((group) => group.admin)).toBe(false);
+    for (const role of ["admin", "superadmin"] as const) {
+      const nav = navigationFor({ isAdmin: true, role });
+      expect(nav.filter((group) => !group.admin)).toEqual(groups);
+      const admin = nav.find((group) => group.admin)!;
+      expect(admin.items[0]?.to).toBe("/admin/users");
+      expect(admin.items.some((item) => item.to === "/audit")).toBe(role === "superadmin");
+    }
   });
 
   it("keeps audit, connections and API keys out of a normal admin's navigation", () => {
@@ -48,7 +48,7 @@ describe("navigation", () => {
       j: "Jobs",
       a: "Access profiles",
     });
-    const admin = navigationFor({ isAdmin: true, role: "admin" }).find((group) => group.label === "Admin")!;
+    const admin = navigationFor({ isAdmin: true, role: "admin" }).find((group) => group.admin)!;
     expect(admin.items.filter((item) => item.shortcut)).toEqual([]);
   });
 });

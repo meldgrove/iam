@@ -11,7 +11,7 @@ export type NavItem = {
   shortcut?: string;
   badge?: "tasks" | "jobs" | "requests";
 };
-export type NavGroup = { label?: string; items: NavItem[] };
+export type NavGroup = { label?: string; admin?: boolean; items: NavItem[] };
 
 /**
  * The sidebar, as text. Viewers and approvers see the work and the access
@@ -36,17 +36,21 @@ export function navigationFor(me: Pick<Me, "isAdmin" | "role">): NavGroup[] {
       items: [
         { label: "Access profiles", to: "/profiles", shortcut: "a" },
         { label: "Teams", to: "/teams" },
-        ...(superadmin ? [{ label: "Audit log", to: "/audit" }] : []),
       ],
     },
   ];
   if (me.isAdmin) {
     groups.push({
-      label: "Admin",
+      admin: true,
       items: [
-        ...(superadmin ? [{ label: "Connections", to: "/admin/connections" }] : []),
         { label: "Users and roles", to: "/admin/users" },
-        ...(superadmin ? [{ label: "API keys", to: "/admin/api-keys" }] : []),
+        ...(superadmin
+          ? [
+              { label: "Connections", to: "/admin/connections" },
+              { label: "API keys", to: "/admin/api-keys" },
+              { label: "Audit log", to: "/audit" },
+            ]
+          : []),
         { label: "Settings", to: "/admin/settings" },
       ],
     });

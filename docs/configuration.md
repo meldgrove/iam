@@ -1,6 +1,10 @@
 # Configuration
 
-Admins manage users and lifecycle rules in the admin section. Superadmins
+The shield in the header opens **Administration** at **Users and roles**.
+Its sidebar lists the pages available to the signed-in person. Use the
+back button or **Close the administration** to return to the previous page.
+
+Admins manage users and lifecycle rules in this section. Superadmins
 also manage connections, credentials, notifications, integration settings
 and other superadmins. An operator sets connections and Admin › Settings on the server
 with `cli settings` too

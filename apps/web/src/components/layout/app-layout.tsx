@@ -54,7 +54,7 @@ export function AppLayout() {
   const me = useMe();
   const applications = useApplications();
   const router = useRouter();
-  const pathname = useRouterState({ select: (state) => state.location.pathname });
+  const { pathname, href } = useRouterState({ select: (state) => state.location });
   const record = useRecordName(pathname);
   const [theme, setTheme] = useThemePreference();
   const appName = me.organizationName || "Meldgrove IAM";
@@ -64,6 +64,7 @@ export function AppLayout() {
 
   const nav: NavGroup[] = navigationFor(me).map((group) => ({
     label: group.label,
+    admin: group.admin,
     items: group.items.map((item) => ({
       label: item.label,
       href: item.to,
@@ -103,7 +104,7 @@ export function AppLayout() {
           description: me.organizationName ? "Meldgrove IAM" : undefined,
         }}
         nav={nav}
-        pathname={pathname}
+        pathname={href}
         link={AppLink}
         navigate={(href) => {
           // Keep a query ("Show all results" opens /people?q=…): TanStack takes it apart.
