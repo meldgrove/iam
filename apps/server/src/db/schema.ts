@@ -1,3 +1,4 @@
+import type { ClientInput } from "@iam/shared/api/native";
 import { sql } from "drizzle-orm";
 import {
   bigint,
@@ -9,6 +10,7 @@ import {
   integer,
   jsonb,
   pgTable,
+  primaryKey,
   text,
   timestamp,
   unique,
@@ -129,6 +131,7 @@ export const users = pgTable(
 );
 
 export type StaffPolicy = {
+  native?: true;
   issuer: string;
   clientId: string;
   mode: "local" | "groups";
@@ -980,3 +983,83 @@ export type AuditEvent = typeof auditEvents.$inferSelect;
 export type ApiKey = typeof apiKeys.$inferSelect;
 export type IdentityRequest = typeof identityRequests.$inferSelect;
 export * from "./switcher-pairs";
+
+// A subject survives revocation. Only the operator's initial superadmin is
+// independent of the people directory. Neither kind is ever linked by email.
+export const nativeIdentities = pgTable(
+  "native_identity",
+  {
+    sub: text("sub").primaryKey(),
+    personId: ref("person_id")
+      .unique()
+      .references(() => people.id, { onDelete: "restrict" }),
+    bootstrapUserId: ref("bootstrap_user_id")
+      .unique()
+      .references(() => users.id, { onDelete: "restrict" }),
+    enabled: boolean("enabled").notNull().default(true),
+    revision: uuid("revision").notNull().defaultRandom(),
+    privileged: boolean("privileged").notNull().default(false),
+    codeHash: text("code_hash").unique(),
+    codeExpiresAt: stamp("code_expires_at"),
+  },
+  (t) => [check("native_identity_owner", sql`num_nonnulls(${t.personId}, ${t.bootstrapUserId}) = 1`)],
+);
+
+export const nativeClients = pgTable("native_client", {
+  id: text("id").primaryKey(),
+  enabled: boolean("enabled").notNull().default(true),
+  secret: text("secret").notNull(),
+  registration: jsonb("registration").$type<ClientInput>().notNull(),
+  revision: uuid("revision").notNull().defaultRandom(),
+});
+
+export const nativeCredentials = pgTable(
+  "native_credential",
+  {
+    id: text("id").primaryKey(),
+    sub: text("sub").notNull(),
+    data: jsonb("data").notNull(),
+    createdAt: stamp("created_at").notNull().defaultNow(),
+  },
+  (t) => [index("native_credential_sub").on(t.sub)],
+);
+
+export const nativeArtifacts = pgTable(
+  "native_artifact",
+  {
+    model: text("model").notNull(),
+    id: text("id").notNull(),
+    payload: text("payload").notNull(),
+    expiresAt: stamp("expires_at").notNull(),
+    uid: text("uid"),
+    grantId: text("grant_id"),
+    sub: text("sub"),
+    consumedAt: stamp("consumed_at"),
+  },
+  (t) => [
+    primaryKey({ columns: [t.model, t.id] }),
+    index("native_artifact_uid").on(t.uid),
+    index("native_artifact_grant_id").on(t.grantId),
+    index("native_artifact_sub").on(t.sub),
+    index("native_artifact_expires_at").on(t.expiresAt),
+  ],
+);
+
+export const nativeBindings = pgTable(
+  "native_binding",
+  {
+    client: text("client").notNull(),
+    sub: text("sub").notNull(),
+    revision: text("revision").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.client, t.sub] })],
+);
+
+export const nativeDeliveries = pgTable("native_delivery", {
+  id: text("id").primaryKey(),
+  endpoint: text("endpoint").notNull(),
+  payload: text("payload").notNull(),
+  createdAt: stamp("created_at").notNull().defaultNow(),
+  nextAt: stamp("next_at").notNull().defaultNow(),
+  attempts: integer("attempts").notNull().default(0),
+});

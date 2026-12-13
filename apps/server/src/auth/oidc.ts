@@ -207,7 +207,10 @@ export function callbackUrl(): string {
 export type SignInState = { state: string; nonce: string; verifier: string; next: string };
 
 /** Where the browser goes to sign in, and the state the callback checks. */
-export async function authorizationUrl(next: string): Promise<{ url: string; state: SignInState }> {
+export async function authorizationUrl(
+  next: string,
+  reauth = false,
+): Promise<{ url: string; state: SignInState }> {
   const configuration = await clientConfiguration();
   const state: SignInState = {
     state: client.randomState(),
@@ -216,6 +219,7 @@ export async function authorizationUrl(next: string): Promise<{ url: string; sta
     next,
   };
   const url = client.buildAuthorizationUrl(configuration, {
+    ...(config().IAM_NATIVE && reauth ? { prompt: "login", max_age: "0" } : {}),
     redirect_uri: callbackUrl(),
     scope: config().OIDC_SCOPES,
     response_type: "code",
@@ -265,6 +269,21 @@ export async function completeSignIn(
   const userInfo = await client.fetchUserInfo(configuration, tokens.access_token, idClaims.sub);
   if (userInfo.sub !== idClaims.sub) throw new Error("User info for another subject than the ID token");
   const { iss, sub, iat, exp } = idClaims;
+  if (config().IAM_NATIVE) {
+    if (
+      typeof idClaims.auth_time !== "number" ||
+      idClaims.auth_time > Date.now() / 1000 + 30 ||
+      idClaims.auth_time + 43200 <= Date.now() / 1000 ||
+      !idClaims.sid ||
+      !idClaims.mg_rev ||
+      idClaims.mg_rev !== userInfo.mg_rev
+    )
+      throw new Error("Invalid native sign-in");
+    return {
+      claims: { ...userInfo, iss, sub, iat, exp: Math.min(exp, idClaims.auth_time + 43200) },
+      idToken: tokens.id_token!,
+    };
+  }
   return { claims: { ...userInfo, iss, sub, iat, exp }, idToken: tokens.id_token ?? "" };
 }
 
@@ -303,6 +322,7 @@ export async function providerLogoutUrl(idToken: string): Promise<string> {
 /** Where people manage their own sign-in (Keycloak's account console). */
 export function accountUrl(): string {
   const settings = config();
+  if (settings.IAM_NATIVE) return settings.oidcIssuer + "/add";
   return settings.oidcProviderKind === "keycloak" && settings.oidcIssuer
     ? `${settings.oidcIssuer}/account/`
     : "";

@@ -1,12 +1,13 @@
 # Deployment
 
-One Docker image, `ghcr.io/meldgrove/iam`, runs three processes
-from `compose.yaml`:
+One Docker image, `ghcr.io/meldgrove/iam`, runs the app processes.
+For [native passkey sign-in](native-login.md) use the manual setup.
 
 | Service | Command | Notes |
 | --- | --- | --- |
 | `migrate` | `migrate` | Applies the database migrations once per deploy; web and worker wait for it. Takes over a database of the Django version ([below](#upgrade-from-the-django-version)). |
 | `web` | `web`: the server (Node.js) on port 8000 | The API and the web app, behind a reverse proxy that terminates HTTPS. |
+| `login` | `login` | Optional passkey and OpenID Connect service on its own HTTPS host. |
 | `worker` | `worker` | Runs jobs, the schedule and reads from connections. One is enough; with a second, one runs jobs while the other reads a big directory. |
 | `updater` | Meldgrove Updater | Checks for and installs updates; the superadmins' update button talks to it ([updates.md](updates.md)). |
 

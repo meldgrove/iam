@@ -7,7 +7,7 @@ import { Page, PageHeader } from "@meldgrove/ui/page";
 import { ErrorState, LoadingState } from "@meldgrove/ui/states";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@meldgrove/ui/table";
 import { ROLE_LABELS, ROLE_SOURCE_LABELS } from "@iam/shared/labels";
-import { useIsSuperadmin } from "@/hooks/use-me";
+import { useIsSuperadmin, useMe } from "@/hooks/use-me";
 import { useFormatter } from "@/lib/format";
 import { Empty, TextLink } from "@/components/lists";
 import { ToneBadge } from "@/components/status";
@@ -16,13 +16,19 @@ import { usersQuery } from "./api";
 /** Who may use this app, with which role. */
 export function UsersPage() {
   const superadmin = useIsSuperadmin();
+  const nativeSignIn = useMe().nativeSignIn;
   const format = useFormatter();
   const query = useQuery(usersQuery);
   return (
     <Page>
       <PageHeader
         title="Users and roles"
-        description="An operator must map each user ID to a provider account before sign-in. Viewers read. Approvers manage people, workflows and tasks. Admins manage policy and users. Superadmins also manage integrations, updates and the audit log."
+        description={
+          (nativeSignIn
+            ? "Choose the same person for the IAM user and the passkey. A superadmin reviews the link under Passkeys and apps."
+            : "An operator must map each user ID to a provider account before sign-in.") +
+          " Viewers read. Approvers manage people, workflows and tasks. Admins manage policy and users. Superadmins also manage integrations, updates and the audit log."
+        }
         actions={
           <Button asChild>
             <Link to="/admin/users/new">Add user</Link>

@@ -124,6 +124,7 @@ describe("taking over the database of the Django version", () => {
       // The alternate lineage added HR fields and multiple teams before reviewed staff
       // sign-in. Its last migration was 0009_person_teams. The old team_id is stale.
       await client.query(`
+        drop table native_artifact, native_binding, native_client, native_credential, native_delivery, native_identity;
         drop table switcher_pairs;
         alter table iam_user drop column directory_expires_at;
         alter table iam_session drop column staff_revision;

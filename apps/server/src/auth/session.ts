@@ -6,6 +6,8 @@ import { config } from "../config";
 import { sessions, users, type User } from "../db/schema";
 import { getDb } from "../db/client";
 import { atomic, q } from "../db/tx";
+import { encrypt } from "../core/crypto";
+import { activeNativeSession, nativeHint } from "../native/session";
 import { activePolicy, devLoginEnabled } from "./policy";
 
 /**
@@ -67,7 +69,7 @@ export async function startSession(
       id: hash(token),
       userId: user.id,
       expiresAt,
-      idToken,
+      idToken: config().IAM_NATIVE ? encrypt(idToken) : idToken,
       staffRevision: verification?.revision,
     });
     // The same time in both: a later last_login comes from the Django
@@ -101,6 +103,10 @@ export async function currentSession(c: Context): Promise<{ user: User; idToken:
     .innerJoin(users, eq(users.id, sessions.userId))
     .where(and(eq(sessions.id, hash(token)), gt(sessions.expiresAt, new Date()), eq(users.isActive, true)));
   if (!row) return null;
+  if (config().IAM_NATIVE) {
+    row.idToken = nativeHint(row.idToken);
+    if (!(await activeNativeSession(row.idToken, row.user.oidcSubject))) return null;
+  }
   if (!row.revision) return !row.idToken && (await devLoginEnabled()) ? row : null;
   const active = await activePolicy();
   if (active?.id !== row.revision) return null;
@@ -124,7 +130,7 @@ export async function endSession(c: Context): Promise<string> {
   // When the provider changes, never send a previous issuer's ID token
   // to the current provider as a sign-out hint.
   if (!row?.revision || row.revision !== (await activePolicy())?.id) return "";
-  return row.idToken;
+  return config().IAM_NATIVE ? nativeHint(row.idToken) : row.idToken;
 }
 
 // -- signed values (the sign-in's state cookie) ------------------------------------

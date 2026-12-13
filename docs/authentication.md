@@ -3,6 +3,10 @@
 The sign-in provider proves who someone is. The app's own users decide what
 they may do: a person signs in only when an active app user exists for them.
 
+New installations can [use IAM as the issuer](native-login.md) and
+[manage passkeys and apps](native-admin.md). The external provider setup
+and migration instructions below apply to direct external sign-in.
+
 ## Roles
 
 | Role | May |

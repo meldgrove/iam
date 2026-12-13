@@ -26,6 +26,8 @@ export function directoryFingerprint() {
 export function configured(policy: StaffPolicy) {
   const settings = config();
   return (
+    Boolean(policy.native) === settings.IAM_NATIVE &&
+    (!policy.native || policy.mode === "local") &&
     settings.oidcEnabled &&
     !!settings.OIDC_CLIENT_SECRET &&
     settings.OIDC_SCOPES.split(/\s+/).includes("openid") &&

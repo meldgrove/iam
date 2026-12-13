@@ -54,6 +54,10 @@ export async function parseResponse<T>(response: Response): Promise<T> {
   if (!response.ok) {
     const body = data as Partial<ErrorBody> | null;
     if (response.status === 401) sessionEnded();
+    if (response.status === 403 && body?.error?.code === "native_reauth") {
+      const next = window.location.pathname + window.location.search;
+      window.location.assign("/oidc/authenticate/?reauth=1&next=" + encodeURIComponent(next));
+    }
     throw new ApiError(
       response.status,
       body?.error?.code ?? "internal_error",

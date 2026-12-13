@@ -32,6 +32,7 @@ router.get("/me", async (c) => {
   const user = requireRole(c, "viewer");
   const settings = config();
   const body: Me = {
+    ...(settings.IAM_NATIVE ? { nativeSignIn: true } : {}),
     id: user.id,
     email: user.email,
     name: user.displayName || user.email,
@@ -57,6 +58,12 @@ router.get("/me", async (c) => {
 /** Signs out here, and tells the browser where to go: the provider's sign-out, or the sign-in page. */
 router.post("/auth/logout", async (c) => {
   const idToken = await endSession(c);
+  if (idToken && config().IAM_NATIVE)
+    return c.json({
+      redirect: config().oidcIssuer + "/session/end",
+      idToken,
+      postLogout: config().APP_URL + "/login/",
+    });
   return c.json({ redirect: idToken ? await providerLogoutUrl(idToken) : config().APP_URL + "/login/" });
 });
 

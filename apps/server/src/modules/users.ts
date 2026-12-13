@@ -2,8 +2,9 @@ import { Hono } from "hono";
 import { and, asc, eq, ne } from "drizzle-orm";
 import { userInputSchema, type UserRow } from "@iam/shared/api/iam";
 import { ROLE_LABELS } from "@iam/shared/labels";
+import { config } from "../config";
 import { protectedSuperadmin } from "../auth/policy";
-import { people, sessions, users, type User } from "../db/schema";
+import { nativeIdentities, people, sessions, users, type User } from "../db/schema";
 import { atomic, q } from "../db/tx";
 import type { AppEnv } from "../http/env";
 import { idParam, jsonBody, requireRole } from "../http/middleware";
@@ -70,6 +71,20 @@ async function saveUser(actor: User, existing: User | null, input: ReturnType<ty
     (input.role === "superadmin" || (existing && (await protectedSuperadmin(existing))))
   ) {
     throw new AppError(403, "forbidden", "Only superadmins can manage superadmins.");
+  }
+  if (config().IAM_NATIVE && existing?.oidcSubject) {
+    if (input.personId !== existing.personId)
+      throw new AppError(409, "native_link", "A linked native identity cannot be moved to another person.");
+    if ((input.role === "admin" || input.role === "superadmin") && input.role !== existing.role) {
+      if (actor.role !== "superadmin")
+        throw new AppError(403, "forbidden", "Only superadmins can promote native administrators.");
+      const [identity] = await q()
+        .select({ privileged: nativeIdentities.privileged })
+        .from(nativeIdentities)
+        .where(eq(nativeIdentities.sub, existing.oidcSubject));
+      if (!identity?.privileged)
+        throw new AppError(409, "native_protection", "Require protected passkey recovery before promotion.");
+    }
   }
   const email = input.email.trim().toLowerCase();
   const errors: Record<string, string> = {};

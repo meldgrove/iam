@@ -86,11 +86,27 @@ export function AppLayout() {
   });
 
   const signOut = async () => {
-    const { redirect } = await api
-      .post<{ redirect: string }>("/auth/logout")
+    const result = await api
+      .post<{ redirect: string; idToken?: string; postLogout?: string }>("/auth/logout")
       .catch(() => ({ redirect: "/login" }));
     queryClient.clear();
-    window.location.assign(redirect);
+    if ("idToken" in result && result.idToken && result.postLogout) {
+      const form = document.createElement("form");
+      form.method = "post";
+      form.action = result.redirect;
+      for (const [name, value] of Object.entries({
+        id_token_hint: result.idToken,
+        post_logout_redirect_uri: result.postLogout,
+      })) {
+        const field = document.createElement("input");
+        Object.assign(field, { type: "hidden", name, value });
+        form.append(field);
+      }
+      document.body.append(form);
+      form.submit();
+      return;
+    }
+    window.location.assign(result.redirect);
   };
 
   return (

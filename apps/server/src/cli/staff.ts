@@ -3,7 +3,8 @@ import { eq, sql } from "drizzle-orm";
 import { z } from "zod";
 import { config } from "../config";
 import { configured, directoryFingerprint } from "../auth/policy";
-import { ROLES, sessions, staffRevisions, users, type StaffBinding, type StaffPolicy } from "../db/schema";
+import { activate } from "../auth/staff";
+import { ROLES, staffRevisions, users, type StaffBinding, type StaffPolicy } from "../db/schema";
 import { atomic, q } from "../db/tx";
 import { operator, record } from "../engine/audit";
 import { AppError } from "../http/errors";
@@ -64,6 +65,7 @@ type Roster = Awaited<ReturnType<typeof roster>>;
 async function reviewMapping(input: z.infer<typeof mapping>, people: Roster) {
   const policy = {
     ...input.policy,
+    ...(config().IAM_NATIVE ? { native: true as const } : {}),
     directory: input.policy.mode === "groups" ? directoryFingerprint() : null,
   };
   if (!configured(policy)) throw refused("Check the configured provider, client and administrator group.");
@@ -137,28 +139,6 @@ async function reviewMapping(input: z.infer<typeof mapping>, people: Roster) {
   return { policy, links, legacyIssuer };
 }
 
-async function activate(policy: StaffPolicy, links: StaffBinding[], previousId?: string | null) {
-  // The unique subject column stores only the live assignment. Historical
-  // revisions retain the old mappings so replacement and rollback are reviewed.
-  await q().update(users).set({ oidcSubject: null, directoryExpiresAt: null });
-  for (const link of links) {
-    await q()
-      .update(users)
-      .set({
-        oidcSubject: link.subject,
-        role: link.role,
-        roleSource: policy.mode === "groups" ? "provider" : "local",
-      })
-      .where(eq(users.id, link.userId));
-  }
-  await q().delete(sessions);
-  const [revision] = await q()
-    .insert(staffRevisions)
-    .values({ policy, links, previousId })
-    .returning({ id: staffRevisions.id });
-  return revision!.id;
-}
-
 export function runStaff(args: string[], io: Io) {
   return run(io, async () => {
     const parsed = commands.safeParse(args);
@@ -190,6 +170,10 @@ export function runStaff(args: string[], io: Io) {
             allowSuperadmin: current?.links.find((link) => link.userId === rest.id)?.allowSuperadmin,
           })),
         };
+      if (Boolean(current?.policy.native) !== config().IAM_NATIVE || (config().IAM_NATIVE && !current))
+        throw refused(
+          "Sign-in mode changes require a separate installation. Use native bootstrap for a new passkey installation.",
+        );
       const byId = new Map(people.map((person) => [person.id, person]));
       let next;
       if (command === "rollback") {

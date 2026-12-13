@@ -9,7 +9,8 @@ import { resetRateLimitsForTests } from "../http/rate-limit";
 export async function resetDatabase() {
   resetRateLimitsForTests();
   await getDb().execute(sql`
-    truncate table iam_staff_revision, iam_identityrequest, iam_apikey, iam_auditevent, iam_task, iam_job, iam_workflow, iam_syncrun, iam_account,
+    truncate table native_artifact, native_binding, native_client, native_credential, native_delivery, native_identity,
+      iam_staff_revision, iam_identityrequest, iam_apikey, iam_auditevent, iam_task, iam_job, iam_workflow, iam_syncrun, iam_account,
       iam_profilegrant_groups, iam_profilegrant, iam_team_groups, iam_person, iam_providergroup,
       iam_connection, iam_accessprofile, iam_team, iam_session, iam_user, iam_appsettings,
       iam_workerheartbeat restart identity cascade

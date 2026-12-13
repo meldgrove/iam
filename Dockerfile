@@ -1,6 +1,8 @@
 # One image for every process. The command selects the role:
 #   all      web app and worker
 #   web      web app and API (port 8000)
+#   login    optional passkey and OpenID Connect service (port 8000)
+#   native-keys  generate the secrets of a new passkey issuer and exit
 #   worker   jobs, the schedule and the reads from connected apps
 #   migrate  apply database migrations (taking over a database of the Django version), then exit
 #   cli      operator commands, e.g. `cli settings list` (apps/server/src/cli.ts); also on the PATH
@@ -54,6 +56,7 @@ COPY --from=build --chown=iam:iam /app/apps/server/package.json ./apps/server/pa
 COPY --from=build --chown=iam:iam /app/apps/server/dist ./apps/server/dist
 COPY --from=build --chown=iam:iam /app/apps/server/drizzle ./apps/server/drizzle
 COPY --from=build --chown=iam:iam /app/apps/web/dist ./apps/web/dist
+COPY --chown=iam:iam scripts/native-keys.mjs ./scripts/native-keys.mjs
 COPY --chown=iam:iam docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 COPY --chmod=755 docker-cli.sh /usr/local/bin/cli
 # A server that the updater moves from the Django version (0.2) still has its

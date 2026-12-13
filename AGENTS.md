@@ -4,7 +4,7 @@ Meldgrove IAM: a TypeScript app (Node.js 26, PostgreSQL) that manages people,
 access profiles, teams and their accounts in connected apps. npm workspaces:
 `apps/server` (Hono, Drizzle), `apps/web` (React, Vite, TanStack Router and
 Query, `@meldgrove/ui`) and `packages/shared` (API types and request schemas,
-labels). One image, three processes: `migrate`, `web` and `worker`
+labels). One image runs `migrate`, `web`, `worker` and the optional `login` process
 (`APP_ROLE`, `docker-entrypoint.sh`). Versions 0.1 and 0.2 were a Django app.
 
 - Domain language: `CONTEXT.md`. How it works: `docs/architecture.md`.

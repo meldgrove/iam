@@ -94,6 +94,7 @@ export type AuthConfig = {
 };
 
 export type Me = {
+  nativeSignIn?: boolean;
   id: number;
   email: string;
   name: string;
