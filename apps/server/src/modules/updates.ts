@@ -1,6 +1,6 @@
 import { Hono, type Context } from "hono";
-import type { UpdatesResponse } from "@meldgrove/ui/updates";
-import { createUpdatesHandler } from "@meldgrove/ui/updates/server";
+import { messages as updateMessages } from "@meldgrove/ui/updates/core";
+import { confirmedUpdateChannel, createUpdatesHandler } from "@meldgrove/ui/updates/server";
 import { config } from "../config";
 import type { AppEnv } from "../http/env";
 import { requireRole } from "../http/middleware";
@@ -67,25 +67,12 @@ router.post("/admin/updates/install", async (c) => {
   return answer(c, response);
 });
 
-const CHANNEL_LABELS = { stable: "Stable" } as const;
-
 router.post("/admin/updates/channel", async (c) => {
   const user = requireRole(c, "superadmin");
-  const body = await bodyOf(c.req.raw);
   const response = await updates.respond("channel", c.req.raw);
-  if (response.status >= 300) return answer(c, response);
-  const channel = body?.channel as keyof typeof CHANNEL_LABELS;
-  const result = (await response.clone().json()) as UpdatesResponse;
-  // Switched only when the updater's status names the chosen channel (as in the Django version).
-  if (result.reachable && !result.error && result.updater?.channel !== channel) {
-    return c.json<UpdatesResponse>(
-      { ...result, error: "The update service did not switch the channel." },
-      409,
-      { "cache-control": "no-store" },
-    );
-  }
-  if (result.updater?.channel === channel && !result.error) {
-    await record("updates.channel", `Switched the update channel to ${CHANNEL_LABELS[channel]}`, {
+  const channel = await confirmedUpdateChannel(response);
+  if (channel) {
+    await record("updates.channel", `Switched the update channel to ${updateMessages.en[channel]}`, {
       actor: user,
       details: { channel },
     });

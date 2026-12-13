@@ -77,26 +77,15 @@ scheduled backups.
 4. In the resource's environment variables, set `UPDATE_DEPLOY_HOOK_URL` to the
    webhook and `UPDATE_DEPLOY_HOOK_TOKEN` to the token. Redeploy.
 
-On Coolify the image tag set there decides what installs, instead of the channel in
-the app:
+With a deploy hook, superadmins can choose **Stable** or **Manual only**
+in **Updates**. The hook redeploys the configured tag. It cannot pin a
+specific Unstable or main image. Manual only stops automatic calls to the
+hook and keeps the in-app install button available. Disable other automatic
+redeployments. A separate deployment can still pull a newer image.
 
-| `IAM_VERSION` | Installs |
-| --- | --- |
-| `0.1` | every 0.1.x release, never 0.2.0 |
-| `latest` | every release, also one whose notes list upgrade steps, before anyone took them |
-| `preview` | frozen legacy tag. Check compatibility before moving to a release series |
-| `0.1.0` | nothing |
-
-When the tag points to a new image, the updater calls the deploy link (after the
-cooldown, or at once from the update button), and Coolify pulls and deploys it. To
-move to a new series, take its upgrade steps, then change `IAM_VERSION` and redeploy
-([Upgrades](#upgrades)). With `latest`, watch the repository's releases on GitHub
-(Watch > Custom > Releases) and take upgrade steps right away. `UPDATE_COOLDOWN`,
-`UPDATE_WINDOW` and `TZ` work as on a server
-([updates.md](updates.md#when-an-update-installs)).
-
-To switch automatic updates off, clear `UPDATE_DEPLOY_HOOK_URL` and redeploy, or set
-`IAM_VERSION` to an exact version.
+Set `IAM_VERSION` to a Stable series. Review the [upgrade steps](#upgrades)
+before changing the series. `UPDATE_COOLDOWN`, `UPDATE_WINDOW` and `TZ`
+work as [on a server](updates.md#when-an-update-installs).
 
 ### Protect the update service
 
