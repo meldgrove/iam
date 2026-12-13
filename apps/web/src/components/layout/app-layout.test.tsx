@@ -15,6 +15,25 @@ const admin = {
 };
 
 describe("app frame", () => {
+  it("opens administration from the header and keeps its pages out of the main sidebar", async () => {
+    stubApi({ "GET /me": { body: me("superadmin") } });
+    renderPage(<AppLayout />);
+    const nav = await screen.findByRole("navigation", { name: "Main" });
+    expect(within(nav).getByText("People")).toBeVisible();
+    for (const name of ["Users and roles", "Connections", "API keys", "Audit log", "Settings"]) {
+      expect(within(nav).queryByText(name)).toBeNull();
+    }
+    await userEvent.setup().click(screen.getByRole("link", { name: "Open the administration" }));
+    expect(await screen.findByText("At /admin/users")).toBeVisible();
+  });
+
+  it("offers viewers no administration entry", async () => {
+    stubApi({ "GET /me": { body: me("viewer") } });
+    renderPage(<AppLayout />);
+    await screen.findByRole("navigation", { name: "Main" });
+    expect(screen.queryByRole("link", { name: "Open the administration" })).toBeNull();
+  });
+
   it("shows no version and no account link in the frame", async () => {
     stubApi({ "GET /me": { body: admin } });
     renderPage(<AppLayout />);
