@@ -20,6 +20,7 @@ const PUBLIC_HOSTS = new Set([
   "docs.docker.com",
   "docs.slack.dev",
   "github.com",
+  "raw.githubusercontent.com", // Pinned, checksum-verified installer files.
   "oauth2.googleapis.com",
   "registry.npmjs.org",
   "slack.com",

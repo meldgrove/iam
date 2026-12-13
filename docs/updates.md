@@ -14,6 +14,9 @@ app. Until it is [switched on](#switch-it-on), it only checks.
 
 ## Automatic updates
 
+The [guided installation](deployment.md#guided-installation) already configures the updater.
+Use its check and repair commands to diagnose an existing Linux installation.
+
 A superadmin selects one mode for the installation in **Updates**.
 
 - **Stable** (default) installs final releases in the current series

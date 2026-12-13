@@ -31,6 +31,16 @@ them should have, and the onboarding and offboarding that follow from it.
   An operator [maps staff accounts](docs/authentication.md) before sign-in.
   Choose roles from provider groups or explicit local assignments.
 
+## Install on Linux
+
+From a trusted release checkout on a new Docker server with systemd,
+follow the [guided installation](docs/deployment.md#guided-installation).
+It configures the app and verifies automatic Stable updates.
+
+```sh
+sudo ./meldgrove install iam
+```
+
 ## Quick start (development)
 
 ```sh

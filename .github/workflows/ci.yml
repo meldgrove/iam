@@ -94,7 +94,7 @@ jobs:
       - run: npm audit --omit=dev --omit=optional --audit-level=high
 
       - name: Build production image
-        run: docker build --tag iam:ci .
+        run: docker build --build-arg APP_VERSION=1.0.0 --label org.opencontainers.image.version=1.0.0 -t iam:ci .
 
       - name: The image runs as the user of the Django version
         run: test "$(docker run --rm --entrypoint id iam:ci -u)" = "10001"
@@ -126,6 +126,15 @@ jobs:
       # image with the Django compose.yaml.
       - name: Upgrade from 0.2 with its compose file, and back
         run: tests/upgrade/django-compose.sh iam:ci
+      - name: Get the guided installation test
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: meldgrove/updater
+          ref: ea0a12917bc0302d9cfaee9ab1cd51998be937e1
+          path: .ci-updater
+          persist-credentials: false
+      - name: Install on a fresh server and repair a disabled updater
+        run: sudo python3 .ci-updater/test/guided.py iam iam:ci
 
       - name: Show logs on failure
         if: failure()
