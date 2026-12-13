@@ -45,7 +45,7 @@ export function SettingsPage() {
       )}
       {superadmin ? (
         <div id="updates" className="scroll-mt-20">
-          <UpdatesSettingsCard />
+          <UpdatesSettingsCard repairCommand="sudo ./meldgrove repair iam" />
           <SwitcherSettings />
         </div>
       ) : null}

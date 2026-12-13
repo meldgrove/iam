@@ -17,7 +17,49 @@ Linux server, such as a VPS with Debian or Ubuntu ([Setup](#setup)). To run
 it on Coolify instead, see [Coolify](coolify.md); it uses
 `compose.coolify.yaml`.
 
+## Guided installation
+
+For a fresh Linux installation, use a trusted release checkout that
+contains `meldgrove`. Start in its root folder, writable only by trusted
+operators. Install Docker Engine, Docker Compose 2.24 or newer, Git, curl
+and Python 3.10+ on a server with systemd. Have a domain and the sign-in
+provider's client registration page ready.
+
+```sh
+sudo ./meldgrove install iam
+```
+
+Choose the port and either bundled PostgreSQL or an empty external database.
+The installer shows the redirect URI, asks for OpenID Connect details,
+writes private settings to `.env` and starts the full stack. It enables
+**Stable** updates and tests the private updater from the running app.
+It reads the exact version from a release tag or asks for the version
+matching the checkout. Use only a reviewed, digest-pinned build before
+the first release. Keep automatic updates off for local source builds.
+
+Finish HTTPS, [review the first local superadmin mapping](authentication.md).
+Back up `.env` privately. The following manual setup is an alternative.
+
+For an existing installation, run these from the active Compose folder.
+If the launcher is missing after an image update, copy `meldgrove` from
+the trusted checkout of the matching release and make it executable.
+The first command only checks. Use the second to restore a missing updater,
+token or server watcher. Repair can restart the web service. Keep the
+current version pinned and the updater volume intact to retain the selected
+mode. Stop separate deployment automation first.
+
+```sh
+sudo ./meldgrove check iam
+sudo ./meldgrove repair iam
+```
+
+The [shared installer](https://github.com/meldgrove/updater#guided-installation)
+checks the downloaded files against pinned hashes. The host setup runs as
+root. Platform deployments use their own deploy hook.
+
 ## Setup
+
+The following steps cover manual setup.
 
 On a server with Debian 12 or later, or a similar system such as Ubuntu
 24.04, run the commands as root (`sudo -i`). Point a domain name at the
