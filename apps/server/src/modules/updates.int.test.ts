@@ -175,22 +175,33 @@ describe("updates API", () => {
     expect(await auditOf("updates.install")).toEqual([]);
   });
 
-  it("switches the channel and audits it", async () => {
-    updater.respond(() => ({ body: updaterStatus({ channel: "stable", cooldown: null }) }));
+  const channels = ["stable", "unstable", "main", "manual"] as const;
+  it.each(channels)("saves and audits the %s update mode", async (channel) => {
+    const status = updaterStatus({
+      channels: [...channels],
+      channel,
+      automatic: channel !== "manual",
+      available: null,
+    });
+    updater.respond(() => ({ body: status }));
     const response = await request("POST", "/api/v1/admin/updates/channel", {
       user: admin,
-      body: { channel: "stable" },
+      body: { channel },
     });
-    expect(response.status).toBe(200);
     expect(response.headers.get("x-request-id")).toBeTruthy();
-    expect(response.body.updater.channel).toBe("stable");
+    expect(response.status).toBe(200);
+    expect(response.body.updater).toEqual(status);
     expect(updater.calls).toEqual([
-      { method: "POST", path: "/v1/channel", body: { channel: "stable" }, authorization: `Bearer ${TOKEN}` },
+      { method: "POST", path: "/v1/channel", body: { channel }, authorization: `Bearer ${TOKEN}` },
     ]);
-    const [event, ...others] = await auditOf("updates.channel");
-    expect(others).toEqual([]);
-    expect(event!.details).toEqual({ channel: "stable" });
-    expect(event!.summary).toBe("Switched the update channel to Stable");
+    const labels = { stable: "Stable", unstable: "Unstable", main: "Main", manual: "Manual only" };
+    expect(await auditOf("updates.channel")).toMatchObject([
+      {
+        actorId: admin.id,
+        details: { channel },
+        summary: `Switched the update channel to ${labels[channel]}`,
+      },
+    ]);
   });
 
   it("counts a channel as switched only when the status names it", async () => {

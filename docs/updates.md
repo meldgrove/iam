@@ -2,7 +2,7 @@
 
 Each release publishes the production image `ghcr.io/meldgrove/iam` under its
 version, its series and `latest` (see [releases](releases.md)). After CI passes, development
-images get a version such as `0.3.1-main.3` for one-time manual installation.
+images get a version such as `0.3.1-main.3`.
 Release candidates use `-rc.N`.
 
 The `updater` service in `compose.yaml` checks for new versions once an hour, shows them
@@ -14,38 +14,38 @@ app. Until it is [switched on](#switch-it-on), it only checks.
 
 ## Automatic updates
 
-Only **Stable** supports automatic installation. With a compatible updater
-and a refreshed host setup, superadmins can confirm a single **Unstable**
-release candidate or the checked build of the current **main** commit.
-Both may contain untested features. The confirmation pins the version
-and image digest. Neither changes automatic updates. An unavailable build
-or unsupported host cannot be selected. Keep automation off if required.
-Never downgrade a migrated database.
+A superadmin selects one mode for the installation in **Updates**.
 
-Set `UPDATER_VERSION` in the Compose environment to select the updater
-image tag. Both Compose files keep the previous default (`0.2`) when
-unset. That default alone does not guarantee support for one-time builds.
-Keep installs off until the updater and the Linux host setup both verify
-the selected digest. Run the host setup again from the selected updater
-image. A platform hook that follows a tag cannot install one-time builds.
+- **Stable** (default) installs final releases in the current series
+  after the configured delay (`UPDATE_COOLDOWN`, normally three days).
+- **Unstable** installs the newest eligible release candidate or final
+  release. Candidates may include experimental features.
+- **main** follows the latest verified build of the current main commit
+  for development. It may contain untested changes.
+- **Manual only** keeps checking. Each installation needs a click in the app.
 
-On older installations, switch
-Preview to Stable and disable external hooks that follow development
-images. The old `preview` tag stays frozen. Before changing versions,
-check the upgrade steps and database compatibility. Do not downgrade
-a migrated database.
+Unstable and main skip the delay and install at the next successful check,
+normally within an hour. All automatic modes respect `UPDATE_WINDOW` and
+`TZ`. Updates that need operator action wait for review. A one-time install
+does not change the mode. Changing modes never installs an older version.
 
-Stable installs releases in the current series after three days by default.
-Superadmins can check the settings in Admin › Settings › Updates.
+Compose defaults to [Meldgrove Updater 0.3.1](https://github.com/meldgrove/updater/releases/tag/v0.3.1).
+On an existing Linux installation, check the backup and pin the running
+image before leaving a moving tag. Update the Compose files and any
+`UPDATER_VERSION` override. Unstable and main require a host that pins
+the verified image digest. If the host lacks that support, refresh the
+[host setup](https://github.com/meldgrove/updater#debian-and-similar-systems)
+on active installations. A saved Preview setting becomes Stable. Disable
+external hooks that track development tags.
 
 A release that operators must act on starts a new series (0.1 → 0.2; from 1.0.0,
 1 → 2). Stable shows it as needing upgrade steps and never installs it on its own:
 take the steps from its release notes, then install it from the update button
 ("Install anyway…"; [deployment.md](deployment.md#upgrades)).
 
-On [Coolify](coolify.md#automatic-updates), the image tag in `IAM_VERSION` decides
-instead of the channel, and the settings say so. A new series then needs a new tag:
-the update button shows it without "Install anyway…".
+On [Coolify](coolify.md#automatic-updates), choose Stable or Manual only.
+The deploy hook follows the image tag in `IAM_VERSION`. Moving to a new
+series requires changing that tag.
 
 ## The update button
 
@@ -55,7 +55,7 @@ automatically, and **Install now**. While it installs, the button shows the prog
 Meldgrove IAM restarts, and the page reloads once the installation has finished (once
 every service is healthy). When an installation fails, the server
 goes back to the version before, and the button says why. Admin › Settings › Updates
-shows the installed version, the channel, and when updates install automatically.
+shows the installed version, the update mode, and when updates install automatically.
 
 The app reaches the updater at `UPDATER_URL` ([configuration.md](configuration.md));
 `compose.yaml` sets it. With `UPDATER_TOKEN` set, the app sends it with each request,
@@ -65,8 +65,8 @@ the app itself; it only leaves connected apps unchanged.
 
 ## When an update installs
 
-A release installs three days after it came out, so that a faulty release can be
-replaced before it reaches the deployment. `UPDATE_COOLDOWN` changes the time: `0`
+Stable waits three days by default. This gives time to replace a faulty
+release before it reaches the deployment. `UPDATE_COOLDOWN` changes the time: `0`
 installs within the hour, `7d` waits a week. Security fixes wait as well; install them
 at once with the update button.
 
@@ -98,7 +98,7 @@ it before you run it. The script installs a systemd unit that waits for the upda
 requests. For each installation it writes the exact version into `IAM_VERSION` in
 `.env` (`0.1` becomes `0.1.3`, for example), pulls the image, and runs
 `docker compose up --wait`, migrations first. When the app does not become healthy, it
-restores `.env` and starts the version before. Only Stable updates automatically.
+restores `.env` and starts the version before.
 `journalctl -u meldgrove-updater-iam` shows each installation.
 
 It installs images, not files: when a release changes `compose.yaml`, its upgrade
@@ -107,7 +107,7 @@ steps say to run `git pull` in `/srv/iam`. 0.3 also starts with the Django
 ([Upgrade from the Django version](deployment.md#upgrade-from-the-django-version)).
 
 **Servers set up before the update button** (updater 0.1) keep following the tag in
-`IAM_VERSION`, and the app says that the channel needs the host setup again. As root
+`IAM_VERSION`, and the app says that the host setup needs a refresh. As root
 in `/srv/iam`, run `git pull`, set `IAM_VERSION` in `.env` to the release that brings
 the update button (or a newer one), then:
 
@@ -116,13 +116,13 @@ docker compose up -d --pull always
 docker compose run --rm -T --pull always updater host-setup > updater-setup.sh && sh updater-setup.sh
 ```
 
-`git pull` brings the `compose.yaml` of the newest release from the branch `stable`
-(with updater 0.2). `docker compose up -d --pull always` starts that release of the
-app, not only the new updater; the last command replaces the host setup.
+`git pull` brings the newest release's `compose.yaml` from `stable`.
+`docker compose up -d --pull always` starts that release of the app and
+the configured updater. The last command replaces the host setup.
 
 ## Protect the update service
 
-The updater’s API installs versions and selects Stable. Without a token, it
+The updater’s API installs versions and sets the update mode. Without a token, it
 takes these requests from anything on the app's Docker network. With `UPDATER_TOKEN`
 in `.env`, `compose.yaml` gives the same value to the app and to the updater
 (`API_TOKEN`): the app sends it with each request, and the updater refuses requests
@@ -164,6 +164,9 @@ Releases can include migrations, so going back to an older release can need the
 backup from before the update.
 
 ## Switch it off
+
+For in-app installs without automation, choose **Manual only**. To disable
+installation from the app altogether, remove the host watcher.
 
 As root in `/srv/iam`, run `sh updater-setup.sh remove`.
 

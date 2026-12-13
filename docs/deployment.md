@@ -140,7 +140,7 @@ least one administrator group and approve each superadmin's subject.
 6. **Admin › Settings:** onboarding lead time, automatic onboarding and
    offboarding, the daily removal limit, who gets task emails, the person
    types other apps may request ([api.md](api.md)), and the update channel
-   ([updates.md](updates.md#channels)).
+   ([updates.md](updates.md#automatic-updates)).
 7. Turn the connections on.
 
 Connections, Admin › Settings and API keys can also be set on the server
@@ -359,7 +359,7 @@ from the `postgres` container) and where to keep `ENCRYPTION_KEY`.
 Releases that need operator action list their steps under "Upgrade steps
 needed" in the release notes ([releases.md](releases.md)); the update button
 shows such a release as needing upgrade steps. Take the steps, then move to
-the new series ([updates.md](updates.md#channels)): in `/srv/iam`, run
+the new series ([updates.md](updates.md#automatic-updates)): in `/srv/iam`, run
 `git pull` (the newest release's `compose.yaml`), then install the release
 with the update button ("Install anyway…"). Without the host setup: change
 `IAM_VERSION` in `.env` and run `docker compose up -d --pull always`.
