@@ -6,11 +6,14 @@ import { q } from "../db/tx";
 import { nativeArtifacts, nativeDeliveries } from "../db/schema";
 import { makePerson, makeUser, useEngineFixtures } from "../test/fixtures";
 import { beginAuthentication, beginEnrollment, register } from "./passkeys";
-import { createProvider } from "./provider";
+import { createProvider, matchesLogoutSession } from "./provider";
 import { seal, open } from "./crypto";
 import { changeIdentity, enrollPerson } from "./enrollment";
 import { browserActive, Store } from "./store";
-import { status } from "./login";
+import { loginServer, status } from "./login";
+import { once } from "node:events";
+import { request } from "node:http";
+import * as directory from "./directory";
 import { watchAccess } from "./notifications";
 import { nativeAccount } from "./directory";
 import { runNative } from "../cli/native";
@@ -45,6 +48,17 @@ describe("passkey issuer", () => {
     const ciphertext = seal("Session:one", { credential: "private" });
     expect(() => open("Session:two", ciphertext)).toThrow();
     expect(open("Session:one", ciphertext)).toEqual({ credential: "private" });
+  });
+  it("does not add an absent client to the session during browser sign-out", () => {
+    const provider = createProvider();
+    const session = new provider.Session();
+    session.accountId = "person";
+    session.ensureClientContainer("current");
+    const sid = session.authorizations!.current!.sid;
+    expect(matchesLogoutSession(session, "current", { sub: "person", sid })).toBe(true);
+    expect(matchesLogoutSession(session, "previous", { sub: "person", sid: "old" })).toBe(false);
+    expect(Object.keys(session.authorizations!)).toEqual(["current"]);
+    expect(matchesLogoutSession(session, "current", { sub: "another", sid })).toBe(false);
   });
   it("only redeems a code once even with two simultaneous token requests", async () => {
     const store = new Store("AuthorizationCode"),
@@ -143,6 +157,40 @@ describe("passkey issuer", () => {
     expect(await q().select().from(nativeArtifacts).where(eq(nativeArtifacts.model, "Session"))).toHaveLength(
       0,
     );
+  });
+  it("distinguishes an unavailable access check from invalid client credentials", async () => {
+    const server = loginServer();
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("Missing test port");
+    const check = (client_secret: string) =>
+      new Promise<number | undefined>((resolve, reject) => {
+        const req = request(
+          {
+            hostname: "127.0.0.1",
+            port: address.port,
+            path: "/native/status",
+            method: "POST",
+            headers: { Host: "login.example.invalid", "Content-Type": "application/json" },
+          },
+          (res) => {
+            res.resume();
+            resolve(res.statusCode);
+          },
+        );
+        req.on("error", reject);
+        req.end(JSON.stringify({ client_id: "iam", client_secret, sub: "person" }));
+      });
+    const read = vi.spyOn(directory, "nativeAccount").mockRejectedValueOnce(new Error("offline"));
+    try {
+      expect(await check("wrong")).toBe(403);
+      expect(await check(config().OIDC_CLIENT_SECRET)).toBe(503);
+      expect(await check(config().OIDC_CLIENT_SECRET)).toBe(200);
+    } finally {
+      read.mockRestore();
+      server.close();
+    }
   });
   it("does not disclose status to an unregistered caller or conflate an empty sid with a personal token", async () => {
     const input = { client_id: "iam", client_secret: config().OIDC_CLIENT_SECRET, sub: randomUUID() };

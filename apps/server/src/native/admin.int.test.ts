@@ -86,6 +86,30 @@ describe("native sign-in administration", () => {
     expect((await cli()).result).toBe(1);
   });
 
+  it("requires a fresh passkey before changing app-switcher trust", async () => {
+    overrideConfigForTests({
+      APP_URL: "https://iam.example.invalid",
+      HUB_ORIGIN: "https://hub.example.invalid",
+    });
+    const { userId } = await bootstrap();
+    const change = (action: string) =>
+      request("POST", "/api/v1/switcher", {
+        user: { id: userId },
+        headers: { origin: config().APP_URL },
+        body: { action },
+      });
+    vi.mocked(session.freshNativeSession).mockResolvedValue(false);
+    const stale = await change("offer");
+    expect(stale.status).toBe(403);
+    expect(stale.body.error.code).toBe("native_reauth");
+    expect(await q().select().from(auditEvents).where(eq(auditEvents.action, "switcher.offer"))).toHaveLength(
+      0,
+    );
+    vi.mocked(session.freshNativeSession).mockResolvedValue(true);
+    expect((await change("offer")).status).toBe(200);
+    expect((await change("disconnect")).status).toBe(200);
+  });
+
   it("bootstraps once, limits the subject to IAM and targets privileged recovery by user ID", async () => {
     const issued = await bootstrap();
     expect((await cli()).result).toBe(1);

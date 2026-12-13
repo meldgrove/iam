@@ -12,6 +12,8 @@ import { authenticate, beginAuthentication, beginEnrollment, creationOptions, re
 import { createProvider } from "./provider";
 import { browserActive, registration, revisions } from "./store";
 
+class InvalidClient extends Error {}
+
 const statusInput = z.strictObject({
   client_id: z.string().min(1).max(128),
   client_secret: z.string().min(1).max(512),
@@ -22,7 +24,7 @@ export async function status(input: unknown) {
   const { client_id, client_secret, sub, sid } = statusInput.parse(input);
   const client = await registration(client_id);
   if (!client || !timingSafeEqual(Buffer.from(digest(client_secret)), Buffer.from(digest(client.secret))))
-    throw new Error("Client authentication failed");
+    throw new InvalidClient("Client authentication failed");
   const account = await nativeAccount(sub, client_id);
   if (!account || (sid && !(await browserActive(sub, client_id, sid)))) return { active: false };
   return {
@@ -93,7 +95,18 @@ export function loginServer(provider = createProvider()) {
     req.headers["x-forwarded-host"] = origin.host;
     req.headers["x-forwarded-proto"] = origin.protocol.slice(0, -1);
     const path = new URL(req.url, origin).pathname;
-    if (path === "/native/status") return json(res, await status(await body(req)));
+    if (path === "/native/status") {
+      const input = await body(req);
+      try {
+        return json(res, await status(input));
+      } catch (error) {
+        if (error instanceof InvalidClient || error instanceof z.ZodError) throw error;
+        // A temporary failure is not a decision to revoke the last known grant.
+        logger.warn("Native access check unavailable");
+        res.statusCode = 503;
+        return json(res, { error: "unavailable" });
+      }
+    }
     if (path === "/") {
       res.writeHead(302, { location: "/enroll" }).end();
       return;

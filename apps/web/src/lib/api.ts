@@ -41,6 +41,11 @@ export function sessionEnded() {
   onUnauthorized?.();
 }
 
+export function verifyPasskey() {
+  const next = window.location.pathname + window.location.search;
+  window.location.assign("/oidc/authenticate/?reauth=1&next=" + encodeURIComponent(next));
+}
+
 /** Reads an answer of the API: its JSON (null when unreadable), or an ApiError for an error status. */
 export async function parseResponse<T>(response: Response): Promise<T> {
   if (response.status === 204) return undefined as T;
@@ -55,8 +60,7 @@ export async function parseResponse<T>(response: Response): Promise<T> {
     const body = data as Partial<ErrorBody> | null;
     if (response.status === 401) sessionEnded();
     if (response.status === 403 && body?.error?.code === "native_reauth") {
-      const next = window.location.pathname + window.location.search;
-      window.location.assign("/oidc/authenticate/?reauth=1&next=" + encodeURIComponent(next));
+      verifyPasskey();
     }
     throw new ApiError(
       response.status,

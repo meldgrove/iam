@@ -47,7 +47,7 @@ export const authenticate: MiddlewareHandler<AppEnv> = async (c, next) => {
     config().IAM_NATIVE &&
     c.get("user") &&
     !SAFE_METHODS.has(c.req.method) &&
-    /^\/api\/v1\/(users|api-keys|identity-requests|connections|settings|teams|profiles|people|admin\/updates)(?:\/|$)/.test(
+    /^\/api\/v1\/(users|api-keys|identity-requests|connections|settings|teams|profiles|people|switcher|admin\/updates)(?:\/|$)/.test(
       c.req.path,
     ) &&
     !(await freshNativeSession(c))

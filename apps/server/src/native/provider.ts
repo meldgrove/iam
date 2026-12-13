@@ -1,4 +1,4 @@
-import { Provider } from "oidc-provider";
+import { Provider, type Session } from "oidc-provider";
 import { config } from "../config";
 import { logger } from "../logger";
 import { derive, signingKeys } from "./crypto";
@@ -6,6 +6,16 @@ import { nativeAccount } from "./directory";
 import { retrySignOut, watchAccess } from "./notifications";
 import { logoutPage, notice } from "./page";
 import { registration, Store } from "./store";
+
+// sidFor() can add an empty authorization for a missing client. At sign-out
+// the provider would send that client a subject-wide event without a sid.
+export function matchesLogoutSession(
+  session: Session | undefined,
+  client: string,
+  hint: { sub?: unknown; sid?: unknown },
+) {
+  return !!hint.sid && hint.sub === session?.accountId && hint.sid === session?.authorizations?.[client]?.sid;
+}
 
 export function createProvider() {
   const settings = config();
@@ -58,9 +68,7 @@ export function createProvider() {
           const confirmed =
             !!hint &&
             !!client &&
-            !!hint.sid &&
-            hint.sub === ctx.oidc.session?.accountId &&
-            hint.sid === ctx.oidc.session?.sidFor(client.clientId) &&
+            matchesLogoutSession(ctx.oidc.session, client.clientId, hint) &&
             ctx.method === "POST" &&
             ctx.get("origin") === new URL(client.redirectUris![0]!).origin;
           const redirect = ctx.oidc.params?.post_logout_redirect_uri;
