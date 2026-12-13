@@ -60,6 +60,20 @@ describe("passkey issuer", () => {
     expect(Object.keys(session.authorizations!)).toEqual(["current"]);
     expect(matchesLogoutSession(session, "current", { sub: "another", sid })).toBe(false);
   });
+  it("keeps an interrupted first authorization out of the browser logout recipients", async () => {
+    const person = await makePerson({ status: "active", workEmail: "person@example.invalid" });
+    const { sub } = await enrollPerson(person.id, await makeUser("admin"), false);
+    const provider = createProvider();
+    const session = new provider.Session();
+    session.loginAccount({ accountId: sub });
+    session.ensureClientContainer("current");
+    const sid = session.sidFor("current");
+    // oidc-provider looks up the grant before redirecting for consent.
+    expect(session.grantIdFor("unfinished")).toBeUndefined();
+    await session.save(3600);
+    const restored = await provider.Session.find(session.jti);
+    expect(restored?.authorizations).toEqual({ current: { sid } });
+  });
   it("only redeems a code once even with two simultaneous token requests", async () => {
     const store = new Store("AuthorizationCode"),
       token = secret();

@@ -100,6 +100,13 @@ export class Store implements Adapter {
       if (!revision || (await nativeAccount(sub))?.revision !== revision) return;
       revisions.getStore()?.set(sub, revision);
     }
+    // Looking up a grant before consent can leave an empty client entry.
+    // On browser logout oidc-provider would send it an account-wide event.
+    if (this.model === "Session" && payload.authorizations) {
+      for (const [client, authorization] of Object.entries(payload.authorizations)) {
+        if (Object.keys(authorization).length === 0) delete payload.authorizations[client];
+      }
+    }
     if (row.consumed_at) payload.consumed = Math.floor(row.consumed_at.getTime() / 1000);
     return payload;
   }
