@@ -83,7 +83,16 @@ export function passkeyPage(res: ServerResponse, mode: "login" | "enroll" | "add
      if(form.elements.code){form.elements.code.value="";return await create(options);}
      const publicKey=PublicKeyCredential.parseRequestOptionsFromJSON(options);
      const credential=await navigator.credentials.get({publicKey});
-     const result=await post(location.pathname+"/verify",credential.toJSON());
+     // Encode the assertion bytes directly. A passkey extension can supply its own toJSON().
+     const encode=buffer=>btoa(String.fromCharCode(...new Uint8Array(buffer)))
+       .replaceAll("+","-").replaceAll("/","_").replace(/=+$/,"");
+     const {authenticatorData,clientDataJSON,signature,userHandle}=credential.response;
+     const result=await post(location.pathname+"/verify",{
+       id:credential.id, rawId:encode(credential.rawId), type:credential.type,
+       clientExtensionResults:credential.getClientExtensionResults(),
+       response:{authenticatorData:encode(authenticatorData),clientDataJSON:encode(clientDataJSON),
+         signature:encode(signature),userHandle:userHandle && encode(userHandle)}
+     });
      if(result.url)location.assign(result.url);
      else await create(result);
    }catch{
