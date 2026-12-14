@@ -27,7 +27,7 @@ them should have, and the onboarding and offboarding that follow from it.
 - **Read-only mode** (`READ_ONLY=1`) for trying the app with real data: it
   reads every connected app but changes nothing in them and sends no email,
   and each job reports what it would have changed.
-- **Sign-in** with [IAM passkeys](docs/native-login.md) on a fresh installation
+- **Sign-in** with [IAM passkeys](docs/native-login.md)
   or an [external OpenID Connect provider](docs/authentication.md) such as Keycloak.
   Choose roles from provider groups or explicit local assignments.
 

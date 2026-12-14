@@ -1,13 +1,13 @@
 # Passkeys and apps
 
-Use this page for a new installation with `IAM_NATIVE=1`. The login process
+Use this page after enabling `IAM_NATIVE=1`. The login process
 uses a stable address such as `https://login.example.invalid`. The
 administration interface runs at a different address. Keep the login hostname
 when moving servers. A changed hostname can require new passkeys.
 
 Installations with direct external OpenID Connect keep their existing
-[sign-in setup](authentication.md). There is no second sign-in method or
-automatic conversion of existing users. Keycloak account provisioning in
+[sign-in setup](authentication.md). A [single independent superadmin](native-login.md#transfer-one-independent-superadmin)
+can switch through a reviewed transfer. There is no automatic conversion. Keycloak account provisioning in
 **Connections** is separate from authentication.
 
 ## First superadmin
