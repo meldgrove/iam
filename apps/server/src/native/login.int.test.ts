@@ -153,6 +153,14 @@ describe("passkey issuer", () => {
       lookup.mockRestore();
     }
   });
+  it("offers ES256 first and avoids runtime-dependent algorithms for new passkeys", async () => {
+    const person = await makePerson({ status: "active", workEmail: "person@example.invalid" });
+    const { code } = await enrollPerson(person.id, await makeUser("admin"), false);
+    const { options } = await beginEnrollment(code);
+    expect(options).toMatchObject({
+      pubKeyCredParams: [{ alg: -7 }, { alg: -8 }, { alg: -257 }, { alg: -35 }],
+    });
+  });
   it("makes codes and registration challenges single-use and separate from sign-in", async () => {
     const person = await makePerson({ status: "active", workEmail: "person@example.invalid" });
     const { code } = await enrollPerson(person.id, await makeUser("admin"), false);
