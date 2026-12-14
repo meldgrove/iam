@@ -33,17 +33,13 @@ describe("the hash of sonner's injected styles", () => {
 describe("the style policy of the web app", () => {
   afterEach(() => resetConfigForTests());
 
-  it("allows the favicon's dark-mode rule only on the SVG", async () => {
+  it("serves the SVG favicon without inline styles", async () => {
     overrideConfigForTests({ WEB_DIST_DIR: path.resolve(import.meta.dirname, "../../../web/public") });
     const app = createApp();
     const icon = await app.request("/favicon.svg");
     expect(icon.status).toBe(200);
-    const style = (await icon.text()).match(/<style>([^<]+)<\/style>/)?.[1];
-    if (!style) throw new Error("Missing favicon stylesheet");
-    const hash = `'sha256-${createHash("sha256").update(style).digest("base64")}'`;
-    expect(icon.headers.get("content-security-policy")).toContain(hash);
-    const other = await app.request("/");
-    expect(other.headers.get("content-security-policy")).not.toContain(hash);
+    expect(icon.headers.get("content-type")).toContain("image/svg+xml");
+    expect(await icon.text()).not.toMatch(/<style\b|\sstyle=/i);
   });
 
   it("uses a fresh nonce for each page and allows it in the policy", async () => {
