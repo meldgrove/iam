@@ -37,8 +37,8 @@ describe("app frame", () => {
   it("shows no version and no account link in the frame", async () => {
     stubApi({ "GET /me": { body: admin } });
     renderPage(<AppLayout />);
-    const home = await screen.findByRole("link", { name: /^Example/ });
-    expect(home).toHaveTextContent("Meldgrove IAM");
+    const home = await screen.findByRole("link", { name: "IAM" });
+    expect(home).toHaveTextContent(/^IAM$/);
     expect(home).not.toHaveTextContent("0.3.0");
     expect(screen.queryByText(/0\.3\.0/)).not.toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "My account" })).not.toBeInTheDocument();
