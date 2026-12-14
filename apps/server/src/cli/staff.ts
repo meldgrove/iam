@@ -172,7 +172,7 @@ export function runStaff(args: string[], io: Io) {
         };
       if (Boolean(current?.policy.native) !== config().IAM_NATIVE || (config().IAM_NATIVE && !current))
         throw refused(
-          "Sign-in mode changes require a separate installation. Use native bootstrap for a new passkey installation.",
+          "Staff mapping cannot switch sign-in modes. See native plan for a sole independent superadmin or native bootstrap for a new installation.",
         );
       const byId = new Map(people.map((person) => [person.id, person]));
       let next;

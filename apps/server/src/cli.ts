@@ -51,6 +51,9 @@ const HELP = `Meldgrove IAM operator commands. On a server: docker compose run -
   tokens list [--json]                       the API keys (never a key)
   tokens revoke <id>                         revoke an API key
   native bootstrap                           first superadmin (JSON email on stdin), prints enrollment code
+  native plan                                preview transfer of one independent local superadmin
+  native apply --review HASH                 switch that user to IAM-only passkeys, print enrollment code
+  native rollback --revision UUID            restore the prior external sign-in with its settings
   native recover --id <userId>               verify a privileged app user, replace access with a code
   staff status                               show app user IDs and link state
   staff plan                                 review provider and user mappings on stdin

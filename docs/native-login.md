@@ -1,12 +1,11 @@
 # Install IAM with passkeys
 
-For a **new installation**, IAM can serve as the only OpenID Connect
-issuer. The same image runs a login process and the administration app
-on separate hosts. Both share one PostgreSQL database. The login process
+IAM can serve as the only OpenID Connect issuer. The same image runs a login process and the administration app
+on separate HTTPS origins. Both share one PostgreSQL database. The login process
 uses `oidc-provider` for OpenID Connect and SimpleWebAuthn for passkeys.
 
-[Direct external sign-in](authentication.md) remains the default. Keep
-that configuration on existing installations. There is no provider
+[Direct external sign-in](authentication.md) remains the default. Existing installations
+with one independent local superadmin can [transfer that user](#transfer-one-independent-superadmin). There is no provider
 fallback, email linking or automatic migration. Keycloak and other account
 provisioning connections are separate from sign-in.
 
@@ -69,6 +68,51 @@ provisioning connections are separate from sign-in.
 6. [Bootstrap the first superadmin](native-admin.md#first-superadmin).
    Then register the other apps and approve people. An external mailbox
    or existing provider account is unnecessary for enrollment.
+
+## Transfer one independent superadmin
+
+Only for an installation with exactly one app user, an active local superadmin
+with a reviewed external identity and no linked person. The app can already
+manage people and connected accounts. No other native identities or clients
+are allowed. The same app user keeps the same ID and gets a protected passkey
+identity for IAM alone. The transfer never matches email or changes provisioning.
+
+1. Verify the administrator independently and check `cli staff status`. Keep
+   the external client, previous private settings and keys. Test a database
+   restore in isolation. Keep server operator access throughout the switch.
+2. In a maintenance window, pause automatic deployments and stop web and
+   worker processes. Use steps 2–5 above with the existing database and
+   application keys. Replace the old client secret with the generated one.
+   Skip bootstrap. Sign-in stays locked while settings and mapping differ.
+3. In a private terminal without output logging, review the user ID, email,
+   source and destination against the verified account. Apply only the
+   matching review hash. The transfer ends sessions. Record the returned
+   revision for rollback and deliver the ten-minute code privately.
+
+   ```sh
+   docker compose exec -T web cli native plan
+   docker compose exec -T web cli native apply --review HASH
+   ```
+
+4. Open `/enroll` on the login host and create a passkey. Verify the original
+   superadmin in IAM, enroll a spare at `/add`, and check the existing
+   connections. If interrupted, use [operator recovery](native-admin.md#revoke-or-recover).
+   Resume automatic deployments after verification.
+
+**Rollback during the switch.** Before adding any app user, native identity
+or client, or changing the staff mapping, stop the login, web and worker
+processes. Stop login while the native profile is still enabled. Restore the
+external settings, start web with the same image, then run:
+
+```sh
+docker compose exec -T web cli native rollback --revision UUID
+```
+
+Use the **active transfer revision**. The command checks the previous issuer,
+client and assignment, revokes the transfer's passkeys and code, ends sessions
+and restores the external link as a fresh revision. Verify external sign-in
+and restart the worker. Before apply, restoring settings alone suffices.
+A later transfer issues a new subject and requires fresh enrollment.
 
 ## Client requirements
 
