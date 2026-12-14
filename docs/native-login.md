@@ -95,8 +95,8 @@ identity for IAM alone. The transfer never matches email or changes provisioning
    ```
 
 4. Open `/enroll` on the login host and create a passkey. Verify the original
-   superadmin in IAM, enroll a spare at `/add`, and check the existing
-   connections. If interrupted, use [operator recovery](native-admin.md#revoke-or-recover).
+   superadmin in IAM, [add a spare passkey](native-admin.md#your-display-name-and-passkeys)
+   and check the existing connections. If interrupted, use [operator recovery](native-admin.md#revoke-or-recover).
    Resume automatic deployments after verification.
 
 **Rollback during the switch.** Before adding any app user, native identity

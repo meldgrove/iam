@@ -30,8 +30,31 @@ The email identifies the account. No mailbox access is required.
 
 Hand the code directly to the verified person or use an independent channel.
 Open `https://login.example.invalid/enroll`, enter the code and create a
-passkey. Then sign in from IAM. To add a spare passkey, open
-`https://login.example.invalid/add` and verify an existing passkey.
+passkey. Then sign in from IAM and add a spare passkey.
+
+## Your display name and passkeys
+
+In IAM or Hub, open **My settings → Account → Edit name and passkeys**.
+You can also open `https://login.example.invalid/account` on your login
+host after signing in to any connected app in the same browser. You
+don't need a role in the IAM administration app.
+
+- Edit **Display name** and choose **Save**. Apps that receive your name
+  get the new one at your next sign-in. The name in **People**, work
+  email and access stay unchanged.
+- Choose **Add a passkey**, verify an existing passkey, then choose
+  where to save the new one. You can have up to ten. If you started
+  in IAM, saving the passkey takes you back to **My settings** in the
+  same tab. You can also choose **Back to IAM settings** at any time.
+  The direct link `/add` still works with an existing passkey and
+  returns you to settings if you're signed in to IAM.
+- Open **Edit passkey** to give a key a name or remove it. Removal
+  requires another working passkey. It stops future sign-ins with that
+  key. It leaves the copy in your passkey manager and existing sessions
+  in place.
+
+If you lose all your keys or need to end sessions on a lost device,
+ask an administrator for [recovery](#revoke-or-recover).
 
 ## Approve a person
 

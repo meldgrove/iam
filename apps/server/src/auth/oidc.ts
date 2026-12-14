@@ -319,10 +319,10 @@ export async function providerLogoutUrl(idToken: string): Promise<string> {
   return url.href.length <= MAX_REDIRECT_LENGTH ? url.href : postLogout;
 }
 
-/** Where people manage their own sign-in (Keycloak's account console). */
+/** Account settings live on the origin that owns the credentials. */
 export function accountUrl(): string {
   const settings = config();
-  if (settings.IAM_NATIVE) return settings.oidcIssuer + "/add";
+  if (settings.IAM_NATIVE) return settings.oidcIssuer + "/account?from=iam";
   return settings.oidcProviderKind === "keycloak" && settings.oidcIssuer
     ? `${settings.oidcIssuer}/account/`
     : "";

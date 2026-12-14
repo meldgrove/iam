@@ -3,19 +3,21 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { eq } from "drizzle-orm";
 import { config, overrideConfigForTests, resetConfigForTests } from "../config";
 import { q } from "../db/tx";
-import { nativeArtifacts, nativeCredentials, nativeDeliveries } from "../db/schema";
-import { makePerson, makeUser, useEngineFixtures } from "../test/fixtures";
-import { authenticate, beginAuthentication, beginEnrollment, register } from "./passkeys";
+import { auditEvents, nativeArtifacts, nativeCredentials, nativeDeliveries, people } from "../db/schema";
+import { makePerson, makeTeam, makeUser, useEngineFixtures } from "../test/fixtures";
+import { authenticate, beginAuthentication, beginEnrollment, creationOptions, register } from "./passkeys";
 import { createProvider, matchesLogoutSession } from "./provider";
 import { seal, open } from "./crypto";
 import { changeIdentity, enrollPerson } from "./enrollment";
-import { browserActive, Store } from "./store";
+import { browserActive, revisions, Store } from "./store";
+import { accountSettings, beginChange, finishChange, saveChange } from "./account";
+import { saveClient } from "./clients";
 import { loginServer, status } from "./login";
 import { once } from "node:events";
 import { request } from "node:http";
 import * as directory from "./directory";
 import { watchAccess } from "./notifications";
-import { nativeAccount } from "./directory";
+import { digest, nativeAccount } from "./directory";
 import { runNative } from "../cli/native";
 
 const secret = () => randomBytes(32).toString("base64url");
@@ -40,6 +42,131 @@ describe("passkey issuer", () => {
     });
   });
   afterEach(resetConfigForTests);
+  it("uses the chosen name only for profile claims and leaves managed people and access alone", async () => {
+    const actor = await makeUser("superadmin");
+    const team = await makeTeam([]);
+    const person = await makePerson({ status: "active", teamId: team.id });
+    const { sub } = await enrollPerson(person.id, actor, false);
+    const client = {
+      name: "Test",
+      redirectUri: "https://app.example.invalid/callback",
+      logoutUri: "https://app.example.invalid/logout",
+      backchannelUri: null,
+      rules: [{ source: "team" as const, id: team.id, groups: [] }],
+    };
+    const profile = await saveClient(actor, { ...client, scopes: ["openid", "profile"] });
+    const minimal = await saveClient(actor, { ...client, scopes: ["openid"] });
+    expect(await nativeAccount(sub, "iam")).toBeNull();
+    const before = await nativeAccount(sub, profile.id);
+    const id = secret();
+    await q().insert(nativeCredentials).values({ id, sub, data: {} });
+    const provider = createProvider();
+    const session = new provider.Session();
+    session.loginAccount({ accountId: sub });
+    await session.save(3600);
+    const settings = await revisions.run(new Map(), async () =>
+      accountSettings((await provider.Session.find(session.jti))!),
+    );
+    expect(settings?.account.name).toBe("Ada Lovelace");
+    await saveChange(settings!.account, { action: "name", name: "A. Example" }, id);
+    expect(await nativeAccount(sub, profile.id)).toEqual({ ...before, name: "A. Example" });
+    expect(await nativeAccount(sub, minimal.id)).toMatchObject({ name: "", email: "" });
+    expect(await nativeAccount(sub, "iam")).toBeNull();
+    expect(await q().select().from(people)).toEqual([person]);
+    const audit = await q().select().from(auditEvents).where(eq(auditEvents.action, "native.name_changed"));
+    expect(audit).toHaveLength(1);
+    expect(JSON.stringify(audit)).not.toContain("A. Example");
+    await changeIdentity(sub, actor, "recover");
+    expect(await provider.Session.find(session.jti)).toBeUndefined();
+    await expect(saveChange(settings!.account, { action: "name", name: "Stale" }, id)).rejects.toThrow(
+      "changed",
+    );
+  });
+  it("binds changes to the signed-in session, subject and exact operation", async () => {
+    const actor = await makeUser("admin");
+    const person = await makePerson({ status: "active" });
+    const { sub } = await enrollPerson(person.id, actor, false);
+    const id = secret(),
+      other = secret(),
+      binding = secret();
+    await q()
+      .insert(nativeCredentials)
+      .values([
+        { id, sub, data: {} },
+        { id: other, sub: randomUUID(), data: {} },
+      ]);
+    const settings = {
+      account: (await nativeAccount(sub))!,
+      binding,
+      keys: [{ id, label: null, lastUsedAt: null, createdAt: new Date() }],
+    };
+    const input = { binding, change: { action: "name", name: "Test" } };
+    for (const change of [
+      { action: "name", name: " " },
+      { action: "name", name: "A\nB" },
+      { action: "name", name: "a".repeat(201) },
+      { ...input.change, role: "admin" },
+      { action: "remove", key: digest(id) },
+    ])
+      await expect(beginChange(settings, { binding, change })).rejects.toThrow();
+    await expect(beginChange(settings, { ...input, binding: secret() })).rejects.toThrow();
+    const { token, options } = await beginChange(settings, input);
+    expect(options).toMatchObject({ allowCredentials: [{ id }], userVerification: "required" });
+    const credential = {
+      id: other,
+      rawId: other,
+      type: "public-key",
+      clientExtensionResults: {},
+      response: { clientDataJSON: secret(), authenticatorData: secret(), signature: secret() },
+    };
+    await expect(finishChange(settings, token, { ...input, credential })).rejects.toMatchObject({
+      name: "PasskeyHandleMismatch",
+    });
+    const challenge = await beginChange(settings, input);
+    await expect(
+      finishChange(settings, challenge.token, { binding, change: { action: "add" }, credential }),
+    ).rejects.toThrow("another request");
+    await expect(finishChange(settings, challenge.token, { ...input, credential })).rejects.toThrow(
+      "expired",
+    );
+  });
+  it("removes only a different key on the same account and preserves a working key under concurrent removals", async () => {
+    const person = await makePerson({ status: "active" });
+    const { sub } = await enrollPerson(person.id, await makeUser("admin"), false);
+    const owner = (await nativeAccount(sub))!;
+    const a = secret(),
+      b = secret(),
+      foreign = secret();
+    await q()
+      .insert(nativeCredentials)
+      .values([
+        { id: a, sub, data: {} },
+        { id: b, sub, data: {} },
+        { id: foreign, sub: randomUUID(), data: {} },
+      ]);
+    const remove = (target: string, verified: string) =>
+      saveChange(owner, { action: "remove", key: digest(target) }, verified);
+    await expect(remove(a, a)).rejects.toThrow();
+    await expect(remove(foreign, a)).rejects.toThrow();
+    await expect(remove(a, foreign)).rejects.toThrow();
+    await expect(
+      saveChange(owner, { action: "rename", key: digest(foreign), label: "Other" }, a),
+    ).rejects.toThrow();
+    const results = await Promise.allSettled([remove(a, b), remove(b, a)]);
+    expect(results.filter((x) => x.status === "fulfilled")).toHaveLength(1);
+    const keys = await q().select().from(nativeCredentials).where(eq(nativeCredentials.sub, sub));
+    expect(keys).toHaveLength(1);
+    const remaining = keys[0]!.id;
+    await expect(remove(remaining, remaining)).rejects.toThrow();
+    await expect(creationOptions(owner, remaining === a ? b : a)).rejects.toThrow("removed");
+    const audit = await q()
+      .select()
+      .from(auditEvents)
+      .where(eq(auditEvents.action, "native.passkey_removed"));
+    expect(audit).toHaveLength(1);
+    expect(JSON.stringify(audit)).not.toContain(remaining);
+  });
+
   it("survives a restart without publishing a private signing key or allowing an unknown client", async () => {
     const metadata = await createProvider().Client.find("iam");
     expect(metadata?.redirectUris).toEqual(["https://iam.example.invalid/oidc/callback/"]);

@@ -14,6 +14,17 @@ afterEach(() => {
 const ACCOUNT_URL = "https://sso.example.invalid/realms/example/account/";
 
 describe("my settings", () => {
+  it("offers native display name and passkey settings without password instructions", async () => {
+    const accountUrl = "https://login.example.invalid/account?from=iam";
+    stubApi({ "GET /me": { body: { ...me("viewer"), nativeSignIn: true, accountUrl } } });
+    renderPage(<PreferencesPage />);
+    const link = await screen.findByRole("link", { name: "Edit name and passkeys" });
+    expect(link).toHaveAttribute("href", accountUrl);
+    expect(link).not.toHaveAttribute("target");
+    expect(screen.getByText(/existing passkey/)).toBeVisible();
+    expect(screen.queryByText(/password/i)).not.toBeInTheDocument();
+  });
+
   it("links to the sign-in provider's account page", async () => {
     stubApi({
       "GET /me": { body: { ...me("viewer"), accountUrl: ACCOUNT_URL } },
