@@ -7,6 +7,7 @@ import {
   type AuthenticationResponseJSON,
   type RegistrationResponseJSON,
 } from "@simplewebauthn/server";
+import { COSEALG } from "@simplewebauthn/server/helpers";
 import { eq } from "drizzle-orm";
 import { config } from "../config";
 import { getPool } from "../db/client";
@@ -16,6 +17,10 @@ import { record } from "../engine/audit";
 import { consumeEnrollment, digest, nativeAccount, type NativeAccount } from "./directory";
 import { open, seal } from "./crypto";
 import { revisions } from "./store";
+
+// Some passkey managers can create an ML-DSA key but fail to sign with it.
+// Keep registration independent of the runtime's algorithm preferences.
+const supportedAlgorithmIDs = [COSEALG.ES256, COSEALG.EdDSA, COSEALG.RS256, COSEALG.ES384];
 
 const rp = () => new URL(config().oidcIssuer).hostname;
 type Proof = Pick<NativeAccount, "sub" | "revision">;
@@ -81,6 +86,7 @@ export async function creationOptions({ sub, email, name, revision }: NativeAcco
   if (ids.length >= 10) throw new Error("Too many passkeys");
   const options = await generateRegistrationOptions({
     rpName: config().NATIVE_BRAND,
+    supportedAlgorithmIDs,
     rpID: rp(),
     userName: email,
     userDisplayName: name || email,
@@ -110,7 +116,7 @@ export async function register(token: string, response: RegistrationResponseJSON
   const state = await take("/enroll", token);
   const proof = state.proof;
   if (!proof) throw new Error("Missing enrollment proof");
-  const result = await verifyRegistrationResponse({ ...checks(state), response });
+  const result = await verifyRegistrationResponse({ ...checks(state), response, supportedAlgorithmIDs });
   if (!result.verified || !result.registrationInfo.userVerified)
     throw new Error("Passkey registration failed");
   const { id, publicKey, counter } = result.registrationInfo.credential;
