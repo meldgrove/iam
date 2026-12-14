@@ -15,12 +15,13 @@ function localOrigin(name) {
 }
 const login = localOrigin("OIDC_ISSUER");
 const iam = localOrigin("APP_URL");
-const clients = ["hub", "crm", "helpdesk", "event", "backups"].map((name) => ({
+const accountOnly = process.argv.includes("--account");
+const clients = (accountOnly ? [] : ["hub", "crm", "helpdesk", "event", "backups"]).map((name) => ({
   name,
   origin: localOrigin(name.toUpperCase() + "_URL"),
 }));
 const allowed = new Set([iam, login, ...clients.map((c) => c.origin)]);
-assert.equal(allowed.size, 7);
+assert.equal(allowed.size, 2 + clients.length);
 const code = readFileSync(0, "utf8").trim();
 assert.ok(/^[A-Za-z0-9_-]{32}$/.test(code));
 const browser = await chromium.launch({ executablePath: process.env.CHROME || undefined });
@@ -70,7 +71,60 @@ async function device(credential) {
   await page.waitForURL(iam + "/api/v1/me");
   const { credentials } = await cdp.send("WebAuthn.getCredentials", { authenticatorId });
   assert.equal(credentials.length, 1);
-  return { page, credential: credentials[0] };
+  return { page, credential: credentials[0], cdp, authenticatorId };
+}
+
+async function checkAccount({ page, cdp, authenticatorId }) {
+  await page.goto(iam + "/preferences");
+  const link = page.getByRole("link", { name: "Edit name and passkeys" });
+  const accountUrl = await link.getAttribute("href");
+  assert.equal(accountUrl, login + "/account");
+  const anonymous = await browser.newContext({ ignoreHTTPSErrors: true });
+  const signedOut = await anonymous.request.get(accountUrl);
+  assert.equal(signedOut.headers()["cache-control"], "no-store");
+  assert.doesNotMatch(await signedOut.text(), /<input/);
+  await anonymous.close();
+  const german = await page.request.get(accountUrl, { headers: { "Accept-Language": "de" } });
+  assert.match(await german.text(), /Anzeigename/);
+  await page.goto(accountUrl);
+  const name = page.getByLabel("Display name");
+  await name.fill("Test Member");
+  const submit = async (button) => {
+    await Promise.all([page.waitForEvent("load"), button.click()]);
+  };
+  await submit(page.getByRole("button", { name: "Save" }));
+  assert.equal(await page.getByRole("status").innerText(), "Changes saved.");
+  assert.equal(await name.inputValue(), "Test Member");
+  assert.equal((await (await page.request.get(iam + "/api/v1/me")).json()).name, "Test Member");
+  assert.equal(await page.locator("button.remove").count(), 0);
+
+  // Simulate choosing a second device after the first has verified the addition.
+  await page.route(
+    login + "/account/verify",
+    async (route) => {
+      await cdp.send("WebAuthn.clearCredentials", { authenticatorId });
+      await route.continue();
+    },
+    { times: 1 },
+  );
+  await submit(page.getByRole("button", { name: "Add a passkey" }));
+  const keys = page.getByRole("listitem");
+  assert.equal(await keys.count(), 2);
+  await keys.last().locator("summary").click();
+  await keys.last().getByLabel("Passkey name").fill("Spare key");
+  await submit(keys.last().getByRole("button", { name: "Save" }));
+  await keys.first().locator("summary").click();
+  page.once("dialog", (dialog) => dialog.accept());
+  await submit(keys.first().getByRole("button", { name: "Remove passkey" }));
+  assert.equal(await keys.count(), 1);
+  assert.equal(await keys.locator("strong").textContent(), "Spare key");
+  assert.equal(await page.locator("button.remove").count(), 0);
+  const { credentials } = await cdp.send("WebAuthn.getCredentials", { authenticatorId });
+  const second = await device(credentials[0]);
+  const me = await second.page.request.get(iam + "/api/v1/me");
+  assert.equal(me.status(), 200);
+  assert.equal((await me.json()).name, "Test Member");
+  console.log("Verified display name, second passkey, rename and removal.");
 }
 
 async function signIn(page) {
@@ -133,7 +187,7 @@ async function signOut(page, { name, origin }) {
   );
   await page.waitForURL(post_logout_redirect_uri);
 }
-try {
+async function checkApps() {
   const first = await device();
   await signIn(first.page);
   await check(first.page, 200);
@@ -156,6 +210,11 @@ try {
     console.log("Verified browser-specific sign-out from", app.name);
   }
   console.log("Passkey enrollment, code replay refusal, six-app SSO and browser-specific logout passed.");
+}
+
+try {
+  if (accountOnly) await checkAccount(await device());
+  else await checkApps();
 } finally {
   await browser.close();
 }

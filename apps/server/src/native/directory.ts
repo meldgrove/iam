@@ -91,7 +91,7 @@ export async function nativeAccount(sub: string, clientId?: string): Promise<Nat
     if (person?.status !== "active" || !person.workEmail || (staff && staff.user.personId !== person.id))
       return null;
     email = person.workEmail;
-    name = fullName(person);
+    name = identity.displayName ?? fullName(person);
   }
   const account: NativeAccount = {
     protected: identity.privileged,

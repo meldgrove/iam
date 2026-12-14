@@ -5,6 +5,8 @@ import { z } from "zod";
 import { config } from "../config";
 import { getPool } from "../db/client";
 import { logger } from "../logger";
+import { accountSettings, beginChange, finishChange } from "./account";
+import { accountPage } from "./account-page";
 import { digest, nativeAccount } from "./directory";
 import { startNotifications } from "./notifications";
 import { notice, passkeyPage } from "./page";
@@ -111,7 +113,7 @@ export function loginServer(provider = createProvider()) {
       res.writeHead(302, { location: "/enroll" }).end();
       return;
     }
-    const match = /^\/(enroll|add|interaction\/([A-Za-z0-9_-]+))(?:\/(options|verify))?$/.exec(path);
+    const match = /^\/(account|enroll|add|interaction\/([A-Za-z0-9_-]+))(?:\/(options|verify))?$/.exec(path);
     if (!match) return oidc(req, res);
     const [, base, uid, action] = match;
     const de = /^de\b/i.test(req.headers["accept-language"] ?? "");
@@ -147,6 +149,11 @@ export function loginServer(provider = createProvider()) {
       );
     }
     if (!action && req.method === "GET") {
+      if (base === "account") {
+        const session = await provider.Session.get(provider.createContext(req, res));
+        res.end(accountPage(res, await accountSettings(session), de));
+        return;
+      }
       res.end(passkeyPage(res, uid ? "login" : base === "add" ? "add" : "enroll", de, client?.name));
       return;
     }
@@ -156,7 +163,13 @@ export function loginServer(provider = createProvider()) {
     }
     if (req.headers.origin !== origin.origin || !action) throw new Error("Wrong origin");
     const input = await body(req);
+    const settings =
+      base === "account"
+        ? await accountSettings(await provider.Session.get(provider.createContext(req, res)))
+        : null;
+    if (base === "account" && !settings) throw new Error("Sign in first");
     if (action === "options") {
+      if (settings) return challenge(res, await beginChange(settings, input));
       const options =
         base === "enroll"
           ? await beginEnrollment(z.object({ code: z.string().min(1).max(128) }).parse(input).code)
@@ -168,12 +181,18 @@ export function loginServer(provider = createProvider()) {
       .find((x) => x.startsWith(cookie() + "="))
       ?.split("=")[1];
     if (!token) throw new Error("Missing ceremony");
+    if (settings) {
+      const registration = await finishChange(settings, token, input);
+      if (registration) return challenge(res, registration);
+      return json(res, { ok: true });
+    }
     if (base === "enroll") {
       await register(token, input as RegistrationResponseJSON);
       return json(res, { ok: true });
     }
-    const account = await authenticate("/" + base, token, input as AuthenticationResponseJSON);
-    if (base === "add") return challenge(res, await creationOptions(account));
+    const credential = input as AuthenticationResponseJSON;
+    const account = await authenticate("/" + base, token, credential);
+    if (base === "add") return challenge(res, await creationOptions(account, credential.id));
     if (!client || !(await nativeAccount(account.sub, client.id))) throw new Error("Access denied");
     const url = await provider.interactionResult(
       req,

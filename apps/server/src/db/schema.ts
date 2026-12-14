@@ -990,6 +990,8 @@ export const nativeIdentities = pgTable(
   "native_identity",
   {
     sub: text("sub").primaryKey(),
+    /** Optional sign-in name for a managed person. The directory keeps its own name. */
+    displayName: varchar("display_name", { length: 200 }),
     personId: ref("person_id")
       .unique()
       .references(() => people.id, { onDelete: "restrict" }),
@@ -1018,6 +1020,8 @@ export const nativeCredentials = pgTable(
   {
     id: text("id").primaryKey(),
     sub: text("sub").notNull(),
+    label: varchar("label", { length: 80 }),
+    lastUsedAt: stamp("last_used_at"),
     data: jsonb("data").notNull(),
     createdAt: stamp("created_at").notNull().defaultNow(),
   },

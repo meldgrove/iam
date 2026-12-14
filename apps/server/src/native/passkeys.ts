@@ -23,7 +23,8 @@ import { revisions } from "./store";
 const supportedAlgorithmIDs = [COSEALG.ES256, COSEALG.EdDSA, COSEALG.RS256, COSEALG.ES384];
 
 const rp = () => new URL(config().oidcIssuer).hostname;
-type Proof = Pick<NativeAccount, "sub" | "revision">;
+export const MAX_PASSKEYS = 10;
+type Proof = Pick<NativeAccount, "sub" | "revision"> & { authorizedBy?: string };
 type Ceremony = { path: string; challenge: string; proof?: Proof };
 type Credential = { key: string; counter: number };
 
@@ -51,14 +52,19 @@ async function take(path: string, token: string) {
   return state;
 }
 
-export async function beginAuthentication(path: string) {
+export async function beginAuthentication(path: string, allowCredentials?: { id: string }[]) {
   return issue(
-    await generateAuthenticationOptions({ rpID: rp(), userVerification: "required", timeout: 110000 }),
+    await generateAuthenticationOptions({
+      rpID: rp(),
+      userVerification: "required",
+      timeout: 110000,
+      allowCredentials,
+    }),
     path,
   );
 }
 
-async function lockActive(sub: string) {
+export async function lockActive(sub: string) {
   await q()
     .select({ sub: nativeIdentities.sub })
     .from(nativeIdentities)
@@ -78,12 +84,19 @@ export async function beginEnrollment(code: string) {
   return creationOptions(account);
 }
 
-export async function creationOptions({ sub, email, name, revision }: NativeAccount) {
+async function registrationKeys({ sub, authorizedBy }: Proof) {
   const ids = await q()
     .select({ id: nativeCredentials.id })
     .from(nativeCredentials)
     .where(eq(nativeCredentials.sub, sub));
-  if (ids.length >= 10) throw new Error("Too many passkeys");
+  if (ids.length >= MAX_PASSKEYS) throw new Error("Too many passkeys");
+  if (authorizedBy && !ids.some((key) => key.id === authorizedBy)) throw new Error("Passkey removed");
+  return ids;
+}
+
+export async function creationOptions({ sub, email, name, revision }: NativeAccount, authorizedBy?: string) {
+  const proof = { sub, revision, authorizedBy };
+  const ids = await registrationKeys(proof);
   const options = await generateRegistrationOptions({
     rpName: config().NATIVE_BRAND,
     supportedAlgorithmIDs,
@@ -100,7 +113,7 @@ export async function creationOptions({ sub, email, name, revision }: NativeAcco
       userVerification: "required",
     },
   });
-  return issue(options, "/enroll", { sub, revision });
+  return issue(options, "/enroll", proof);
 }
 
 function checks(state: Ceremony) {
@@ -123,6 +136,8 @@ export async function register(token: string, response: RegistrationResponseJSON
   await atomic(async () => {
     const account = await lockActive(proof.sub);
     if (account.revision !== proof.revision) throw new Error("Enrollment revoked");
+    // Another registration or removal can finish while the browser is creating the key.
+    await registrationKeys(proof);
     await q()
       .insert(nativeCredentials)
       .values({ id, sub: proof.sub, data: { key: Buffer.from(publicKey).toString("base64url"), counter } });
@@ -143,9 +158,16 @@ class PasskeyRefusal extends Error {
   }
 }
 
-export async function authenticate(path: string, token: string, response: AuthenticationResponseJSON) {
+export async function authenticate(
+  path: string,
+  token: string,
+  response: AuthenticationResponseJSON,
+  expected?: Pick<NativeAccount, "sub" | "revision">,
+) {
   const state = await take(path, token);
-  if (state.proof || !response.response.userHandle) throw new PasskeyRefusal("MissingPasskeyHandle");
+  // An authenticator may omit the handle when account settings supplied an explicit allow list.
+  const handle = response.response.userHandle;
+  if (state.proof || (!expected && !handle)) throw new PasskeyRefusal("MissingPasskeyHandle");
   // Identify the owner independently of the supplied handle. Recheck the key under
   // lock after locking the identity, in the same order as recovery and revocation.
   const [owner] = await q()
@@ -154,10 +176,11 @@ export async function authenticate(path: string, token: string, response: Authen
     .where(eq(nativeCredentials.id, response.id));
   if (!owner) throw new PasskeyRefusal("UnknownPasskey");
   const { sub } = owner;
-  if (response.response.userHandle !== Buffer.from(sub).toString("base64url"))
+  if ((expected && expected.sub !== sub) || (handle && handle !== Buffer.from(sub).toString("base64url")))
     throw new PasskeyRefusal("PasskeyHandleMismatch");
   return atomic(async () => {
     const account = await lockActive(sub);
+    if (expected && account.revision !== expected.revision) throw new Error("Account changed");
     const [key] = await q()
       .select()
       .from(nativeCredentials)
@@ -176,7 +199,7 @@ export async function authenticate(path: string, token: string, response: Authen
       throw new PasskeyRefusal("InvalidAssertion");
     await q()
       .update(nativeCredentials)
-      .set({ data: { ...data, counter: result.authenticationInfo.newCounter } })
+      .set({ data: { ...data, counter: result.authenticationInfo.newCounter }, lastUsedAt: new Date() })
       .where(eq(nativeCredentials.id, key.id));
     revisions.getStore()?.set(sub, account.revision);
     await record("native.verified", "Verified a passkey", {

@@ -133,3 +133,9 @@ The check consumes the code and discards the virtual passkey when it
 finishes. It checks code reuse, access to six apps from two browser
 profiles and browser-specific sign-out initiated by each app. Use recovery
 to repeat.
+
+For just [account settings](native-admin.md#your-display-name-and-passkeys),
+set only `APP_URL` and `OIDC_ISSUER` and supply a disposable IAM user's
+enrollment code on standard input to `node tests/browser/native.mjs --account`.
+This also works with a fresh bootstrap account. The check changes the display
+name, adds and renames a second virtual passkey, and removes the first one.
