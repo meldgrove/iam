@@ -322,7 +322,7 @@ export async function providerLogoutUrl(idToken: string): Promise<string> {
 /** Account settings live on the origin that owns the credentials. */
 export function accountUrl(): string {
   const settings = config();
-  if (settings.IAM_NATIVE) return settings.oidcIssuer + "/account";
+  if (settings.IAM_NATIVE) return settings.oidcIssuer + "/account?from=iam";
   return settings.oidcProviderKind === "keycloak" && settings.oidcIssuer
     ? `${settings.oidcIssuer}/account/`
     : "";

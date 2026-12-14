@@ -96,7 +96,7 @@ export function loginServer(provider = createProvider()) {
     }
     req.headers["x-forwarded-host"] = origin.host;
     req.headers["x-forwarded-proto"] = origin.protocol.slice(0, -1);
-    const path = new URL(req.url, origin).pathname;
+    const { pathname: path, searchParams } = new URL(req.url, origin);
     if (path === "/native/status") {
       const input = await body(req);
       try {
@@ -149,12 +149,20 @@ export function loginServer(provider = createProvider()) {
       );
     }
     if (!action && req.method === "GET") {
-      if (base === "account") {
+      if (base === "account" || base === "add") {
         const session = await provider.Session.get(provider.createContext(req, res));
-        res.end(accountPage(res, await accountSettings(session), de));
+        // Older IAM settings linked straight to /add. Other apps share /account.
+        const fromIam =
+          !!session.authorizations?.[config().OIDC_CLIENT_ID]?.sid &&
+          (base === "add" || searchParams.get("from") === "iam");
+        res.end(
+          base === "account"
+            ? accountPage(res, await accountSettings(session), de, fromIam)
+            : passkeyPage(res, "add", de, "", fromIam),
+        );
         return;
       }
-      res.end(passkeyPage(res, uid ? "login" : base === "add" ? "add" : "enroll", de, client?.name));
+      res.end(passkeyPage(res, uid ? "login" : "enroll", de, client?.name));
       return;
     }
     if (!withinLimit(req)) {

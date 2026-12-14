@@ -33,16 +33,24 @@ ${css}
 <h1>${title}</h1>${body}</main>${script ? `<script nonce="${nonce}">${script}</script>` : ""}</html>`;
 }
 
+/** Only the configured IAM origin can receive the browser back. */
+export function iamSettingsLink(de: boolean) {
+  return `<a id="iam-settings" href="${escape(config().APP_URL)}/preferences">${de ? "Zurück zu den IAM-Einstellungen" : "Back to IAM settings"}</a>`;
+}
+
 export const passkeyScript = `
  const post=async(path,data)=>{
    const response=await fetch(path,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(data)});
    if(!response.ok)throw Error();
    return response.json();
  };
- async function savePasskey(options){
+ async function savePasskey(options,onSaved){
    const publicKey=PublicKeyCredential.parseCreationOptionsFromJSON(options);
    const credential=await navigator.credentials.create({publicKey});
    await post("/enroll/verify",credential.toJSON());
+   const back=document.getElementById("iam-settings");
+   if(back)location.replace(back.href);
+   else onSaved();
  }
  async function verifyPasskey(options){
      const publicKey=PublicKeyCredential.parseRequestOptionsFromJSON(options);
@@ -59,7 +67,13 @@ export const passkeyScript = `
      };
  }`;
 
-export function passkeyPage(res: ServerResponse, mode: "login" | "enroll" | "add", de: boolean, client = "") {
+export function passkeyPage(
+  res: ServerResponse,
+  mode: "login" | "enroll" | "add",
+  de: boolean,
+  client = "",
+  fromIam = false,
+) {
   const choose = (en: string, german: string) => (de ? german : en);
   const login = mode === "login",
     enroll = mode === "enroll";
@@ -84,13 +98,12 @@ export function passkeyPage(res: ServerResponse, mode: "login" | "enroll" | "add
     title,
     `<p>${message}</p><form>${enroll ? `<label>${choose("Enrollment code", "Einmalcode")}<input type="password" name="code" required maxlength="128" autocomplete="one-time-code"></label>` : ""}
  <button>${enroll ? choose("Create passkey", "Passkey erstellen") : choose("Use a passkey", "Passkey verwenden")}</button></form>
- <p role="status" id="status"></p>${login ? `<a href="/enroll" target="_blank" rel="noopener">${choose("Set up a first passkey", "Ersten Passkey einrichten")}</a>` : ""}`,
+ <p role="status" id="status"></p>${login ? `<a href="/enroll" target="_blank" rel="noopener">${choose("Set up a first passkey", "Ersten Passkey einrichten")}</a>` : ""}${mode === "add" && fromIam ? iamSettingsLink(de) : ""}`,
     `const form=document.querySelector('form'), button=form.querySelector('button'), statusText=document.querySelector('#status');
  ${passkeyScript}
- async function create(options){
-   await savePasskey(options);
+ function saved(){
    form.hidden=true;
-   statusText.textContent="${choose("Passkey saved. Return to the app to sign in.", "Passkey gespeichert. Zur Anmeldung zurück zur App wechseln.")}";
+   statusText.textContent="${enroll ? choose("Passkey saved. Return to the app to sign in.", "Passkey gespeichert. Zur Anmeldung zurück zur App wechseln.") : choose("Passkey saved. You can close this tab.", "Passkey gespeichert. Du kannst diesen Tab schließen.")}";
  }
  form.onsubmit=async event=>{
    event.preventDefault();
@@ -102,10 +115,10 @@ export function passkeyPage(res: ServerResponse, mode: "login" | "enroll" | "add
        return;
      }
      const options=await post(location.pathname+"/options",{code:form.elements.code?.value.trim()});
-     if(form.elements.code){form.elements.code.value="";return await create(options);}
+     if(form.elements.code){form.elements.code.value="";return await savePasskey(options,saved);}
      const result=await post(location.pathname+"/verify",await verifyPasskey(options));
      if(result.url)location.assign(result.url);
-     else await create(result);
+     else await savePasskey(result,saved);
    }catch{
      statusText.textContent="${enroll ? choose("Setup failed. Ask an administrator for a new code.", "Einrichtung fehlgeschlagen. Neuen Code anfordern.") : choose("Verification failed. Please try again or restart from the app.", "Bestätigung fehlgeschlagen. Erneut versuchen oder in der App neu starten.")}";
    }finally{button.disabled=false;}

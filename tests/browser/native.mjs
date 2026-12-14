@@ -78,15 +78,21 @@ async function checkAccount({ page, cdp, authenticatorId }) {
   await page.goto(iam + "/preferences");
   const link = page.getByRole("link", { name: "Edit name and passkeys" });
   const accountUrl = await link.getAttribute("href");
-  assert.equal(accountUrl, login + "/account");
+  assert.equal(accountUrl, login + "/account?from=iam");
   const anonymous = await browser.newContext({ ignoreHTTPSErrors: true });
   const signedOut = await anonymous.request.get(accountUrl);
   assert.equal(signedOut.headers()["cache-control"], "no-store");
   assert.doesNotMatch(await signedOut.text(), /<input/);
+  assert.doesNotMatch(await (await anonymous.request.get(login + "/add")).text(), /id="iam-settings"/);
   await anonymous.close();
   const german = await page.request.get(accountUrl, { headers: { "Accept-Language": "de" } });
   assert.match(await german.text(), /Anzeigename/);
-  await page.goto(accountUrl);
+  const standalone = await page.request.get(login + "/account");
+  assert.doesNotMatch(await standalone.text(), /id="iam-settings"/);
+  await link.click();
+  await page.waitForURL(accountUrl);
+  const back = page.getByRole("link", { name: "Back to IAM settings" });
+  assert.equal(await back.getAttribute("href"), iam + "/preferences");
   const name = page.getByLabel("Display name");
   await name.fill("Test Member");
   const submit = async (button) => {
@@ -98,16 +104,33 @@ async function checkAccount({ page, cdp, authenticatorId }) {
   assert.equal((await (await page.request.get(iam + "/api/v1/me")).json()).name, "Test Member");
   assert.equal(await page.locator("button.remove").count(), 0);
 
-  // Simulate choosing a second device after the first has verified the addition.
-  await page.route(
-    login + "/account/verify",
-    async (route) => {
-      await cdp.send("WebAuthn.clearCredentials", { authenticatorId });
-      await route.continue();
-    },
-    { times: 1 },
-  );
-  await submit(page.getByRole("button", { name: "Add a passkey" }));
+  // Cancelling the browser's save prompt must keep the account page available to retry.
+  await page.evaluate(() => {
+    globalThis.navigator.credentials.create = async () => {
+      throw new DOMException("Cancelled", "NotAllowedError");
+    };
+  });
+  await page.getByRole("button", { name: "Add a passkey" }).click();
+  await page.getByText(/Change failed/).waitFor();
+  assert.equal(page.url(), accountUrl);
+  await page.reload();
+
+  async function addAndReturn(path, button) {
+    // Simulate choosing a second device after the first has verified the addition.
+    await page.route(
+      login + path + "/verify",
+      async (route) => {
+        await cdp.send("WebAuthn.clearCredentials", { authenticatorId });
+        await route.continue();
+      },
+      { times: 1 },
+    );
+    await button.click();
+    await page.waitForURL(iam + "/preferences");
+    await link.click();
+    await page.waitForURL(accountUrl);
+  }
+  await addAndReturn("/account", page.getByRole("button", { name: "Add a passkey" }));
   const keys = page.getByRole("listitem");
   assert.equal(await keys.count(), 2);
   await keys.last().locator("summary").click();
@@ -119,12 +142,18 @@ async function checkAccount({ page, cdp, authenticatorId }) {
   assert.equal(await keys.count(), 1);
   assert.equal(await keys.locator("strong").textContent(), "Spare key");
   assert.equal(await page.locator("button.remove").count(), 0);
+  // The old IAM account button opened /add directly.
+  await page.goto(login + "/add");
+  await addAndReturn("/add", page.getByRole("button", { name: "Use a passkey" }));
+  assert.equal(await keys.count(), 2);
+  await back.click();
+  await page.waitForURL(iam + "/preferences");
   const { credentials } = await cdp.send("WebAuthn.getCredentials", { authenticatorId });
   const second = await device(credentials[0]);
   const me = await second.page.request.get(iam + "/api/v1/me");
   assert.equal(me.status(), 200);
   assert.equal((await me.json()).name, "Test Member");
-  console.log("Verified display name, second passkey, rename and removal.");
+  console.log("Verified display name, passkey management and return to IAM from /account and /add.");
 }
 
 async function signIn(page) {

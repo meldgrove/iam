@@ -1,7 +1,7 @@
 import type { ServerResponse } from "node:http";
 import type { AccountSettings } from "./account";
 import { digest } from "./directory";
-import { escape, page, passkeyScript } from "./page";
+import { escape, iamSettingsLink, page, passkeyScript } from "./page";
 import { MAX_PASSKEYS } from "./passkeys";
 
 const style = `
@@ -17,7 +17,12 @@ details form{margin-top:.6rem}button.remove{padding:.3rem 0;background:none;colo
 @media(max-width:26rem){input{flex-basis:100%}.row button{width:100%}}
 `;
 
-export function accountPage(res: ServerResponse, settings: AccountSettings | null, de: boolean) {
+export function accountPage(
+  res: ServerResponse,
+  settings: AccountSettings | null,
+  de: boolean,
+  fromIam: boolean,
+) {
   const t = (en: string, german: string) => (de ? german : en);
   const title = t("My account", "Mein Konto");
   if (!settings)
@@ -65,7 +70,7 @@ export function accountPage(res: ServerResponse, settings: AccountSettings | nul
           ? `<form method="post" data-action="add"><button>${t("Add a passkey", "Passkey hinzufügen")}</button></form>`
           : `<p>${t("Remove a passkey before adding another.", "Entferne zuerst einen Passkey, um einen neuen hinzuzufügen.")}</p>`
       }
-    </section>`;
+    </section>${fromIam ? iamSettingsLink(de) : ""}`;
   const script = `${passkeyScript}
   const formatter=new Intl.DateTimeFormat(document.documentElement.lang,{dateStyle:"medium",timeStyle:"short"});
   for(const time of document.querySelectorAll("time"))time.textContent=formatter.format(new Date(time.dateTime));
@@ -75,6 +80,10 @@ export function accountPage(res: ServerResponse, settings: AccountSettings | nul
     history.replaceState(null,"");
   }
   const buttons=document.querySelectorAll("button");
+  function saved(){
+    history.replaceState({saved:true},"");
+    location.reload();
+  }
   document.addEventListener("submit",async event=>{
     event.preventDefault();
     const form=event.target;
@@ -89,10 +98,8 @@ export function accountPage(res: ServerResponse, settings: AccountSettings | nul
       const result=await post("/account/verify",{...input,credential});
       if(change.action==="add"){
         statusText.textContent="${t("Choose where to save your new passkey.", "Wähle, wo du deinen neuen Passkey speichern möchtest.")}";
-        await savePasskey(result);
-      }
-      history.replaceState({saved:true},"");
-      location.reload();
+        await savePasskey(result,saved);
+      }else saved();
     }catch{
       statusText.textContent="${t("Change failed. Try again or reopen your settings from the app.", "Änderung fehlgeschlagen. Versuche es erneut oder öffne die Einstellungen in der App noch einmal.")}";
       statusText.scrollIntoView({block:"nearest"});

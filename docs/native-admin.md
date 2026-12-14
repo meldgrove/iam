@@ -43,8 +43,11 @@ don't need a role in the IAM administration app.
   get the new one at your next sign-in. The name in **People**, work
   email and access stay unchanged.
 - Choose **Add a passkey**, verify an existing passkey, then choose
-  where to save the new one. You can have up to ten. The direct link
-  `/add` also works with an existing passkey.
+  where to save the new one. You can have up to ten. If you started
+  in IAM, saving the passkey takes you back to **My settings** in the
+  same tab. You can also choose **Back to IAM settings** at any time.
+  The direct link `/add` still works with an existing passkey and
+  returns you to settings if you're signed in to IAM.
 - Open **Edit passkey** to give a key a name or remove it. Removal
   requires another working passkey. It stops future sign-ins with that
   key. It leaves the copy in your passkey manager and existing sessions

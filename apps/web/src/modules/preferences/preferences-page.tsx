@@ -3,8 +3,7 @@ import { Card, CardDescription, CardFooter, CardHeader, CardTitle } from "@meldg
 import { Page, PageHeader } from "@meldgrove/ui/page";
 import { AboutCard, AppearanceCard, KeyboardShortcutsCard } from "@meldgrove/ui/settings-cards";
 import { useThemePreference } from "@meldgrove/ui/theme";
-import { useSuspenseQuery } from "@tanstack/react-query";
-import { meQuery } from "@/hooks/use-me";
+import { useMe } from "@/hooks/use-me";
 import { useT } from "@/i18n";
 import { REPOSITORY_URL } from "@/lib/repository";
 import { messages } from "./messages";
@@ -19,9 +18,7 @@ function AccountCard({ url, native }: { url: string; native: boolean }) {
       </CardHeader>
       <CardFooter>
         <Button variant="outline" size="sm" asChild>
-          <a href={url} {...(native && { target: "_blank", rel: "noopener noreferrer" })}>
-            {t(native ? "editAccount" : "manageAccount")}
-          </a>
+          <a href={url}>{t(native ? "editAccount" : "manageAccount")}</a>
         </Button>
       </CardFooter>
     </Card>
@@ -31,8 +28,7 @@ function AccountCard({ url, native }: { url: string; native: boolean }) {
 /** The person's own settings (Settings in the user menu): account, appearance, single-letter shortcuts (WCAG 2.1.4), about. */
 export function PreferencesPage() {
   const t = useT(messages);
-  // The account tab can change the name in the sidebar while this page stays open.
-  const { data: me } = useSuspenseQuery({ ...meQuery, refetchOnWindowFocus: "always" });
+  const me = useMe();
   const [theme, setTheme] = useThemePreference();
   return (
     <Page className="max-w-3xl">
