@@ -133,10 +133,29 @@ export async function register(token: string, response: RegistrationResponseJSON
   });
 }
 
+// The login server logs only the error name and sends the same denial for every failure.
+class PasskeyRefusal extends Error {
+  constructor(
+    check: "MissingPasskeyHandle" | "UnknownPasskey" | "PasskeyHandleMismatch" | "InvalidAssertion",
+  ) {
+    super("Passkey verification failed");
+    this.name = check;
+  }
+}
+
 export async function authenticate(path: string, token: string, response: AuthenticationResponseJSON) {
   const state = await take(path, token);
-  if (state.proof || !response.response.userHandle) throw new Error("Missing user handle");
-  const sub = Buffer.from(response.response.userHandle, "base64url").toString();
+  if (state.proof || !response.response.userHandle) throw new PasskeyRefusal("MissingPasskeyHandle");
+  // Identify the owner independently of the supplied handle. Recheck the key under
+  // lock after locking the identity, in the same order as recovery and revocation.
+  const [owner] = await q()
+    .select({ sub: nativeCredentials.sub })
+    .from(nativeCredentials)
+    .where(eq(nativeCredentials.id, response.id));
+  if (!owner) throw new PasskeyRefusal("UnknownPasskey");
+  const { sub } = owner;
+  if (response.response.userHandle !== Buffer.from(sub).toString("base64url"))
+    throw new PasskeyRefusal("PasskeyHandleMismatch");
   return atomic(async () => {
     const account = await lockActive(sub);
     const [key] = await q()
@@ -144,14 +163,17 @@ export async function authenticate(path: string, token: string, response: Authen
       .from(nativeCredentials)
       .where(eq(nativeCredentials.id, response.id))
       .for("update");
-    if (!key || key.sub !== sub) throw new Error("Unknown passkey");
+    if (!key || key.sub !== sub) throw new PasskeyRefusal("UnknownPasskey");
     const data = key.data as Credential;
     const result = await verifyAuthenticationResponse({
       ...checks(state),
       response,
       credential: { id: key.id, publicKey: Buffer.from(data.key, "base64url"), counter: data.counter },
+    }).catch(() => {
+      throw new PasskeyRefusal("InvalidAssertion");
     });
-    if (!result.verified || !result.authenticationInfo.userVerified) throw new Error("Verification failed");
+    if (!result.verified || !result.authenticationInfo.userVerified)
+      throw new PasskeyRefusal("InvalidAssertion");
     await q()
       .update(nativeCredentials)
       .set({ data: { ...data, counter: result.authenticationInfo.newCounter } })

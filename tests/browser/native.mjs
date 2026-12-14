@@ -59,6 +59,13 @@ async function device(credential) {
   }
   await page.goto(iam + "/oidc/authenticate/?next=/api/v1/me");
   assert.equal(new URL(page.url()).origin, login);
+  // A passkey extension can supply the right bytes but a broken assertion serializer.
+  if (!credential)
+    await page.evaluate(() => {
+      globalThis.PublicKeyCredential.prototype.toJSON = () => {
+        throw new Error("Extension serializer unavailable");
+      };
+    });
   await page.click("button");
   await page.waitForURL(iam + "/api/v1/me");
   const { credentials } = await cdp.send("WebAuthn.getCredentials", { authenticatorId });

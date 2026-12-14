@@ -3,9 +3,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { eq } from "drizzle-orm";
 import { config, overrideConfigForTests, resetConfigForTests } from "../config";
 import { q } from "../db/tx";
-import { nativeArtifacts, nativeDeliveries } from "../db/schema";
+import { nativeArtifacts, nativeCredentials, nativeDeliveries } from "../db/schema";
 import { makePerson, makeUser, useEngineFixtures } from "../test/fixtures";
-import { beginAuthentication, beginEnrollment, register } from "./passkeys";
+import { authenticate, beginAuthentication, beginEnrollment, register } from "./passkeys";
 import { createProvider, matchesLogoutSession } from "./provider";
 import { seal, open } from "./crypto";
 import { changeIdentity, enrollPerson } from "./enrollment";
@@ -160,6 +160,23 @@ describe("passkey issuer", () => {
     expect(options).toMatchObject({
       pubKeyCredParams: [{ alg: -7 }, { alg: -8 }, { alg: -257 }, { alg: -35 }],
     });
+  });
+  it("uses fixed refusal names for unknown passkeys and incorrect user handles", async () => {
+    const person = await makePerson({ status: "active", workEmail: "person@example.invalid" });
+    const { sub } = await enrollPerson(person.id, await makeUser("admin"), false);
+    const id = secret();
+    await q().insert(nativeCredentials).values({ id, sub, data: {} });
+    const attempt = async (credentialId: string, userHandle: string) => {
+      const { token } = await beginAuthentication("/add");
+      return authenticate("/add", token, { id: credentialId, response: { userHandle } } as never);
+    };
+    await expect(attempt(secret(), Buffer.from(sub).toString("base64url"))).rejects.toMatchObject({
+      name: "UnknownPasskey",
+    });
+    await expect(attempt(id, Buffer.from(randomUUID()).toString("base64url"))).rejects.toMatchObject({
+      name: "PasskeyHandleMismatch",
+    });
+    await expect(attempt(id, "")).rejects.toMatchObject({ name: "MissingPasskeyHandle" });
   });
   it("makes codes and registration challenges single-use and separate from sign-in", async () => {
     const person = await makePerson({ status: "active", workEmail: "person@example.invalid" });
