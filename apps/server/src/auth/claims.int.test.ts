@@ -17,7 +17,7 @@ import {
   type FakeProvider,
 } from "../test/fake-provider";
 import { resetDiscoveryCache } from "./oidc";
-import { switchAccess, switchIdentity } from "../switch-access";
+import { expiredSwitchGroups, switchAccess, switchIdentity } from "../switch-access";
 import { userForClaims } from "./claims";
 
 const policy = { issuer: ISSUER, clientId: "iam", mode: "local", maxAgeSeconds: 120 };
@@ -109,6 +109,10 @@ describe("reviewed staff identities", () => {
     expect(await switchAccess(identity)).toBeNull();
     provider.userInfo = claims({ groups: ["/iam/admins", "/iam/superadmins"] });
     expect((await me((await signIn(provider)).session)).body.role).toBe("admin");
+    await getDb()
+      .update(users)
+      .set({ directoryExpiresAt: new Date(1) });
+    expect(await expiredSwitchGroups(identity)).toEqual(["/iam/admins", "/iam/viewers"]);
     const approved = {
       policy: groups.policy,
       links: [{ userId: 1, subject: bootstrap.subject, allowSuperadmin: true }],
@@ -121,6 +125,8 @@ describe("reviewed staff identities", () => {
       .update(users)
       .set({ directoryExpiresAt: new Date(1) });
     expect(await switchAccess(identity)).toBeNull();
+    expect(await expiredSwitchGroups(identity)).toContain("/iam/superadmins");
+    expect(await expiredSwitchGroups({ ...identity, issuer: ISSUER + "/other" })).toEqual([]);
     provider.userInfo = claims({ groups: ["/iam/admins"] });
     await signIn(provider);
     expect(await switchAccess(identity)).toBe("user");
@@ -134,6 +140,7 @@ describe("reviewed staff identities", () => {
     provider.userInfo = claims({ groups: [] });
     await signIn(provider);
     expect(await switchAccess(identity)).toBeNull();
+    expect(await expiredSwitchGroups(identity)).toEqual([]);
   });
 
   it("requires a reviewed subject for a superadmin-only provider", async () => {

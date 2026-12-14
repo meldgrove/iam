@@ -113,12 +113,7 @@ export function AppLayout() {
     <AdminUpdates appName="Meldgrove IAM">
       <AppFrame
         applications={applications}
-        app={{
-          name: appName,
-          icon: <ShieldCheck />,
-          // The software under the organization's name; the frame shows no version.
-          description: me.organizationName ? "Meldgrove IAM" : undefined,
-        }}
+        app={{ name: "IAM", icon: <ShieldCheck /> }}
         nav={nav}
         pathname={href}
         link={AppLink}
