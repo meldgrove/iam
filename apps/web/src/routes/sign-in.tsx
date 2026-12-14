@@ -1,8 +1,9 @@
+import { appIcons } from "@/app-icons";
 import { useState } from "react";
 import { createRoute, notFound, redirect } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { z } from "zod";
-import { LogIn, ShieldCheck } from "lucide-react";
+import { LogIn } from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "@meldgrove/ui/alert";
 import { Button } from "@meldgrove/ui/button";
 import { NativeSelect, NativeSelectOption } from "@meldgrove/ui/native-select";
@@ -50,7 +51,7 @@ function SignInPage() {
   const target = `/oidc/authenticate/?next=${encodeURIComponent(safeNext(search.next))}`;
   return (
     <SignInLayout
-      app={{ name: DEFAULT_APP_NAME, icon: <ShieldCheck /> }}
+      app={{ name: DEFAULT_APP_NAME, icon: appIcons.iam }}
       tagline={TAGLINE}
       repositoryUrl={REPOSITORY_URL}
     >
@@ -126,7 +127,7 @@ function DevSignInPage() {
   };
   return (
     <SignInLayout
-      app={{ name: DEFAULT_APP_NAME, icon: <ShieldCheck /> }}
+      app={{ name: DEFAULT_APP_NAME, icon: appIcons.iam }}
       tagline={TAGLINE}
       repositoryUrl={REPOSITORY_URL}
     >

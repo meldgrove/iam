@@ -21,6 +21,11 @@ export const SONNER_STYLE_HASH = "'sha256-StEaX+se6YS7pqjzrzMIA0KaX9zF/8zAhvQXZA
 
 export const EMPTY_STYLE_HASH = "'sha256-47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU='";
 
+// The static SVG only needs its own dark-mode rule. Keep the page policy unchanged.
+const FAVICON_STYLE_HASH = "'sha256-Oe3aoh+SKAN2qnMzJFadDSazRh3CrQ3QkcZ/JFTS35w='";
+const responseStyle: typeof NONCE = (c, directive) =>
+  c.req.path === "/favicon.svg" ? FAVICON_STYLE_HASH : NONCE(c, directive);
+
 export function styleSources() {
-  return ["'self'", NONCE, SONNER_STYLE_HASH, EMPTY_STYLE_HASH];
+  return ["'self'", responseStyle, SONNER_STYLE_HASH, EMPTY_STYLE_HASH];
 }

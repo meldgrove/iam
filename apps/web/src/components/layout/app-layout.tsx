@@ -1,7 +1,7 @@
+import { appIcons } from "@/app-icons";
 import { useApplications } from "@/hooks/use-switcher";
 import { useEffect } from "react";
 import { Link, Outlet, useRouter, useRouterState } from "@tanstack/react-router";
-import { ShieldCheck } from "lucide-react";
 import { AppFrame, type FrameLink, type NavGroup, type SearchResult } from "@meldgrove/ui/app-frame";
 import { Alert, AlertDescription } from "@meldgrove/ui/alert";
 import { useThemePreference } from "@meldgrove/ui/theme";
@@ -113,7 +113,7 @@ export function AppLayout() {
     <AdminUpdates appName="Meldgrove IAM">
       <AppFrame
         applications={applications}
-        app={{ name: "IAM", icon: <ShieldCheck /> }}
+        app={{ name: "IAM", icon: appIcons.iam }}
         nav={nav}
         pathname={href}
         link={AppLink}
