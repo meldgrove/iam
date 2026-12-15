@@ -2,7 +2,6 @@ import { and, asc, eq, gte, inArray, isNull, notInArray, sql } from "drizzle-orm
 import {
   OPEN_WORKFLOW_STATUSES,
   PERSON_STATUS_LABELS,
-  ROLE_LABELS,
   ROLE_RANK,
   WORKFLOW_KIND_LABELS,
 } from "@iam/shared/labels";
@@ -31,6 +30,7 @@ import { lockPerson, openPersonTask, refreshWorkflow, startJobs, stopWorkflow, t
 import { fullName } from "./people";
 import { desiredAccess, entitledAccess, managedGroupIds, provisioningConnections, snapshot } from "./policy";
 import { loadSettings } from "./settings";
+import { aRole, groupAndRole, staffGroupIn } from "./staff-groups";
 
 /**
  * Workflows: onboarding, access updates and offboarding of one person.
@@ -180,7 +180,7 @@ export async function startWorkflow(
         createdById: userIdOf(actor),
       })
       .returning();
-    const planned = await planJobs(workflow!, person);
+    const planned = await planJobs(workflow!, person, actor);
     const cancelledTasks = await startJobs(person.id, planned, { actor });
     await record(
       `workflow.${kind}`,
@@ -262,14 +262,10 @@ async function checkMayChange(person: Person, actor: Pick<User, "role">, kind: W
   const user = await higherRoleAppUser(person, actor);
   if (user) {
     throw new LifecycleError(
-      `${fullName(person)} is ${withArticle(ROLE_LABELS[user.role].toLowerCase())} of this ` +
+      `${fullName(person)} is ${aRole(user.role)} of this ` +
         `app. Only someone with that role can start the ${WORKFLOW_KIND_LABELS[kind].toLowerCase()}.`,
     );
   }
-}
-
-function withArticle(noun: string): string {
-  return `${"aeiou".includes(noun.slice(0, 1)) ? "an" : "a"} ${noun}`;
 }
 
 /**
@@ -312,9 +308,19 @@ async function deactivateAppUser(person: Person, actor: Actor): Promise<void> {
   );
 }
 
-async function planJobs(workflow: Workflow, person: Person): Promise<JobState[]> {
+async function planJobs(workflow: Workflow, person: Person, actor: Actor): Promise<JobState[]> {
   const offboarding = workflow.kind === "offboarding";
   const desired = await desiredAccess(person);
+  // The schedule and the operator apply what is assigned; everyone else only
+  // groups that give no role above their own.
+  const staffGroup =
+    actor !== null && !isOperator(actor) ? await staffGroupIn(desired.values(), actor) : null;
+  if (staffGroup) {
+    throw new LifecycleError(
+      `Only ${aRole(staffGroup.role)} can start the ${WORKFLOW_KIND_LABELS[workflow.kind].toLowerCase()} of ` +
+        `${fullName(person)}: it gives them ${groupAndRole(staffGroup)}.`,
+    );
+  }
   // Offboarding never skips an app: turned-off connections get a manual task.
   const entitled = offboarding ? await entitledAccess(person, { includeDisabled: true }) : new Map();
   const personAccounts = await q().select().from(accounts).where(eq(accounts.personId, person.id));

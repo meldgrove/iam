@@ -21,7 +21,8 @@ labels). One image runs `migrate`, `web`, `worker` and the optional `login` proc
   the only place that changes job, task and workflow status: `runJob` is
   `attempt`, which talks to the connection and writes nothing, then `finish`,
   the only code that settles a claimed job), `accounts.ts` (the only writer of
-  Account rows), `sync.ts` (reads), `schedule.ts`. Transactions go through
+  Account rows), `sync.ts` (reads), `schedule.ts`, `staff-groups.ts` (who may
+  hand out a group that gives a role in this app). Transactions go through
   `db/tx.ts` (`atomic`, `q()`, `onCommit`); keep the lock order person, then
   job or workflow.
 - The database keeps the table, column, constraint and index names of the

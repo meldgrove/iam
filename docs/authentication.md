@@ -219,5 +219,25 @@ user and offboarding their linked person also revoke sessions. A provider
 login never reactivates a disabled user.
 
 IAM teams and access profiles control grants to connected apps. Assign them
-explicitly on a managed person, then apply access. They do not grant an IAM
-staff role. Use the connected app's comparison to check for drift.
+explicitly on a managed person, then apply access. Use the connected app's
+comparison to check for drift.
+
+## Staff roles through teams and profiles
+
+In groups mode, a team or access profile can still lead to an IAM role: when
+IAM also manages the groups of the provider it signs in with, and the team or
+profile holds a group from `OIDC_ADMIN_GROUPS`, `OIDC_APPROVER_GROUPS` or
+`OIDC_SUPERADMIN_GROUPS`. Nobody can hand out a role above their own this way.
+For an approver, IAM refuses
+
+- to assign such a team or profile, also the default profile, when adding or
+  editing a person, adding them to a team or approving an identity request;
+- to change the work email, personal email or username of a person who has
+  such an assignment, because the group would reach another account;
+- to start an onboarding or access update that gives the group.
+
+Admins can do this on purpose for admin and approver groups. The schedule
+applies what they assigned. IAM compares the group's path and its name with
+the configured groups, since a provider may send either. It recognizes the
+provider's connection by the Keycloak realm, or else by the host of its URL.
+Local roles and native sign-in are not affected.

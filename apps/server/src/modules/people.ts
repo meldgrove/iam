@@ -43,6 +43,7 @@ import {
 import { lockPerson } from "../engine/jobs";
 import { fullName, loginName } from "../engine/people";
 import { entitledAccess } from "../engine/policy";
+import { refusedAssignment } from "../engine/staff-groups";
 import { defaultProfileFor } from "../engine/sync";
 import { addToTeam, setTeams, suggestedTeams, teamIdsOf, teamNames, teamsOf } from "../engine/teams";
 import { eventRows, jobRows, pageNumber, paginate, countOf, taskRows, workflowRows, iso } from "./rows";
@@ -335,6 +336,10 @@ function changedAccess(person: Person, currentTeamIds: number[], values: Values)
 /** Adds a person from the checked values of the form, and audits it. */
 export async function addPerson(values: Values, actor: Actor): Promise<Person> {
   return atomic(async () => {
+    if (!isOperator(actor)) {
+      const refused = await refusedAssignment(actor, null, values);
+      if (Object.keys(refused).length > 0) throw validationError(refused);
+    }
     const { teamIds, ...row } = values;
     const [created] = await q().insert(people).values(row).returning();
     await setTeams(created!.id, teamIds);
@@ -390,6 +395,10 @@ export async function updatePerson(
         );
       }
     }
+    if (!isOperator(actor)) {
+      const refused = await refusedAssignment(actor, { ...person, teamIds: await teamIdsOf(id) }, values);
+      if (Object.keys(refused).length > 0) throw validationError(refused);
+    }
     const { teamIds, ...row } = values;
     const update: Partial<Person> = { ...row };
     if (changed.includes("startDate") || changed.includes("accessProfileId")) update.onboardingPaused = false;
@@ -439,6 +448,12 @@ router.post("/people/:id/teams", async (c) => {
       throw validationError({
         teamId: "Select a valid choice. That choice is not one of the available choices.",
       });
+    const current = { ...person, teamIds: await teamIdsOf(id) };
+    const refused = await refusedAssignment(user, current, {
+      ...current,
+      teamIds: [...current.teamIds, team.id],
+    });
+    if (refused.teamIds) throw new AppError(403, "forbidden", refused.teamIds);
     if (!(await addToTeam(id, team.id))) return `${fullName(person)} is in team ${team.name} already.`;
     await record("person.updated", `Added ${fullName(person)} to team ${team.name}`, {
       actor: user,

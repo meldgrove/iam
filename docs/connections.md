@@ -102,6 +102,10 @@ person's page.
 The app adds and removes only managed groups: groups that some access profile
 or team uses. Every other membership in the app stays as it is.
 
+A group that gives a role in Meldgrove IAM itself can be assigned only by
+someone with that role or a higher one
+([authentication.md](authentication.md#staff-roles-through-teams-and-profiles)).
+
 ### Failures and retries
 
 - Timeouts, rate limits and server errors (HTTP 429 and 5xx) retry
