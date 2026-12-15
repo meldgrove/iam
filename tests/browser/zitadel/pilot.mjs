@@ -1,6 +1,7 @@
 import { visit, expired, check } from "./clients.mjs";
 import { protectedRecovery } from "./protected.mjs";
-import { verifyRestore } from "./restore.mjs";
+import { verifyUnlink } from "./unlink.mjs";
+import { saveEarlier, verifyRestore } from "./restore.mjs";
 import { connectApp } from "./grants.mjs";
 import assert from "node:assert/strict";
 import { createInterface } from "node:readline/promises";
@@ -11,6 +12,7 @@ import {
   start,
   destroy,
   issue,
+  recover,
   api,
   issuer,
   iam,
@@ -26,8 +28,7 @@ import {
 const origins = [iam, hub, issuer, ...clients.map(origin)];
 const review = process.argv.includes("--review");
 let browser;
-// The runner, including the operator token, is disposable. Clean up even
-// when interrupted at a review prompt.
+// Clean up the disposable databases and keys even at a review prompt.
 for (const signal of ["SIGINT", "SIGTERM"])
   process.once(signal, () => {
     try {
@@ -88,12 +89,11 @@ async function current(device, app, status = 200) {
   assert.equal(response.status(), status, app);
   if (status === 200) return response.json();
 }
-async function enroll(device, approve) {
+async function enroll(device, approver) {
   const { person, page, req } = device;
   await ready(async () => (await page.goto(issuer + "/enroll"))?.ok());
   await pause("Review the enrollment page before the pilot enters the code.");
-  if (approve) await approve();
-  const { code, passkeyId } = await issue(person.sub);
+  const { code, passkeyId } = await issue(person.sub, approver);
   const rejected = await req.post(issuer + "/enroll/start", { headers: { origin: hub }, data: { code } });
   assert.equal(rejected.status(), 403);
   await page.locator("input").fill(code);
@@ -168,7 +168,7 @@ async function promptRequired({ page, req }, chooseAccount) {
 let stage = "start";
 try {
   browser = await chromium.launch({ executablePath: process.env.CHROME || undefined, headless: !review });
-  const { admin, member, reviewer } = await start();
+  const { admin, member, reviewer, unlink } = await start();
   stage = "administrator bootstrap";
   let operator = await device(admin);
   await ready(async () => {
@@ -225,6 +225,8 @@ try {
   await operator.page.waitForURL(iam + "/api/v1/me");
   assert.equal((await current(operator, iam)).id, adminId);
   await roster(member.sub, true);
+  stage = "binding withdrawals";
+  await verifyUnlink(unlink.sub);
   stage = "member enrollment";
   const first = await device(member);
   const key = await enroll(first);
@@ -259,10 +261,18 @@ try {
     await current(operator, hub);
   }
   await pause("Member signed in to both apps. Next, recover the lost key.");
+  stage = "pre-recovery backup";
+  await saveEarlier(member.sub);
+  await ready(async () => {
+    await current(operator, iam);
+    await current(first, hub);
+    return true;
+  });
   stage = "member recovery";
   // Hold back provider logout. Both apps must withdraw independently.
   compose(["stop", "-t", "1", "revoker"]);
   await setActive(false);
+  assert.equal(await recover(operator, member.sub), null);
   await current(first, iam, 401);
   await roster(member.sub, false);
   await current(first, hub, 401);
@@ -275,13 +285,11 @@ try {
   compose(["start", "revoker"]);
   await withdrawn();
   assert.deepEqual(await keys(), [key]);
-  await api("DELETE", path + "/passkeys/" + key);
-  await ready(async () => (await keys()).length === 0);
-  console.log("Old sessions ended and last passkey removed.");
-  await api("POST", path + "/reactivate", {});
-  await ready(async () => (await api("GET", path)).user.state === "USER_STATE_ACTIVE");
   const replacement = await device(member);
-  const newKey = await enroll(replacement);
+  const newKey = await enroll(replacement, operator);
+  assert.equal(await recover(operator, member.sub), null);
+  assert.equal(sql("iam", "SELECT count(*) FROM pilot_recoveries"), "1");
+  console.log("Recovery refused while withdrawal was pending and after the approval was consumed.");
   assert.notEqual(newKey, key);
   await ready(async () => (await keys()).includes(newKey));
   assert.deepEqual(await keys(), [newKey]);

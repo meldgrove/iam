@@ -1,5 +1,5 @@
 // Single pilot worker. The queue survives process restarts. Only this process
-// holds the dedicated provider manager token, and it serves no HTTP requests.
+// holds the withdrawal token. It serves no HTTP requests.
 import { readFileSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
 import pg from "pg";

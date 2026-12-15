@@ -39,3 +39,11 @@ export function provider(issuer, token, port) {
       req.end(JSON.stringify(body));
     });
 }
+
+export async function challenge(api, issuer, sub) {
+  const path = "/v2/users/" + sub + "/passkeys";
+  const { passkeyId, publicKeyCredentialCreationOptions } = await api("POST", path, {
+    domain: new URL(issuer).hostname,
+  });
+  return { passkeyId, path: path + "/" + passkeyId, options: publicKeyCredentialCreationOptions.publicKey };
+}

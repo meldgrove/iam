@@ -129,8 +129,8 @@ Run as a regular user with access to the local Docker socket.
 
 Add `--review` to watch Chromium and pause for review. Press Enter to
 advance. Finish within 15 minutes of the administrator signing in.
-Complete protected recovery within five minutes of the second
-administrator signing in. The temporary service tokens expire one hour
+Approve each recovery within five minutes of the approving
+administrator's passkey sign-in. The temporary service tokens expire one hour
 after the image builds.
 
 The launcher refuses an existing `.env`. It builds IAM from the checkout
@@ -150,22 +150,31 @@ accounts and virtual passkeys. The direct developer command
   check the exact issuer, client and subject against IAM. The test
   supplies per-client assignments for the member and the protected
   administrator. No app can gain access by matching an email address.
-- A trusted operator authorizes one passkey registration. The code
-  travels in a POST body and expires in five minutes. The enrollment
+- Setup prepares one registration each for the three synthetic users.
+  It disables the initial human owner, revokes the setup token, checks
+  for HTTP 401 and restarts ZITADEL without setup before opening sign-in.
+  Each enrollment code travels in a POST body and expires in five
+  minutes. The enrollment
   service holds a hash, the challenge and a service token with no
   assigned roles. ZITADEL verifies the result. Creating a passkey
   leaves the browser signed out. The test checks a wrong origin, replay
   and the blocked stock setup page.
-- Disabling the member once in IAM ends local access and queues a
-  provider withdrawal in the same commit. Hub checks the approved
+- Disabling or deleting a user, removing the link or changing its
+  subject queues withdrawal of the old identity in the same commit.
+  A reviewed revision that keeps the same binding leaves it alone.
+  A pending withdrawal blocks reactivation and reassignment.
+  Hub checks the approved
   subjects every five seconds. A missing subject or a changed revision
   removes the local assignment, sessions and personal grants. IAM and
   Hub must deny a new sign-in even while the provider session is live.
 - After removal of the lost key, a new device uses the original IAM and
   Hub accounts with fresh approvals. The old browser and the previous
-  AI grant stay blocked. Protected recovery requires a different
-  superadmin with a fresh, verified passkey in this walkthrough. The
-  runner checks self-approval and an ordinary member are refused.
+  AI grant stay blocked. A one-shot recovery command checks the
+  caller's live IAM session and its exact, freshly verified ZITADEL
+  passkey session. It requires a different active superadmin and a
+  disabled target with no remaining sessions. The database records
+  one approval per withdrawal. Missing, stale, ordinary member and
+  self approvals must fail without changing the key.
   Backup must reject the old administrator session on recheck even
   inside its outage grace period. The replacement session must work.
 - The outage test pauses the IAM reader and provider, disables the
@@ -174,39 +183,42 @@ accounts and virtual passkeys. The direct developer command
   calls and refresh at 15 minutes. The other clients refuse expired
   access. After service resumes the worker verifies provider disablement
   and drains the sessions before it acknowledges the withdrawal.
-- All writers stop for a coordinated dump and restore into empty databases.
-  The runner rejects mismatched snapshot markers, checks the restored
-  IAM and Hub records, then starts ZITADEL on its restored database with
-  the original master key. The account must remain disabled and the
-  lost passkey must still be absent. The runner restarts the six apps
-  on the restored databases, requires a new successful Hub read from
-  IAM and tries the original cookies again.
+- All writers stop for two coordinated backups, before recovery and
+  after withdrawal. The runner keeps a separate approval covering
+  the generation and SHA-256 digest of each of the seven dumps. It
+  invalidates approval before reopening writes. An old complete set,
+  missing data and mixed dumps with a rewritten manifest must fail
+  before restore. The current set restores to empty databases once.
+  The runner checks the accounts, grants, keys, roster refresh and
+  old cookies again on the restored stores.
 
 ### Limits
 
-This is an isolated rehearsal. The SQL trigger, worker, status reader
-and fixed assignments belong to the test stack. Only disabling a
-currently linked IAM user queues provider withdrawal. Deleting a user,
-unlinking an account or changing its subject can leave provider sessions
-open. Keep the pilot variables scoped to the test containers. CRM,
-Event and Helpdesk reject an `IAM_ORIGIN` without the pilot credential.
+This is an isolated rehearsal. The SQL triggers, recovery command,
+worker, status reader and fixed assignments belong to the test stack.
+Keep the pilot variables scoped to its containers. CRM, Event and
+Helpdesk reject an `IAM_ORIGIN` without the pilot credential.
 
-The runner is a trusted operator with a bootstrap credential. It
-enforces recovery approval in the walkthrough. A provider administrator
-could bypass that check.
-The withdrawal worker needs organization user management rights and
-Login V2 holds its own login credential. The session reader needs the
-instance-wide `IAM_OWNER_VIEWER` role. It serves only private HTTPS
-requests on the Compose network. Each client uses a separate random
-credential. Neither the apps nor the enrollment page receive any of the
-three privileged credentials. Keep provider administration private.
+The [pilot roles](../tests/browser/zitadel/roles.json) replace the
+provider's default role mappings on this empty instance. Service
+accounts live outside the organization containing the synthetic users.
+The reader has only session read access there. The withdrawal worker
+cannot start enrollment. Only the recovery command holds a credential
+for replacement challenges. Neither the apps nor the enrollment page
+receive it. Login V2 still needs broad session privileges. ZITADEL
+groups deactivation and reactivation under the same user write
+permission. Protect the worker, the command and the Docker host. A
+host administrator can bypass these checks.
+
+The restore approval lives only in the trusted runner's memory.
+Losing it stops recovery. An older backup cannot establish which
+credentials were revoked later. Production recovery still needs an
+independent, durable record of current authorization and revocations.
 
 Existing installations, the guided server install and the optional IAM
-issuer are unchanged. Keep those paths until a separate security review
-covers privilege boundaries, alternate login and recovery methods, real
-hardware, signed logout notifications, upgrade and recovery from an
-older backup. A matching snapshot marker alone cannot prove that the
-latest revocations survived a disaster.
+issuer are unchanged. Keep those paths pending independent review of
+the remaining privileges, alternate login and recovery methods, real
+hardware, signed logout notifications, upgrades and disaster recovery.
 
 ## Six-app passkey check
 
