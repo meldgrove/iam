@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <title>Set up a passkey · Meldgrove</title>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <style>
+      body {
+        font: 1rem/1.55 system-ui;
+        color: #152e24;
+        background: #f5f8f6;
+        margin: 0;
+      }
+      main {
+        max-width: 24rem;
+        margin: 10vh auto;
+        padding: 2rem;
+      }
+      h1 {
+        letter-spacing: -0.04em;
+        line-height: 1.15;
+        margin: 1.5rem 0 0;
+      }
+      b {
+        color: #11643f;
+      }
+      label {
+        display: block;
+        font-weight: 600;
+        margin-top: 1.8rem;
+      }
+      input,
+      button {
+        display: block;
+        width: 100%;
+        padding: 0.75rem;
+        border-radius: 0.55rem;
+        font: inherit;
+        box-sizing: border-box;
+      }
+      input {
+        border: 1px solid #65766e;
+        margin: 0.4rem 0 1rem;
+      }
+      button {
+        color: white;
+        background: #11643f;
+        cursor: pointer;
+        font-weight: 600;
+        border: 0;
+      }
+      button:disabled {
+        opacity: 0.55;
+      }
+    </style>
+    <script type="module" src="/enroll.js"></script>
+  </head>
+  <body>
+    <main>
+      <b>Meldgrove · Local pilot</b>
+      <h1>Set up a passkey</h1>
+      <p>
+        Enter the one-time code from the administrator. This only adds a passkey. Sign in separately
+        afterwards.
+      </p>
+      <form autocomplete="off">
+        <label for="code">Enrollment code</label>
+        <input id="code" type="password" autocomplete="off" required />
+        <button disabled>Create passkey</button>
+      </form>
+      <p role="status"></p>
+    </main>
+  </body>
+</html>

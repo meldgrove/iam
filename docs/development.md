@@ -115,6 +115,54 @@ CI runs it against the production image.
 - Use only `example.invalid` in examples; `scripts/check-public-repository.mjs`
   rejects other hosts and credential-shaped values.
 
+## ZITADEL pilot for IAM and Hub
+
+Run [the pilot](../tests/browser/zitadel/pilot.mjs) on a disposable Linux
+development machine with Docker Compose, OpenSSL and Node.js 26. Use a
+local Docker daemon. Install Chromium and the browser dependencies as in
+the end-to-end check above. The pilot builds IAM from this checkout.
+It uses a pinned Hub image, ZITADEL 4.22.0 and its stock Login V2.
+
+```sh
+node tests/browser/zitadel/pilot.mjs
+```
+
+Add `--review` on a desktop to watch the browsers and pause at enrollment,
+recovery and removal. Press Enter in the terminal to advance. The pilot
+creates its own Compose project, loopback ports, temporary TLS certificate
+and three empty databases. It tears them down on exit. To reuse an IAM
+image built from this checkout, set `PILOT_IAM` to its local tag. Never
+supply real identities or secrets.
+The automated operator applies reviewed mappings only for the two
+synthetic subjects it creates. Chromium uses virtual passkeys.
+
+### What the pilot checks
+
+- ZITADEL is the only OpenID Connect issuer. IAM and Hub use separate
+  confidential clients and local assignments. A new user gets no Hub
+  session until the administrator approves the exact subject. The next
+  Hub sign-in needs no second passkey prompt.
+- The operator starts one passkey registration for an approved subject.
+  The operator keeps the bootstrap token out of IAM, Hub and the
+  enrollment service. That service gets the challenge and a code hash.
+  The service consumes the code before returning the challenge. Unused
+  codes expire after five minutes.
+  Its service account has no assigned roles. It submits the result to
+  ZITADEL for verification. A separate sign-in is still required.
+- Before replacing the member's only key, the administrator removes both
+  app permissions and the operator ends that person's provider sessions.
+  The new device must reach the same two local accounts. The previous
+  browser must stay signed out. The last step disables the member and
+  checks that the administrator still has access.
+
+The runner coordinates separate changes at IAM, Hub and ZITADEL. Disabling
+a user in one system alone does not demonstrate revocation in the others.
+There is no production synchronization or outage guarantee here. This
+trial covers browser sessions only. Protected administrator recovery,
+hardware keys, missed logout notifications and personal API and AI grants
+still need separate proof. The pilot leaves existing sign-in settings
+and the guided installer unchanged.
+
 ## Six-app passkey check
 
 Use isolated development databases, a fresh IAM installation and HTTPS

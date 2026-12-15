@@ -1,0 +1,118 @@
+# Disposable IAM + Hub pilot. Only the proxy and operator API bind host ports.
+x-database: &database
+  image: postgres:18.6-alpine@sha256:77f585114c32fbca283dc835b0596f4e52b51b4c6662d7810b2f4084f60a1873
+  tmpfs: [/var/lib/postgresql]
+  healthcheck:
+    test: ["CMD-SHELL", "pg_isready -U postgres"]
+    interval: 1s
+    retries: 45
+
+services:
+  provider-db.example.invalid:
+    <<: *database
+    environment:
+      POSTGRES_PASSWORD: ${Z_DB}
+  iam-db.example.invalid:
+    <<: *database
+    environment:
+      POSTGRES_PASSWORD: ${IAM_DB}
+  hub-db.example.invalid:
+    <<: *database
+    image: pgvector/pgvector:pg18@sha256:63e9cea029fb69c2afb405eadc3e39e40d0619028d7745d203c04fd3352d3f2d
+    environment:
+      POSTGRES_PASSWORD: ${HUB_DB}
+  provider.example.invalid:
+    image: ghcr.io/zitadel/zitadel:v4.22.0@sha256:03f2e7d52ca60eee277cc8938b2fe65c4d72c19fe86fa9bfc43710e92939d322
+    command: [start-from-init, --masterkey, "${MASTER_KEY}"]
+    user: "${PILOT_USER}"
+    ports: ["127.0.0.1::8080"]
+    volumes: ["${RUN}/keys:/keys"]
+    environment:
+      ZITADEL_PORT: 8080
+      ZITADEL_EXTERNALDOMAIN: login.localhost
+      ZITADEL_EXTERNALPORT: ${PORT}
+      ZITADEL_EXTERNALSECURE: true
+      ZITADEL_TLS_ENABLED: false
+      ZITADEL_TELEMETRY_ENABLED: false
+      ZITADEL_DATABASE_POSTGRES_DSN: postgres://postgres:${Z_DB}@provider-db.example.invalid:5432/postgres?sslmode=disable
+      ZITADEL_FIRSTINSTANCE_PATPATH: /keys/operator.pat
+      ZITADEL_FIRSTINSTANCE_ORG_MACHINE_MACHINE_USERNAME: operator
+      ZITADEL_FIRSTINSTANCE_ORG_MACHINE_MACHINE_NAME: Pilot operator
+      ZITADEL_FIRSTINSTANCE_ORG_MACHINE_PAT_EXPIRATIONDATE: ${EXPIRY}
+      ZITADEL_FIRSTINSTANCE_LOGINCLIENTPATPATH: /keys/login/login.pat
+      ZITADEL_FIRSTINSTANCE_ORG_LOGINCLIENT_MACHINE_USERNAME: login-client
+      ZITADEL_FIRSTINSTANCE_ORG_LOGINCLIENT_MACHINE_NAME: Login
+      ZITADEL_FIRSTINSTANCE_ORG_LOGINCLIENT_PAT_EXPIRATIONDATE: ${EXPIRY}
+      ZITADEL_DEFAULTINSTANCE_FEATURES_LOGINV2_REQUIRED: true
+      ZITADEL_DEFAULTINSTANCE_FEATURES_LOGINV2_BASEURI: ${ISSUER}/ui/v2/login/
+      ZITADEL_OIDC_DEFAULTLOGINURLV2: ${ISSUER}/ui/v2/login/login?authRequest=
+      ZITADEL_OIDC_DEFAULTLOGOUTURLV2: ${ISSUER}/ui/v2/login/logout?post_logout_redirect=
+      ZITADEL_DEFAULTINSTANCE_LOGINPOLICY_ALLOWREGISTER: false
+      ZITADEL_DEFAULTINSTANCE_LOGINPOLICY_HIDEPASSWORDRESET: true
+  login:
+    image: ghcr.io/zitadel/zitadel-login:v4.22.0@sha256:15f547506223991daf840057ab5e220e528e53576a8ce01f7178902901250d8f
+    user: "${PILOT_USER}"
+    environment:
+      ZITADEL_API_URL: http://provider.example.invalid:8080
+      NEXT_PUBLIC_BASE_PATH: /ui/v2/login
+      ZITADEL_SERVICE_USER_TOKEN_FILE: /login/login.pat
+      ZITADEL_SESSION_COOKIE_SECRET: ${COOKIE_KEY}
+      CUSTOM_REQUEST_HEADERS: Host:login.localhost:${PORT},X-Forwarded-Proto:https
+      NEXT_TELEMETRY_DISABLED: "1"
+    volumes: ["${RUN}/keys/login:/login:ro"]
+  enroll:
+    image: node:26.14.0-bookworm-slim@sha256:c54438ba7af5c051f986abcbd084d07111a0c442343f3c27941806a4dddcb57c
+    user: "${PILOT_USER}"
+    read_only: true
+    command: ["node", "/enroll.mjs"]
+    volumes:
+      - ./enroll.mjs:/enroll.mjs:ro
+      - ./enroll.html:/enroll.html:ro
+      - ./provider.mjs:/provider.mjs:ro
+      - ./page.mjs:/page.mjs:ro
+      - ${RUN}/enroll:/run/enroll
+    environment:
+      ISSUER: ${ISSUER}
+  iam:
+    image: ${PILOT_IAM:?}
+    command: [web]
+    volumes: ["${RUN}/tls/ca.crt:/ca.crt:ro"]
+    environment:
+      DATABASE_URL: postgres://postgres:${IAM_DB}@iam-db.example.invalid:5432/postgres
+      APP_URL: ${IAM}
+      AUTH_SECRET: ${IAM_AUTH}
+      ENCRYPTION_KEY: ${IAM_KEY}
+      HEALTHCHECK_TOKEN: ${HEALTH}
+      OIDC_ISSUER: ${ISSUER}
+      OIDC_CLIENT_ID: ${IAM_ID:-}
+      OIDC_CLIENT_SECRET: ${IAM_SECRET:-}
+      NODE_EXTRA_CA_CERTS: /ca.crt
+  hub:
+    # Hub a8610c6, direct OIDC with explicit local assignments.
+    image: ghcr.io/meldgrove/hub@sha256:9101c8b3e6e005d33d5e8312d9f2fe6443c85d017c8c32396e184d4bfafd51f5
+    command: [web]
+    volumes: ["${RUN}/tls/ca.crt:/ca.crt:ro"]
+    environment:
+      DATABASE_URL: postgres://postgres:${HUB_DB}@hub-db.example.invalid:5432/postgres
+      APP_URL: ${HUB}
+      AUTH_SECRET: ${HUB_AUTH}
+      ENCRYPTION_KEY: ${HUB_KEY}
+      DIRECTORY: local
+      OIDC_ISSUER: ${ISSUER}
+      OIDC_CLIENT_ID: ${HUB_ID:-}
+      OIDC_CLIENT_SECRET: ${HUB_SECRET:-}
+      NODE_EXTRA_CA_CERTS: /ca.crt
+      TRUST_PROXY: "true"
+  proxy:
+    depends_on: [login, enroll, iam, hub]
+    image: nginx:1.30.4-alpine@sha256:dc5069ad14f19660b141b21236140b91656bf89bbc3e2417c70ae650cd66104c
+    environment:
+      PORT: ${PORT}
+      NGINX_ENVSUBST_FILTER: "^PORT"
+    volumes:
+      - ./proxy.conf:/etc/nginx/templates/default.conf.template:ro
+      - ${RUN}/tls:/tls:ro
+    ports: ["127.0.0.1:${PORT}:${PORT}"]
+    networks:
+      default:
+        aliases: [login.localhost]
