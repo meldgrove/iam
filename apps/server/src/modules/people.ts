@@ -44,7 +44,7 @@ import { lockPerson } from "../engine/jobs";
 import { fullName, loginName } from "../engine/people";
 import { entitledAccess } from "../engine/policy";
 import { defaultProfileFor } from "../engine/sync";
-import { addToTeam, setTeams, suggestedTeams, teamNames, teamsOf } from "../engine/teams";
+import { addToTeam, setTeams, suggestedTeams, teamIdsOf, teamNames, teamsOf } from "../engine/teams";
 import { eventRows, jobRows, pageNumber, paginate, countOf, taskRows, workflowRows, iso } from "./rows";
 
 const router = new Hono<AppEnv>();
@@ -300,6 +300,38 @@ const FIELD_NAMES: Record<string, string> = {
   notes: "notes",
 };
 
+/**
+ * What decides a person's accounts: whose they are, what they may do, where
+ * a first password goes, and when the schedule starts or ends them. Someone
+ * with a lower role in this app than the person changes none of these.
+ */
+const ACCESS_FIELDS = {
+  workEmail: "work email",
+  personalEmail: "personal email",
+  username: "username",
+  accessProfileId: "access profile",
+  teamIds: "teams",
+  startDate: "start date",
+  endDate: "end date",
+} as const;
+type AccessField = keyof typeof ACCESS_FIELDS;
+
+/** The access fields the save would change. Compares what is saved, so an unchanged form changes none. */
+function changedAccess(person: Person, currentTeamIds: number[], values: Values): AccessField[] {
+  const email = (value: string | null | undefined) => (value ?? "").trim().toLowerCase();
+  const ids = (list: number[]) => [...list].sort((a, b) => a - b).join();
+  const changed: Record<AccessField, boolean> = {
+    workEmail: email(person.workEmail) !== email(values.workEmail),
+    personalEmail: email(person.personalEmail) !== email(values.personalEmail),
+    username: person.username !== values.username,
+    accessProfileId: person.accessProfileId !== values.accessProfileId,
+    teamIds: ids(currentTeamIds) !== ids(values.teamIds),
+    startDate: person.startDate !== values.startDate,
+    endDate: person.endDate !== values.endDate,
+  };
+  return (Object.keys(changed) as AccessField[]).filter((key) => changed[key]);
+}
+
 /** Adds a person from the checked values of the form, and audits it. */
 export async function addPerson(values: Values, actor: Actor): Promise<Person> {
   return atomic(async () => {
@@ -342,15 +374,23 @@ export async function updatePerson(
     const changed = Object.keys(FIELD_NAMES).filter(
       (key) => (person[key as keyof Person] ?? null) !== (submitted[key as keyof Values] ?? null),
     );
-    const { teamIds, ...row } = values;
-    // Changing the end date can cause the worker to turn off the linked app user.
     // The operator can manage every app user.
     const higher = !isOperator(actor) && (await higherRoleAppUser(person, actor));
     if (higher && higher.role === "superadmin")
       throw new AppError(403, "forbidden", "Only superadmins can manage a superadmin's person record.");
-    if (changed.includes("endDate") && higher) {
-      throw validationError({ endDate: "Only an admin can change this person's end date." });
+    if (higher) {
+      // An unchanged form assigns no default profile to someone without one.
+      if (input.accessProfileId === person.accessProfileId) values.accessProfileId = person.accessProfileId;
+      const refused = changedAccess(person, await teamIdsOf(id), values);
+      if (refused.length > 0) {
+        throw validationError(
+          Object.fromEntries(
+            refused.map((key) => [key, `Only an admin can change this person's ${ACCESS_FIELDS[key]}.`]),
+          ),
+        );
+      }
     }
+    const { teamIds, ...row } = values;
     const update: Partial<Person> = { ...row };
     if (changed.includes("startDate") || changed.includes("accessProfileId")) update.onboardingPaused = false;
     await q().update(people).set(update).where(eq(people.id, id));
@@ -390,8 +430,10 @@ router.post("/people/:id/teams", async (c) => {
   const { teamId } = await jsonBody(c, addToTeamSchema);
   const message = await atomic(async () => {
     const person = await lockPerson(id);
-    if ((await higherRoleAppUser(person, user))?.role === "superadmin")
+    const higher = await higherRoleAppUser(person, user);
+    if (higher?.role === "superadmin")
       throw new AppError(403, "forbidden", "Only superadmins can manage a superadmin's teams.");
+    if (higher) throw new AppError(403, "forbidden", "Only an admin can change this person's teams.");
     const [team] = await q().select().from(teams).where(eq(teams.id, teamId));
     if (!team)
       throw validationError({

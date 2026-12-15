@@ -1,4 +1,4 @@
-import { and, asc, eq, gte, inArray, notInArray } from "drizzle-orm";
+import { and, asc, eq, gte, inArray, isNull, notInArray, sql } from "drizzle-orm";
 import {
   OPEN_WORKFLOW_STATUSES,
   PERSON_STATUS_LABELS,
@@ -27,7 +27,7 @@ import { protectedSuperadmin } from "../auth/policy";
 import { addDays, formatDate, today } from "../core/time";
 import { removableGroups } from "./accounts";
 import { isOperator, record, userIdOf, type Operator } from "./audit";
-import { lockPerson, refreshWorkflow, startJobs, stopWorkflow, type JobState } from "./jobs";
+import { lockPerson, openPersonTask, refreshWorkflow, startJobs, stopWorkflow, type JobState } from "./jobs";
 import { fullName } from "./people";
 import { desiredAccess, entitledAccess, managedGroupIds, provisioningConnections, snapshot } from "./policy";
 import { loadSettings } from "./settings";
@@ -166,6 +166,7 @@ export async function startWorkflow(
     }
     if (kind === "offboarding") {
       await deactivateAppUser(person, actor);
+      await askAboutUnlinkedAppUsers(person);
       await revokeForOffboarding(person.id, actor);
     }
     const [workflow] = await q()
@@ -217,15 +218,38 @@ async function supersedeOpenWorkflows(personId: number): Promise<number[]> {
   return ids;
 }
 
+/**
+ * Active app users with the person's work email that are linked to nobody.
+ * The link is optional (the first superadmin starts without one), so such a
+ * user is most likely the person's.
+ */
+async function unlinkedAppUsers(personId: number): Promise<User[]> {
+  return q()
+    .select()
+    .from(users)
+    .where(
+      and(
+        isNull(users.personId),
+        eq(users.isActive, true),
+        sql`lower(${users.email}) = (select lower(${people.workEmail}) from ${people} where ${people.id} = ${personId})`,
+      ),
+    )
+    .orderBy(asc(users.id));
+}
+
+/** The person's app user, linked or with their work email, when it has a higher role than the actor. */
 export async function higherRoleAppUser(
   person: Pick<Person, "id">,
   actor: Pick<User, "role">,
 ): Promise<User | null> {
-  const [user] = await q().select().from(users).where(eq(users.personId, person.id)).limit(1);
-  if (user && actor.role !== "superadmin" && (await protectedSuperadmin(user)))
-    return { ...user, role: "superadmin" };
-  if (user?.isActive && (ROLE_RANK[user.role] ?? 0) > (ROLE_RANK[actor.role] ?? 0)) return user;
-  return null;
+  const linked = await q().select().from(users).where(eq(users.personId, person.id)).limit(1);
+  const theirs = [...linked, ...(await unlinkedAppUsers(person.id))];
+  if (actor.role !== "superadmin") {
+    for (const user of theirs) if (await protectedSuperadmin(user)) return { ...user, role: "superadmin" };
+  }
+  return (
+    theirs.find((user) => user.isActive && (ROLE_RANK[user.role] ?? 0) > (ROLE_RANK[actor.role] ?? 0)) ?? null
+  );
 }
 
 /**
@@ -246,6 +270,25 @@ async function checkMayChange(person: Person, actor: Pick<User, "role">, kind: W
 
 function withArticle(noun: string): string {
   return `${"aeiou".includes(noun.slice(0, 1)) ? "an" : "a"} ${noun}`;
+}
+
+/**
+ * An app user that only has the person's work email stays on: an address can
+ * be shared or handed on, so a person decides.
+ */
+async function askAboutUnlinkedAppUsers(person: Person): Promise<void> {
+  for (const user of await unlinkedAppUsers(person.id)) {
+    await openPersonTask(
+      person,
+      `Check the app user ${user.email} of ${fullName(person)}`,
+      [
+        `${fullName(person)} is offboarded. The app user ${user.email} has their work email but is not ` +
+          "linked to them, so it was not turned off and can still sign in to this app.",
+        "If it is theirs, turn it off in Admin › Users and roles (an admin can; for a superadmin, " +
+          "a superadmin), then complete this task.",
+      ].join("\n\n"),
+    );
+  }
 }
 
 async function deactivateAppUser(person: Person, actor: Actor): Promise<void> {

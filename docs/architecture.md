@@ -42,7 +42,8 @@ the person to planned, and the schedule does not start it again until the
 start date or the access profile changes (an approver can still start it).
 Onboarding refuses an end date that has passed: clear or change it first, or
 the schedule would offboard the person right after. Offboarding turns off the
-person's app user at once.
+person's app user at once. An active app user that has the person's work email
+but is not linked to anyone stays on, and a task asks a person to check it.
 
 A cancel comes too late for a job that is already running: its change may
 already have happened in the connected app. The job finishes and its result

@@ -14,7 +14,8 @@ explains how the pieces work together.
   Personio's names for the person page.
 - **App user**: someone who may use this app, with a role (viewer, approver,
   admin). May be linked to a person; offboarding that person turns the app
-  user off.
+  user off. One with a person's work email and no link counts as theirs when
+  roles are compared, but only a person turns it off.
 - **Identity request**: another app's request to add a person (open,
   approved, rejected, cancelled). An approver adds the person from it, links
   a person already here, or rejects it. Only the person types chosen in
@@ -51,7 +52,8 @@ explains how the pieces work together.
 - **Job**: one change at one connection: create or update an account, or
   disable it. Run by the worker, retried on passing errors.
 - **Task**: work for a person: a change in an app without automation, a failed
-  job, groups a job could not update, or sign-in details to hand over.
+  job, groups a job could not update, sign-in details to hand over, or an app
+  user to check after an offboarding.
 - **Held removal**: an automatic removal over the daily removal limit; it
   waits for an admin's approval.
 - **Read-only mode**: a deployment setting (`READ_ONLY=1`). The app reads

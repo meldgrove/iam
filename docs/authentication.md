@@ -19,8 +19,16 @@ and migration instructions below apply to direct external sign-in.
 An app user can be linked to a person. Starting that person's offboarding
 turns the app user off at once. Because of that, only someone with the same
 or a higher role can start it: an approver cannot offboard an admin of this
-app. The same role rule applies to changing a person's end date. The
-schedule starts offboarding after the end date currently on record has passed.
+app. The same role rule applies to changing the person's work email, personal
+email, username, access profile, teams, start date and end date; other details
+stay editable. The schedule starts offboarding after the end date currently on
+record has passed.
+
+The link is optional. An active app user that is linked to nobody and has a
+person's work email protects that person in the same way. Offboarding does not
+turn such an app user off, because an address can belong to someone else: it
+opens a task that names the app user, and a person decides. Link app users to
+their people in Admin › Users and roles.
 
 ## Any OpenID Connect provider
 
