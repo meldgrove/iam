@@ -42,7 +42,14 @@ the person to planned, and the schedule does not start it again until the
 start date or the access profile changes (an approver can still start it).
 Onboarding refuses an end date that has passed: clear or change it first, or
 the schedule would offboard the person right after. Offboarding turns off the
-person's app user at once.
+person's app user at once. An active app user that has the person's work email
+but is not linked to anyone stays on, and a task asks a person to check it.
+
+Planned and offboarded people can be archived, but not while this app knows
+an active account of theirs (a cancelled onboarding may leave one): offboard
+them first. If the account is already off in the connected app, "Compare
+accounts now" on the connection records that. An archived person who still
+has an active account can be offboarded, and archived again afterwards.
 
 A cancel comes too late for a job that is already running: its change may
 already have happened in the connected app. The job finishes and its result
@@ -62,7 +69,9 @@ connection in automatic mode it calls the adapter:
   An account found without its saved ID must be the person's. A user found
   by username whose email is not the person's work email (Keycloak, SCIM,
   Relution), or several users with that username or email, stop the job
-  with nothing changed. A Google address that is an alias of another user
+  with nothing changed. The same goes for a person without a work email: a
+  user with an email is not taken as theirs. Add the work email, or correct
+  the username. A Google address that is an alias of another user
   is not the person's account (creating it stops the job). The job then
   changes exactly the account whose owner it checked.
 - *Disable account*: remove the managed groups (unless the adapter keeps
@@ -195,11 +204,11 @@ None of these change anything in a connected app.
   read-only mode too.
 - **Account comparison** reads all accounts, links unlinked accounts to people
   by work email or username (only on a unique match, and never by username to
-  an account whose email is not the person's work email), marks accounts it no
-  longer sees as missing, and reports drift: people who should have an
-  account but have none, and active accounts the person's access does not
-  grant (including planned people, e.g. after a cancelled onboarding, and
-  offboarded people). Fixing drift is an access update or offboarding an
+  an account whose email is not the person's work email, also when the person
+  has none), marks accounts it no longer sees as missing, and reports drift:
+  people who should have an account but have none, and active accounts the person's access does not
+  grant (including planned people, e.g. after a cancelled onboarding,
+  offboarded people and archived people). Fixing drift is an access update or offboarding an
   approver starts. A scheduled comparison whose listing lacks at least 10,
   and more than half, of the accounts it saw before fails and records
   nothing: such an answer is more likely broken than true. "Compare

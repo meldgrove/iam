@@ -19,8 +19,17 @@ and migration instructions below apply to direct external sign-in.
 An app user can be linked to a person. Starting that person's offboarding
 turns the app user off at once. Because of that, only someone with the same
 or a higher role can start it: an approver cannot offboard an admin of this
-app. The same role rule applies to changing a person's end date. The
-schedule starts offboarding after the end date currently on record has passed.
+app. The same role rule applies to changing the person's work email, personal
+email, username, access profile, teams, start date and end date; other details
+stay editable. The schedule starts offboarding after the end date currently on
+record has passed.
+
+The link is optional. An active app user that is linked to nobody and has a
+person's work email protects that person in the same way, and someone with a
+lower role cannot enter that address for another person. Offboarding does not
+turn such an app user off, because an address can belong to someone else: it
+opens a task that names the app user, and a person decides. Link app users to
+their people in Admin › Users and roles.
 
 ## Any OpenID Connect provider
 
@@ -211,5 +220,25 @@ user and offboarding their linked person also revoke sessions. A provider
 login never reactivates a disabled user.
 
 IAM teams and access profiles control grants to connected apps. Assign them
-explicitly on a managed person, then apply access. They do not grant an IAM
-staff role. Use the connected app's comparison to check for drift.
+explicitly on a managed person, then apply access. Use the connected app's
+comparison to check for drift.
+
+## Staff roles through teams and profiles
+
+In groups mode, a team or access profile can still lead to an IAM role: when
+IAM also manages the groups of the provider it signs in with, and the team or
+profile holds a group from `OIDC_ADMIN_GROUPS`, `OIDC_APPROVER_GROUPS` or
+`OIDC_SUPERADMIN_GROUPS`. Nobody can hand out a role above their own this way.
+For an approver, IAM refuses
+
+- to assign such a team or profile, also the default profile, when adding or
+  editing a person, adding them to a team or approving an identity request;
+- to change the work email, personal email or username of a person who has
+  such an assignment, because the group would reach another account;
+- to start an onboarding or access update that gives the group.
+
+Admins can do this on purpose for admin and approver groups. The schedule
+applies what they assigned. IAM compares the group's path and its name with
+the configured groups, since a provider may send either. It recognizes the
+provider's connection by the Keycloak realm, or else by the host of its URL.
+Local roles and native sign-in are not affected.

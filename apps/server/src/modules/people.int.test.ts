@@ -3,6 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { OPEN_WORKFLOW_STATUSES } from "@iam/shared/labels";
 import { getDb, getPool } from "../db/client";
 import {
+  accounts,
   auditEvents,
   people,
   users,
@@ -207,6 +208,19 @@ describe("people", () => {
     ).toBe(200);
     const [workflow] = await getDb().select().from(workflows).where(eq(workflows.kind, "offboarding"));
     expect(OPEN_WORKFLOW_STATUSES).toContain(workflow!.status);
+  });
+
+  it("offers to offboard an archived person who still has an active account", async () => {
+    const { connection, person } = await standardSetup();
+    const approver = await makeUser("approver");
+    await getDb().update(people).set({ status: "archived" }).where(eq(people.id, person.id));
+    await getDb().insert(accounts).values({
+      connectionId: connection.id,
+      personId: person.id,
+      status: "active",
+    });
+    const page = await request("GET", `/api/v1/people/${person.id}`, { user: approver });
+    expect(page.body.can).toEqual({ onboard: true, update: false, offboard: true, archive: false });
   });
 
   it("lifts a paused onboarding with a new start date", async () => {

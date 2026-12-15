@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, asc, desc, eq, inArray, lt, lte, ne, notInArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, lt, lte, ne, notInArray, sql } from "drizzle-orm";
 import {
   FINISHED_JOB_STATUSES,
   JOB_ACTION_LABELS,
@@ -1040,6 +1040,33 @@ async function openTask(
     })
     .returning();
   return task!;
+}
+
+/** Opens a task about a person that belongs to no job, unless the same one is open. The caller holds the person's lock. */
+export async function openPersonTask(
+  person: Pick<Person, "id">,
+  title: string,
+  instructions: string,
+): Promise<void> {
+  const values = { kind: "change" as const, title: title.slice(0, 300), personId: person.id };
+  const [existing] = await q()
+    .select({ id: tasks.id })
+    .from(tasks)
+    .where(
+      and(
+        eq(tasks.personId, person.id),
+        isNull(tasks.jobId),
+        eq(tasks.status, "open"),
+        eq(tasks.title, values.title),
+      ),
+    )
+    .limit(1);
+  if (existing) return;
+  const [task] = await q()
+    .insert(tasks)
+    .values({ ...values, instructions })
+    .returning();
+  notifyAfterCommit([task!]);
 }
 
 // -- read-only mode ----------------------------------------------------------------

@@ -15,6 +15,7 @@ import {
   type SyncKind,
   type SyncRun,
 } from "../db/schema";
+import { isConcurrentChange } from "../db/errors";
 import { atomic, q } from "../db/tx";
 import { logger } from "../logger";
 import { recordListing } from "./accounts";
@@ -259,7 +260,6 @@ export async function drift(connection: Connection): Promise<Record<string, unkn
   const everyone = await q()
     .select()
     .from(people)
-    .where(ne(people.status, "archived"))
     .orderBy(asc(people.lastName), asc(people.firstName), asc(people.id));
   for (const person of everyone) {
     const shouldHave = (await desiredAccess(person)).has(connection.id);
@@ -269,7 +269,7 @@ export async function drift(connection: Connection): Promise<Record<string, unkn
       missingAccess.push({ id: person.id, name: fullName(person) });
     }
     // Planned people keep what a cancelled onboarding created.
-    if (active && !shouldHave && ["planned", "offboarded", "active"].includes(person.status)) {
+    if (active && !shouldHave && ["planned", "offboarded", "archived", "active"].includes(person.status)) {
       unexpectedAccess.push({ id: person.id, name: fullName(person), status: person.status });
     }
   }
@@ -298,6 +298,12 @@ type PeopleSummary = {
   skipped?: { source_id: string; reason: string }[];
 };
 
+/** What one record adds to the summary. */
+type RecordSummary = Pick<
+  PeopleSummary,
+  "created" | "updated" | "work_email_differs" | "inactive_without_end_date"
+>;
+
 export async function importPeople(connection: Connection, actor: Actor = null): Promise<SyncRun> {
   return run(connection, "people", actor, async (adapter) => {
     if (kindOf(connection) !== AdapterKind.HR_SOURCE)
@@ -312,9 +318,33 @@ export async function importPeople(connection: Connection, actor: Actor = null):
       not_listed: [],
     };
     const listedIds = new Set<string>();
+    const skipped: [string, string][] = [];
     for (const item of records) {
       listedIds.add(item.externalId);
-      await atomic(() => importRecord(connection, item, summary, actor));
+      // Counts only once the record is saved: a rolled back one is not in the summary.
+      const found: RecordSummary = {
+        created: [],
+        updated: [],
+        work_email_differs: [],
+        inactive_without_end_date: [],
+      };
+      try {
+        await atomic(() => importRecord(connection, item, found, actor));
+      } catch (error) {
+        // Someone took the same work email meanwhile: one record must not hold up
+        // the others, whose end dates start their offboarding. Anything else
+        // (a lost database) ends the import.
+        if (!isConcurrentChange(error)) throw error;
+        skipped.push([
+          item.externalId,
+          "Someone else changed this at the same time. The next import tries again.",
+        ]);
+        continue;
+      }
+      summary.created.push(...found.created);
+      summary.updated.push(...found.updated);
+      summary.work_email_differs.push(...found.work_email_differs);
+      summary.inactive_without_end_date.push(...found.inactive_without_end_date);
     }
     const notListed = await q()
       .select()
@@ -329,7 +359,7 @@ export async function importPeople(connection: Connection, actor: Actor = null):
       .orderBy(asc(people.lastName), asc(people.firstName), asc(people.id))
       .limit(100);
     summary.not_listed = notListed.map((person) => ({ id: person.id, name: fullName(person) }));
-    summary.skipped = (adapter.skipped ?? [])
+    summary.skipped = [...skipped, ...(adapter.skipped ?? [])]
       .slice(0, 100)
       .map(([sourceId, reason]) => ({ source_id: sourceId, reason }));
     return summary;
@@ -369,7 +399,7 @@ const iexact = (column: typeof people.workEmail, value: string) => sql`lower(${c
 export async function importRecord(
   connection: Connection,
   item: HRRecord,
-  summary: PeopleSummary,
+  summary: RecordSummary,
   actor: Actor,
 ): Promise<void> {
   // Locked: the import saves the whole row, which must not write back a status
@@ -417,16 +447,9 @@ export async function importRecord(
     : [];
   if (person === undefined) {
     if (!item.active || (item.endDate && item.endDate < today())) return;
-    if (email) {
-      const taken = await q()
-        .select({ id: people.id })
-        .from(people)
-        .where(iexact(people.workEmail, email))
-        .limit(1);
-      if (taken.length > 0) {
-        summary.work_email_differs.push({ source_id: item.externalId, email });
-        return;
-      }
+    if (email && (await workEmailTaken(email))) {
+      summary.work_email_differs.push({ source_id: item.externalId, email });
+      return;
     }
     const profile = await defaultProfileFor(values.personType);
     const [created] = await q()
@@ -467,10 +490,12 @@ export async function importRecord(
     update.sourceId = item.externalId;
     changed.source = ["", connection.name];
   }
-  if (email && !person.workEmail) {
+  // Somebody else may have the address, e.g. the same person added by hand: the
+  // other fields count all the same, above all the end date.
+  if (email && !person.workEmail && !(await workEmailTaken(email))) {
     update.workEmail = email;
     changed.work_email = ["", email];
-  } else if (email && person.workEmail && person.workEmail.toLowerCase() !== email) {
+  } else if (email && person.workEmail?.toLowerCase() !== email) {
     summary.work_email_differs.push({ id: person.id, name: fullName(person), email });
   }
   if (!item.active && !item.endDate) {
@@ -488,6 +513,15 @@ export async function importRecord(
       details: { changes: changed },
     });
   }
+}
+
+async function workEmailTaken(email: string): Promise<boolean> {
+  const taken = await q()
+    .select({ id: people.id })
+    .from(people)
+    .where(iexact(people.workEmail, email))
+    .limit(1);
+  return taken.length > 0;
 }
 
 /** The access profile that is the default for a person type, if any. */

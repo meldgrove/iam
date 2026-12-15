@@ -616,6 +616,27 @@ describe("the Keycloak adapter", () => {
     expect(keycloak.memberships.get(other)).toEqual(new Set());
   });
 
+  it("never gives a person without a work email the user of someone else", async () => {
+    const other = keycloak.addUser("ada", "ada.byron@example.invalid");
+    const volunteer = spec({ lastName: "Smith", email: "", personalEmail: "ada.byron@example.invalid" });
+    const refusal = /username ada belongs to a user with an email, but the person has no work email/;
+    const ensure = { groups: new Set(["g-wiki"]), managedGroups: new Set(["g-wiki"]) };
+    await raises(adapterFor(keycloak).ensureAccount(volunteer, ensure), AdapterError, refusal);
+    await raises(adapterFor(keycloak).createAccount(volunteer), AdapterError, refusal);
+    await raises(
+      adapterFor(keycloak).disableAccount(volunteer, { managedGroups: new Set() }),
+      AdapterError,
+      refusal,
+    );
+    expect(keycloak.callsTo("PUT", `/users/${other}`)).toEqual([]);
+    expect(keycloak.memberships.get(other)).toEqual(new Set());
+    // The saved ID proves whose account it is; a user without an email is taken as theirs.
+    const byId = await adapterFor(keycloak).findAccount(volunteer, other);
+    expect(byId!.externalId).toBe(other);
+    keycloak.users.get(other)!.email = "";
+    expect((await adapterFor(keycloak).findAccount(volunteer))!.externalId).toBe(other);
+  });
+
   it("takes a managed default group from a new user", async () => {
     keycloak.defaultGroups = new Set(["g-sales"]);
     const result = await adapterFor(keycloak).ensureAccount(spec(), {

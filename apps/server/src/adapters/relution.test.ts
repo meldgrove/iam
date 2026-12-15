@@ -386,6 +386,14 @@ describe("Relution", () => {
     expect(error.message).toBe(someoneElses("ada@example.invalid"));
   });
 
+  it("never gives a person without a work email the user of someone else", async () => {
+    fake.addUser("u-7", "ada.byron@example.invalid");
+    fake.user("u-7").name = "ada";
+    const error = await failure(adapter.findAccount({ ...SPEC, email: "" }));
+    expect(error).toBeInstanceOf(AdapterError);
+    expect(error.message).toContain("the person has no work email");
+  });
+
   it("takes a username match without an email as theirs", async () => {
     fake.addUser("u-1", "");
     fake.user("u-1").name = "ada";

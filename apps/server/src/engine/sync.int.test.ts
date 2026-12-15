@@ -412,6 +412,80 @@ describe("reads from connections", () => {
     ]);
   });
 
+  it("reports a work email someone else has and imports the rest of the record, and everyone after it", async () => {
+    const hr = await makeHrConnection();
+    const start = addDays(today(), 10);
+    const ada = hrRecord({ externalId: "1", firstName: "Ada", lastName: "Lovelace", startDate: start });
+    const zoe = hrRecord({ externalId: "2", firstName: "Zoe", lastName: "Last", startDate: start });
+    FAKE_HR.records = [ada, zoe];
+    await importPeople(hr);
+    // Someone adds her by hand with the new address instead of completing the record.
+    await otherPerson({ firstName: "Ada", lastName: "L", workEmail: "ada@example.invalid" });
+    const end = addDays(start, 60);
+    Object.assign(ada, { workEmail: "Ada@example.invalid", endDate: end });
+    Object.assign(zoe, { endDate: end });
+    const run = await importPeople(hr);
+    expect(run.status, run.error).toBe("succeeded");
+    const [imported] = await getDb().select().from(people).where(eq(people.sourceId, "1"));
+    expect([imported!.workEmail, imported!.endDate]).toEqual([null, end]);
+    const [last] = await getDb().select().from(people).where(eq(people.sourceId, "2"));
+    expect(last!.endDate, "a leaver after the record gets the end date").toBe(end);
+    expect(run.summary).toMatchObject({
+      work_email_differs: [{ id: imported!.id, name: "Ada Lovelace", email: "ada@example.invalid" }],
+      updated: [{ fields: ["end_date"] }, { fields: ["end_date"] }],
+      skipped: [],
+    });
+  });
+
+  it("skips only the record whose work email someone takes while the import saves it", async () => {
+    const hr = await makeHrConnection();
+    const ada = hrRecord({ externalId: "1", firstName: "Ada", lastName: "Lovelace" });
+    const zoe = hrRecord({ externalId: "2", firstName: "Zoe", lastName: "Last" });
+    FAKE_HR.records = [ada, zoe];
+    await importPeople(hr);
+    const end = addDays(today(), 60);
+    // Inactive without an end date: the summary must not name a record that was rolled back.
+    Object.assign(ada, { workEmail: "ada@example.invalid", jobTitle: "Analyst", active: false });
+    Object.assign(zoe, { endDate: end });
+    const thread = await changeMeanwhile(() =>
+      q().insert(people).values({ firstName: "Ada", lastName: "L", workEmail: "ada@example.invalid" }),
+    );
+    const run = await importPeople(hr);
+    await thread.join();
+    expect(run.status, run.error).toBe("succeeded");
+    const [imported] = await getDb().select().from(people).where(eq(people.sourceId, "1"));
+    expect([imported!.workEmail, imported!.jobTitle]).toEqual([null, ""]);
+    const [last] = await getDb().select().from(people).where(eq(people.sourceId, "2"));
+    expect(last!.endDate).toBe(end);
+    expect(run.summary).toMatchObject({
+      updated: [{ id: last!.id, fields: ["end_date"] }],
+      inactive_without_end_date: [],
+      skipped: [
+        {
+          source_id: "1",
+          reason: "Someone else changed this at the same time. The next import tries again.",
+        },
+      ],
+    });
+  });
+
+  it("ends the import when the database is lost", async () => {
+    const hr = await makeHrConnection();
+    FAKE_HR.records = [hrRecord({ externalId: "1", firstName: "Ada", lastName: "Lovelace" })];
+    const original = pg.Client.prototype.query;
+    vi.spyOn(pg.Client.prototype, "query").mockImplementation(function (this: pg.Client, ...args: unknown[]) {
+      const text = typeof args[0] === "string" ? args[0] : ((args[0] as { text?: string })?.text ?? "");
+      if (/insert into "iam_person"/i.test(text)) {
+        return Promise.reject(Object.assign(new Error("Connection terminated"), { code: "ECONNRESET" }));
+      }
+      return (original as (...a: unknown[]) => unknown).apply(this, args);
+    } as never);
+    const run = await importPeople(hr);
+    vi.restoreAllMocks();
+    expect(run.status).toBe("failed");
+    expect(run.error).toContain("Unexpected error");
+  });
+
   it("reports people missing from HR and does not offboard them", async () => {
     const hr = await makeHrConnection();
     const person = await otherPerson({
@@ -758,6 +832,16 @@ describe("reads from connections", () => {
     expect(summaryOf(run).unexpected_access).toEqual([
       { id: person.id, name: "Ada Lovelace", status: "planned" },
     ]);
+  });
+
+  it("reports archived people with active accounts as drift", async () => {
+    const { connection, person } = await standardSetup();
+    await updatePerson(person.id, { status: "archived" });
+    STORE.accounts.set("x1", listedAccount({ username: "ada", email: "ada@example.invalid" }));
+    const unexpected = async () => summaryOf(await compareAccounts(connection)).unexpected_access;
+    expect(await unexpected()).toEqual([{ id: person.id, name: "Ada Lovelace", status: "archived" }]);
+    STORE.accounts.get("x1")!.active = false;
+    expect(await unexpected()).toEqual([]);
   });
 
   it("offboards a planned person with an app user", async () => {

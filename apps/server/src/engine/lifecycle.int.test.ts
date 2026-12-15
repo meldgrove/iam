@@ -292,6 +292,59 @@ describe("workflows, jobs and tasks (test_lifecycle.py)", () => {
     expect(await auditOf("person.archived")).toEqual([]);
   });
 
+  it("archiving waits until no account is active", async () => {
+    const { person } = await standardSetup();
+    const approver = await makeUser("approver");
+    const workflow = await startWorkflow(person.id, "onboarding");
+    const job = await jobOf(workflow.id);
+    // The cancel comes too late for the account: it exists, and the person is planned again.
+    const claim = (await claimNextJob())!;
+    await cancelWorkflow(workflow.id, { actor: approver });
+    await runJob(claim);
+    expect((await getJob(job.id)).status).toBe("succeeded");
+    expect((await getPerson(person.id)).status).toBe("planned");
+    expect((await accountOf(person.id)).status).toBe("active");
+    await expectRaises(
+      archivePerson(person.id, { actor: approver }),
+      LifecycleError,
+      /^Ada Lovelace still has an active account at Fake app\. Start the offboarding first/,
+    );
+    expect((await getPerson(person.id)).status).toBe("planned");
+
+    await startWorkflow(person.id, "offboarding", { actor: approver });
+    await runAll();
+    await archivePerson(person.id, { actor: approver });
+    expect((await getPerson(person.id)).status).toBe("archived");
+  });
+
+  it("offboards an archived person only while an account is active", async () => {
+    const { connection, person } = await standardSetup();
+    const approver = await makeUser("approver");
+    await setPerson(person.id, { status: "archived" });
+    await expectRaises(
+      startWorkflow(person.id, "offboarding", { actor: approver }),
+      LifecycleError,
+      /cannot start while Ada Lovelace is archived/,
+    );
+    STORE.accounts.set("x1", {
+      username: "ada",
+      email: "ada@example.invalid",
+      active: true,
+      groups: new Set(["g-staff"]),
+    });
+    await db().insert(accounts).values({
+      connectionId: connection.id,
+      personId: person.id,
+      externalId: "x1",
+      status: "active",
+    });
+    await startWorkflow(person.id, "offboarding", { actor: approver });
+    await runAll();
+    expect(STORE.accounts.get("x1")).toMatchObject({ active: false, groups: new Set() });
+    expect((await getPerson(person.id)).status).toBe("offboarded");
+    await archivePerson(person.id, { actor: approver });
+  });
+
   it("onboarding needs an access profile", async () => {
     const { person } = await standardSetup();
     await setPerson(person.id, { accessProfileId: null });

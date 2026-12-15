@@ -2,7 +2,7 @@ import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import { ensureResult, externalAccount } from "../adapters/base";
 import { getDb } from "../db/client";
-import { accounts, connections, jobs, tasks, type Account } from "../db/schema";
+import { accounts, connections, jobs, people, tasks, type Account } from "../db/schema";
 import { STORE, type FakeAccount } from "../test/fake-adapter";
 import { makeUser, standardSetup, useEngineFixtures } from "../test/fixtures";
 import { recordJobResult } from "./accounts";
@@ -42,6 +42,22 @@ describe("accounts", () => {
     const account = await accountOf(person.id);
     expect(account.externalId).toBe("x1");
     expect(account.appliedGroups).toEqual(["g-eng", "g-staff"]);
+  });
+
+  it("never links an account with an email to a person without a work email by username", async () => {
+    const { connection, person } = await standardSetup();
+    await getDb().update(people).set({ workEmail: null, username: "asmith" }).where(eq(people.id, person.id));
+    STORE.accounts.set("x1", listed({ username: "asmith", email: "alan.smith@example.invalid" }));
+    await compareAccounts(connection);
+    expect(await accountOf(person.id)).toBeUndefined();
+    // Linked already, or without an email: the account stays, or becomes, theirs.
+    STORE.accounts.get("x1")!.email = "";
+    await getDb().delete(accounts);
+    await compareAccounts(connection);
+    expect((await accountOf(person.id)).externalId).toBe("x1");
+    STORE.accounts.get("x1")!.email = "alan.smith@example.invalid";
+    await compareAccounts(connection);
+    expect((await accountOf(person.id)).externalId).toBe("x1");
   });
 
   it("keeps values the app does not report", async () => {

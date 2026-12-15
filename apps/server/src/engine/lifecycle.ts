@@ -1,13 +1,13 @@
-import { and, asc, eq, gte, inArray, notInArray } from "drizzle-orm";
+import { and, asc, eq, gte, inArray, isNull, notInArray, sql } from "drizzle-orm";
 import {
   OPEN_WORKFLOW_STATUSES,
   PERSON_STATUS_LABELS,
-  ROLE_LABELS,
   ROLE_RANK,
   WORKFLOW_KIND_LABELS,
 } from "@iam/shared/labels";
 import {
   accounts,
+  connections,
   jobs,
   people,
   sessions,
@@ -27,10 +27,11 @@ import { protectedSuperadmin } from "../auth/policy";
 import { addDays, formatDate, today } from "../core/time";
 import { removableGroups } from "./accounts";
 import { isOperator, record, userIdOf, type Operator } from "./audit";
-import { lockPerson, refreshWorkflow, startJobs, stopWorkflow, type JobState } from "./jobs";
+import { lockPerson, openPersonTask, refreshWorkflow, startJobs, stopWorkflow, type JobState } from "./jobs";
 import { fullName } from "./people";
 import { desiredAccess, entitledAccess, managedGroupIds, provisioningConnections, snapshot } from "./policy";
 import { loadSettings } from "./settings";
+import { aRole, groupAndRole, staffGroupIn } from "./staff-groups";
 
 /**
  * Workflows: onboarding, access updates and offboarding of one person.
@@ -73,13 +74,30 @@ const ARCHIVABLE: PersonStatus[] = ["planned", "offboarded"];
 /** An app user, the operator (`cli`, with a superadmin's rights), or nobody: the schedule. */
 type Actor = Pick<User, "id" | "email" | "role"> | Operator | null;
 
-/** Whether a workflow of this kind may start for the person now. */
-export function canStart(person: Pick<Person, "status">, kind: WorkflowKind): boolean {
-  return ALLOWED_FROM[kind].includes(person.status);
+/**
+ * Whether a workflow of this kind may start for the person now. Archived
+ * people can be offboarded only while they have an active account.
+ */
+export async function canStart(person: Pick<Person, "id" | "status">, kind: WorkflowKind): Promise<boolean> {
+  if (ALLOWED_FROM[kind].includes(person.status)) return true;
+  return (
+    kind === "offboarding" && person.status === "archived" && (await activeAccountsAt(person.id)).length > 0
+  );
 }
 
 export async function canArchive(person: Pick<Person, "id" | "status">): Promise<boolean> {
   return ARCHIVABLE.includes(person.status) && !(await hasOpenWorkflow(person.id));
+}
+
+/** The names of the connections where the person has an active account, turned-off ones too. */
+async function activeAccountsAt(personId: number): Promise<string[]> {
+  const rows = await q()
+    .select({ name: connections.name })
+    .from(accounts)
+    .innerJoin(connections, eq(connections.id, accounts.connectionId))
+    .where(and(eq(accounts.personId, personId), eq(accounts.status, "active")))
+    .orderBy(asc(connections.name));
+  return rows.map((row) => row.name);
 }
 
 async function hasOpenWorkflow(personId: number): Promise<boolean> {
@@ -102,7 +120,7 @@ export async function startWorkflow(
   let kind = requested;
   return atomic(async () => {
     const person = await lockPerson(personId);
-    if (!canStart(person, kind)) {
+    if (!(await canStart(person, kind))) {
       throw new LifecycleError(
         `${WORKFLOW_KIND_LABELS[kind]} cannot start while ${fullName(person)} is ` +
           `${PERSON_STATUS_LABELS[person.status].toLowerCase()}.`,
@@ -166,6 +184,7 @@ export async function startWorkflow(
     }
     if (kind === "offboarding") {
       await deactivateAppUser(person, actor);
+      await askAboutUnlinkedAppUsers(person);
       await revokeForOffboarding(person.id, actor);
     }
     const [workflow] = await q()
@@ -179,7 +198,7 @@ export async function startWorkflow(
         createdById: userIdOf(actor),
       })
       .returning();
-    const planned = await planJobs(workflow!, person);
+    const planned = await planJobs(workflow!, person, actor);
     const cancelledTasks = await startJobs(person.id, planned, { actor });
     await record(
       `workflow.${kind}`,
@@ -217,15 +236,38 @@ async function supersedeOpenWorkflows(personId: number): Promise<number[]> {
   return ids;
 }
 
+/**
+ * Active app users with the person's work email that are linked to nobody.
+ * The link is optional (the first superadmin starts without one), so such a
+ * user is most likely the person's.
+ */
+async function unlinkedAppUsers(personId: number): Promise<User[]> {
+  return q()
+    .select()
+    .from(users)
+    .where(
+      and(
+        isNull(users.personId),
+        eq(users.isActive, true),
+        sql`lower(${users.email}) = (select lower(${people.workEmail}) from ${people} where ${people.id} = ${personId})`,
+      ),
+    )
+    .orderBy(asc(users.id));
+}
+
+/** The person's app user, linked or with their work email, when it has a higher role than the actor. */
 export async function higherRoleAppUser(
   person: Pick<Person, "id">,
   actor: Pick<User, "role">,
 ): Promise<User | null> {
-  const [user] = await q().select().from(users).where(eq(users.personId, person.id)).limit(1);
-  if (user && actor.role !== "superadmin" && (await protectedSuperadmin(user)))
-    return { ...user, role: "superadmin" };
-  if (user?.isActive && (ROLE_RANK[user.role] ?? 0) > (ROLE_RANK[actor.role] ?? 0)) return user;
-  return null;
+  const linked = await q().select().from(users).where(eq(users.personId, person.id)).limit(1);
+  const theirs = [...linked, ...(await unlinkedAppUsers(person.id))];
+  if (actor.role !== "superadmin") {
+    for (const user of theirs) if (await protectedSuperadmin(user)) return { ...user, role: "superadmin" };
+  }
+  return (
+    theirs.find((user) => user.isActive && (ROLE_RANK[user.role] ?? 0) > (ROLE_RANK[actor.role] ?? 0)) ?? null
+  );
 }
 
 /**
@@ -238,14 +280,29 @@ async function checkMayChange(person: Person, actor: Pick<User, "role">, kind: W
   const user = await higherRoleAppUser(person, actor);
   if (user) {
     throw new LifecycleError(
-      `${fullName(person)} is ${withArticle(ROLE_LABELS[user.role].toLowerCase())} of this ` +
+      `${fullName(person)} is ${aRole(user.role)} of this ` +
         `app. Only someone with that role can start the ${WORKFLOW_KIND_LABELS[kind].toLowerCase()}.`,
     );
   }
 }
 
-function withArticle(noun: string): string {
-  return `${"aeiou".includes(noun.slice(0, 1)) ? "an" : "a"} ${noun}`;
+/**
+ * An app user that only has the person's work email stays on: an address can
+ * be shared or handed on, so a person decides.
+ */
+async function askAboutUnlinkedAppUsers(person: Person): Promise<void> {
+  for (const user of await unlinkedAppUsers(person.id)) {
+    await openPersonTask(
+      person,
+      `Check the app user ${user.email} of ${fullName(person)}`,
+      [
+        `${fullName(person)} is offboarded. The app user ${user.email} has their work email but is not ` +
+          "linked to them, so it was not turned off and can still sign in to this app.",
+        "If it is theirs, turn it off in Admin › Users and roles (an admin can; for a superadmin, " +
+          "a superadmin), then complete this task.",
+      ].join("\n\n"),
+    );
+  }
 }
 
 async function deactivateAppUser(person: Person, actor: Actor): Promise<void> {
@@ -269,9 +326,19 @@ async function deactivateAppUser(person: Person, actor: Actor): Promise<void> {
   );
 }
 
-async function planJobs(workflow: Workflow, person: Person): Promise<JobState[]> {
+async function planJobs(workflow: Workflow, person: Person, actor: Actor): Promise<JobState[]> {
   const offboarding = workflow.kind === "offboarding";
   const desired = await desiredAccess(person);
+  // The schedule and the operator apply what is assigned; everyone else only
+  // groups that give no role above their own.
+  const staffGroup =
+    actor !== null && !isOperator(actor) ? await staffGroupIn(desired.values(), actor) : null;
+  if (staffGroup) {
+    throw new LifecycleError(
+      `Only ${aRole(staffGroup.role)} can start the ${WORKFLOW_KIND_LABELS[workflow.kind].toLowerCase()} of ` +
+        `${fullName(person)}: it gives them ${groupAndRole(staffGroup)}.`,
+    );
+  }
   // Offboarding never skips an app: turned-off connections get a manual task.
   const entitled = offboarding ? await entitledAccess(person, { includeDisabled: true }) : new Map();
   const personAccounts = await q().select().from(accounts).where(eq(accounts.personId, person.id));
@@ -416,6 +483,13 @@ export async function archivePerson(
     }
     if (await hasOpenWorkflow(person.id))
       throw new LifecycleError("Finish or cancel the open workflow first.");
+    const active = await activeAccountsAt(person.id);
+    if (active.length > 0) {
+      throw new LifecycleError(
+        `${fullName(person)} still has an active account at ${active.join(", ")}. Start the offboarding first: ` +
+          "it disables every known account. If it is already off there, use Compare accounts now on the connection.",
+      );
+    }
     await q().update(people).set({ status: "archived" }).where(eq(people.id, person.id));
     await record("person.archived", `Archived ${fullName(person)}`, {
       actor: options.actor,

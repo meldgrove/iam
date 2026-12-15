@@ -87,19 +87,25 @@ A comparison reads accounts and changes nothing in the app. In this app it:
 - stores each account's status (active, disabled, not found);
 - links an unlinked account to a person when exactly one person has its email
   as work email or its username in the person's Username field, and that
-  person has no other linked account there;
+  person has no other linked account there. An account with an email is
+  never linked by username to a person with another work email or none;
 - marks accounts the app no longer lists as "not found";
 - reports drift: active people without an active account, accounts that are
-  active although the person has no access (including planned and offboarded
-  people), and active accounts linked to nobody.
+  active although the person has no access (including planned, offboarded and
+  archived people), and active accounts linked to nobody.
 
 Fixing drift is a decision: start an access update or offboarding from the
-person's page.
+person's page. An archived person can be offboarded while they have an
+active account.
 
 ### Managed groups
 
 The app adds and removes only managed groups: groups that some access profile
 or team uses. Every other membership in the app stays as it is.
+
+A group that gives a role in Meldgrove IAM itself can be assigned only by
+someone with that role or a higher one
+([authentication.md](authentication.md#staff-roles-through-teams-and-profiles)).
 
 ### Failures and retries
 
@@ -162,7 +168,8 @@ own client (docs/authentication.md).
 
 - Finding an account: by stored ID, then exact username, then exact email.
   Several matches stop the job, and so does a user with that username whose
-  email differs from the work email.
+  email differs from the work email, or who has an email when the person has
+  no work email.
 - If Keycloak already has the user (HTTP 409), the app links it and enables it
   again, unless its email differs from the work email.
 - A failed setup email or temporary password only adds a note to the job; the
@@ -264,7 +271,7 @@ token. Note the SCIM base URL that `/Users` and `/Groups` follow.
 - Finding an account: by stored ID, then `userName eq`, then `emails.value eq`
   (skipped if the app does not support that filter). Several matches stop the
   job, and so does a user with that `userName` whose emails do not include the
-  work email.
+  work email, or who has an email when the person has no work email.
 - If the user already exists (HTTP 409), the app links it and activates it,
   unless that user is someone else's by the rule above.
 - Deactivation sends a PATCH on `active`; if the app refuses that form, the app
@@ -379,7 +386,8 @@ organization UUID.
   password.
 - Lookups page through all users of the organization, by work email, then by
   login name. Several matches stop the job, and so does a user found by login
-  name whose email differs from the work email.
+  name whose email differs from the work email, or who has an email when the
+  person has no work email.
 - A locked user counts as not active. The app does not reactivate it: the
   job fails and nothing is changed until someone unlocks it in Relution.
   Disabling deactivates a locked user that is still activated, so unlocking
@@ -452,13 +460,14 @@ work. An attribute the credentials cannot read stays empty in this app.
 - A record is matched by its Personio ID, or else to a person without a source
   that has the same work email. That person is then linked to Personio.
 - Names, personal email, job title, type, the start date, the dates above,
-  department and manager are updated. A work email is filled in only when the person has none; a
-  differing work email is reported, never changed.
+  department and manager are updated. A work email is filled in only when the person has none and
+  nobody else has it; otherwise a differing work email is reported, never changed.
 - The import never offboards anyone. The schedule starts offboarding the day
   after a person's end date. People missing from Personio, and inactive people
   without an end date, are reported in the import summary.
 - Records with a missing ID or name, or an unreadable date, are skipped; the
-  rest still import.
+  rest still import. So is a record that someone changes in this app at the same
+  moment; the next import tries it again.
 
 ## Email (SMTP)
 
