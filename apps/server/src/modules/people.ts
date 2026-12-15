@@ -333,6 +333,17 @@ function changedAccess(person: Person, currentTeamIds: number[], values: Values)
   return (Object.keys(changed) as AccessField[]).filter((key) => changed[key]);
 }
 
+/**
+ * Refuses a saved work email that belongs to an app user with a higher role:
+ * the schedule would change or disable that user's accounts for this person.
+ */
+async function refuseEmailOfHigherRole(personId: number, actor: Pick<User, "role">): Promise<void> {
+  if (await higherRoleAppUser({ id: personId }, actor))
+    throw validationError({
+      workEmail: "Someone with a higher role in this app uses this address. Only an admin can enter it here.",
+    });
+}
+
 /** Adds a person from the checked values of the form, and audits it. */
 export async function addPerson(values: Values, actor: Actor): Promise<Person> {
   return atomic(async () => {
@@ -342,6 +353,7 @@ export async function addPerson(values: Values, actor: Actor): Promise<Person> {
     }
     const { teamIds, ...row } = values;
     const [created] = await q().insert(people).values(row).returning();
+    if (!isOperator(actor)) await refuseEmailOfHigherRole(created!.id, actor);
     await setTeams(created!.id, teamIds);
     await record("person.created", `Added ${fullName(created!)}`, {
       actor,
@@ -403,6 +415,7 @@ export async function updatePerson(
     const update: Partial<Person> = { ...row };
     if (changed.includes("startDate") || changed.includes("accessProfileId")) update.onboardingPaused = false;
     await q().update(people).set(update).where(eq(people.id, id));
+    if (!higher && !isOperator(actor)) await refuseEmailOfHigherRole(id, actor);
     if (await setTeams(id, teamIds)) changed.push("teamIds");
     const saved = { ...person, ...update };
     const fields = { ...FIELD_NAMES, teamIds: "teams" };

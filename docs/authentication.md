@@ -25,7 +25,8 @@ stay editable. The schedule starts offboarding after the end date currently on
 record has passed.
 
 The link is optional. An active app user that is linked to nobody and has a
-person's work email protects that person in the same way. Offboarding does not
+person's work email protects that person in the same way, and someone with a
+lower role cannot enter that address for another person. Offboarding does not
 turn such an app user off, because an address can belong to someone else: it
 opens a task that names the app user, and a person decides. Link app users to
 their people in Admin › Users and roles.

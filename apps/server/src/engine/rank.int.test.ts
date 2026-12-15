@@ -82,6 +82,40 @@ describe("people with a higher role in this app", () => {
     expect(done.status).toBe(200);
   });
 
+  it("do not lose their work email to a person someone with a lower role adds or edits", async () => {
+    const { person, profile } = await standardSetup();
+    await makeUser("admin", "Boss@Example.invalid");
+    const approver = await makeUser("approver");
+    const form = {
+      firstName: "Alan",
+      lastName: "Turing",
+      workEmail: "boss@example.invalid",
+      personalEmail: "",
+      username: "",
+      jobTitle: "",
+      personType: "employee",
+      teamIds: [],
+      managerId: null,
+      accessProfileId: profile.id,
+      startDate: null,
+      endDate: "2030-01-01",
+      notes: "",
+    };
+    for (const [method, url] of [
+      ["POST", "/api/v1/people"],
+      ["PUT", `/api/v1/people/${person.id}`],
+    ] as const) {
+      const refused = await request(method, url, { user: approver, body: form });
+      expect(refused.status, method).toBe(422);
+      expect(Object.keys(refused.body.error.fields), method).toEqual(["workEmail"]);
+    }
+    const saved = await getDb().select().from(people);
+    expect(saved.map((row) => [row.id, row.workEmail])).toEqual([[person.id, person.workEmail]]);
+
+    const superadmin = await makeUser("superadmin", "root@example.invalid");
+    expect((await request("POST", "/api/v1/people", { user: superadmin, body: form })).status).toBe(201);
+  });
+
   it("keep their addresses, dates and access when someone with a lower role edits them", async () => {
     const { person, profile, team } = await standardSetup();
     const design = await makeTeam([], "Design");
