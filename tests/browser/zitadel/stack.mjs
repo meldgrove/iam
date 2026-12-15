@@ -431,7 +431,7 @@ export async function start() {
 const initial = new Map();
 export async function issue(sub, approval) {
   const registration = approval ? await recover(approval, sub) : initial.get(sub);
-  assert.ok(registration?.passkeyId);
+  assert.ok(registration?.passkeyId, "Registration refused by " + (registration?.denied ?? "setup"));
   initial.delete(sub);
   const { passkeyId, path, options } = registration;
   const code = randomBytes(24).toString("base64url");

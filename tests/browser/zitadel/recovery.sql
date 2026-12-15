@@ -38,7 +38,9 @@ LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $
       SELECT origin, requested, revision, actor, target_id FROM eligible
       ON CONFLICT DO NOTHING RETURNING approved_by
   )
-  SELECT oidc_subject, payload FROM eligible JOIN decision ON actor = approved_by;
+  -- A replay by an otherwise eligible approver returns no token payload.
+  SELECT oidc_subject, CASE WHEN approved_by IS NOT NULL THEN payload END
+    FROM eligible LEFT JOIN decision ON actor = approved_by;
 $$;
 REVOKE ALL ON FUNCTION pilot_approve FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION pilot_approve TO pilot_recovery;

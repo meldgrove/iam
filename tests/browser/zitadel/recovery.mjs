@@ -13,7 +13,8 @@ const api = provider(ISSUER, readFileSync("/recovery.pat", "utf8"));
 const numeric = (id) => typeof id === "string" && /^\d{1,32}$/.test(id);
 
 async function recover({ session, subject }) {
-  if (!numeric(subject) || typeof session !== "string" || !/^[\w-]{43}$/.test(session)) return null;
+  if (!numeric(subject) || typeof session !== "string" || !/^[\w-]{43}$/.test(session))
+    return { denied: "cookie" };
   await db.connect();
   await db.query("BEGIN");
   const { rows } = await db.query("SELECT * FROM pilot_approve($1,$2,$3,$4)", [
@@ -22,18 +23,19 @@ async function recover({ session, subject }) {
     createHash("sha256").update(session).digest("hex"),
     subject,
   ]);
-  if (rows.length !== 1) return null;
+  if (rows.length !== 1) return { denied: "iam" };
+  if (rows[0].claims === null) return { denied: "consumed" };
   const { actor_subject: actor, claims } = rows[0];
   const { iss, sub, sid } = JSON.parse(Buffer.from(claims, "base64url").toString());
-  if (iss !== ISSUER || sub !== actor || !numeric(sid)) return null;
+  if (iss !== ISSUER || sub !== actor || !numeric(sid)) return { denied: "identity" };
   const path = "/v2/users/" + subject;
   const state = async () => (await api("GET", path)).user.state;
   const keys = async () => (await api("POST", path + "/passkeys/_search", {})).result ?? [];
-  if ((await state()) !== "USER_STATE_INACTIVE") return null;
+  if ((await state()) !== "USER_STATE_INACTIVE") return { denied: "target" };
   const open = await api("POST", "/v2/sessions/search", { queries: [{ userIdQuery: { id: subject } }] });
-  if (open.sessions?.length || Number(open.details.totalResult ?? 0) !== 0) return null;
+  if (open.sessions?.length || Number(open.details.totalResult ?? 0) !== 0) return { denied: "target" };
   const original = await keys();
-  if (original.length !== 1 || !numeric(original[0].id)) return null;
+  if (original.length !== 1 || !numeric(original[0].id)) return { denied: "target" };
 
   // A fresh passkey on a different device cannot vouch for this IAM cookie.
   const proof = (await api("GET", "/v2/sessions/" + sid)).session;
@@ -45,7 +47,7 @@ async function recover({ session, subject }) {
     webAuthN?.userVerified !== true ||
     !(age >= 0 && age < 300_000)
   )
-    return null;
+    return { denied: "passkey" };
 
   // Keep the IAM locks through key replacement. Consume the approval
   // even on a provider error. Never retry an ambiguous operation.

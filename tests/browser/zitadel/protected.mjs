@@ -28,7 +28,7 @@ export async function protectedRecovery({
   assert.ok(Number.isSafeInteger(adminId) && Number.isSafeInteger(reviewerId) && adminId !== reviewerId);
   const hubId = (await current(operator, hub)).id;
   const previous = await sessions(sub);
-  assert.equal(previous.length, 1);
+  assert.equal(previous.length, 2);
   const path = "users/" + adminId;
   const target = await operator.req.get(iam + "/api/v1/" + path);
   assert.equal(target.status(), 200);
@@ -55,8 +55,8 @@ export async function protectedRecovery({
   await enroll(actor);
   assert.equal((await sessions(reviewer.sub)).length, 0);
   assert.equal(await signIn(actor), reviewerId);
-  assert.equal(await recover(operator, sub), null);
-  assert.equal(await recover(actor, sub), null);
+  assert.deepEqual(await recover(operator, sub), { denied: "iam" });
+  assert.deepEqual(await recover(actor, sub), { denied: "iam" });
   await write(actor, iam, path, disabled);
   await current(operator, iam, 401);
   await roster(sub, false);
@@ -72,9 +72,9 @@ export async function protectedRecovery({
   const keys = async () => (await api("POST", providerPath + "/passkeys/_search", {})).result ?? [];
   const original = await keys();
   assert.equal(original.length, 1);
-  assert.equal(await recover(null, sub), null);
-  assert.equal(await recover(member, sub), null);
-  assert.equal(await recover(operator, sub), null);
+  assert.deepEqual(await recover(null, sub), { denied: "cookie" });
+  assert.equal((await current(member, iam)).role, "viewer");
+  assert.deepEqual(await recover(member, sub), { denied: "iam" });
   // A stale IAM session must fail even while the passkey proof is fresh.
   const created = sql(
     "iam",
@@ -82,7 +82,7 @@ export async function protectedRecovery({
   );
   assert.match(created, /^\d+(\.\d+)?$/);
   sql("iam", "UPDATE iam_session SET created_at=now()-interval '6 minutes' WHERE user_id = " + reviewerId);
-  assert.equal(await recover(actor, sub), null);
+  assert.deepEqual(await recover(actor, sub), { denied: "iam" });
   sql("iam", "UPDATE iam_session SET created_at=to_timestamp(" + created + ") WHERE user_id = " + reviewerId);
   assert.deepEqual(await keys(), original);
   assert.equal((await api("GET", providerPath)).user.state, "USER_STATE_INACTIVE");
@@ -117,7 +117,8 @@ export async function protectedRecovery({
   assert.equal((await current(replacement, hub)).role, "superadmin");
   await current(operator, iam, 401);
   await current(operator, hub, 401);
-  await assert.rejects(api("GET", "/v2/sessions/" + previous[0].id), { statusCode: 404 });
+  for (const session of previous)
+    await assert.rejects(api("GET", "/v2/sessions/" + session.id), { statusCode: 404 });
   console.log("A different superadmin recovered the account. Both old sessions stayed closed.");
   return replacement;
 }

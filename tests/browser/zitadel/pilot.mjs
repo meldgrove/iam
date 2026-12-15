@@ -93,6 +93,12 @@ async function enroll(device, approver) {
   const { person, page, req } = device;
   await ready(async () => (await page.goto(issuer + "/enroll"))?.ok());
   await pause("Review the enrollment page before the pilot enters the code.");
+  if (approver) {
+    // The operator may have paused longer than the approval window.
+    // Keep the virtual passkey and app cookies, but force a new assertion.
+    await approver.page.context().clearCookies({ domain: new URL(issuer).hostname });
+    await signIn(approver);
+  }
   const { code, passkeyId } = await issue(person.sub, approver);
   const rejected = await req.post(issuer + "/enroll/start", { headers: { origin: hub }, data: { code } });
   assert.equal(rejected.status(), 403);
@@ -272,7 +278,7 @@ try {
   // Hold back provider logout. Both apps must withdraw independently.
   compose(["stop", "-t", "1", "revoker"]);
   await setActive(false);
-  assert.equal(await recover(operator, member.sub), null);
+  assert.deepEqual(await recover(operator, member.sub), { denied: "iam" });
   await current(first, iam, 401);
   await roster(member.sub, false);
   await current(first, hub, 401);
@@ -287,7 +293,7 @@ try {
   assert.deepEqual(await keys(), [key]);
   const replacement = await device(member);
   const newKey = await enroll(replacement, operator);
-  assert.equal(await recover(operator, member.sub), null);
+  assert.deepEqual(await recover(operator, member.sub), { denied: "consumed" });
   assert.equal(sql("iam", "SELECT count(*) FROM pilot_recoveries"), "1");
   console.log("Recovery refused while withdrawal was pending and after the approval was consumed.");
   assert.notEqual(newKey, key);

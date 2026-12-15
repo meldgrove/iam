@@ -129,9 +129,10 @@ Run as a regular user with access to the local Docker socket.
 
 Add `--review` to watch Chromium and pause for review. Press Enter to
 advance. Finish within 15 minutes of the administrator signing in.
-Approve each recovery within five minutes of the approving
-administrator's passkey sign-in. The temporary service tokens expire one hour
-after the image builds.
+After each recovery pause, the approving administrator signs in
+again. Both the IAM session and the verified passkey assertion must
+be less than five minutes old. The temporary service tokens expire
+one hour after the image builds.
 
 The launcher refuses an existing `.env`. It builds IAM from the checkout
 and the other five apps from pinned commits. The runner creates a private
