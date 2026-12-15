@@ -1,6 +1,20 @@
--- Only the one-shot recovery command can consume an approval. Its caller
--- supplies a browser cookie, never a claimed role, actor ID or session ID.
+-- Only the one-shot recovery command can approve key replacement. The
+-- enrollment page can check the handoff but cannot read or change the journal.
 CREATE ROLE pilot_recovery LOGIN PASSWORD :'recovery';
+CREATE ROLE pilot_enroll LOGIN PASSWORD :'enroll';
+
+-- Pin the IAM account at withdrawal, even before the first approval. An
+-- unlinked subject later assigned to someone else has no matching withdrawal.
+ALTER TABLE pilot_revocations ADD COLUMN target bigint NOT NULL;
+CREATE FUNCTION pilot_withdrawn_user() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  SELECT id INTO STRICT NEW.target FROM pilot_bindings
+    WHERE issuer = NEW.issuer AND subject = NEW.subject;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER pilot_withdrawn_user BEFORE INSERT OR UPDATE OF revision ON pilot_revocations
+  FOR EACH ROW EXECUTE FUNCTION pilot_withdrawn_user();
+
 CREATE TABLE pilot_recoveries (
   issuer text NOT NULL,
   subject text NOT NULL,
@@ -8,39 +22,90 @@ CREATE TABLE pilot_recoveries (
   approved_by bigint NOT NULL,
   target bigint NOT NULL,
   approved_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+  original_ids text[] NOT NULL CHECK (cardinality(original_ids) > 0),
+  replacement text,
+  issued_at timestamptz,
+  confirmed_at timestamptz,
+  confirmed_by bigint,
   PRIMARY KEY (issuer, subject, revision),
-  CHECK (target <> approved_by)
+  CHECK (target <> approved_by AND target <> confirmed_by),
+  CHECK (replacement <> ALL(original_ids)),
+  CHECK (issued_at IS NULL OR replacement IS NOT NULL),
+  CHECK ((confirmed_by IS NULL) = (confirmed_at IS NULL)),
+  CHECK (confirmed_at IS NULL OR replacement IS NOT NULL)
 );
+CREATE TABLE pilot_recovery_attempts (
+  attempt bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  issuer text NOT NULL,
+  subject text NOT NULL,
+  revision bigint NOT NULL,
+  approved_by bigint NOT NULL,
+  approved_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+  proof_hash text NOT NULL,
+  supersedes text,
+  UNIQUE (issuer, proof_hash),
+  FOREIGN KEY (issuer, subject, revision) REFERENCES pilot_recoveries
+);
+GRANT SELECT, INSERT ON pilot_recoveries, pilot_recovery_attempts TO pilot_recovery;
+GRANT UPDATE (replacement, issued_at, confirmed_at, confirmed_by) ON pilot_recoveries TO pilot_recovery;
 
--- Lock the exact IAM session, staff revision and both identities through
--- the provider operation. Return only the payload of the ID token that IAM
--- already validated at sign-in, never the signed token or another session.
+-- The deferred roster comparison in access.sql also runs on account deletion,
+-- mapping changes and staff revisions. Keep the original inactive binding intact
+-- until the recovery command has read back the exact verified replacement.
+CREATE FUNCTION pilot_guard_binding() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF EXISTS (SELECT FROM pilot_recoveries
+    WHERE issuer = OLD.issuer AND subject = OLD.subject AND target = OLD.id AND confirmed_at IS NULL)
+  THEN RAISE EXCEPTION 'Recovery not confirmed'; END IF;
+  IF TG_OP = 'DELETE' THEN RETURN OLD; END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER pilot_guard_binding BEFORE UPDATE OR DELETE ON pilot_bindings
+  FOR EACH ROW EXECUTE FUNCTION pilot_guard_binding();
+
+-- Serialize issuance with enrollment, including a finish already in flight.
+-- Hold the exact IAM session, staff revision and both identities throughout
+-- the provider operation. Return only the payload already validated by IAM.
 CREATE FUNCTION pilot_approve(origin text, client_id text, cookie_hash text, requested text)
-RETURNS TABLE (actor_subject text, claims text)
-LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
-  WITH eligible AS (
-    SELECT a.id AS actor, a.oidc_subject, t.id AS target_id, w.revision,
-      split_part(s.id_token, '.', 2) AS payload
+RETURNS TABLE (actor bigint, actor_subject text, claims text, target bigint, revision bigint)
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
+BEGIN
+  PERFORM pg_advisory_xact_lock(hashtextextended(requested, 0));
+  RETURN QUERY
+    SELECT a.id::bigint, a.oidc_subject::text, split_part(s.id_token, '.', 2), t.id::bigint, w.revision
     FROM iam_session s
     JOIN iam_staff_revision r ON r.active AND r.id = s.staff_revision
     JOIN iam_user a ON a.id = s.user_id AND a.is_active AND a.role = 'superadmin'
     JOIN pilot_staff approver ON approver.id = a.id
     JOIN pilot_staff recipient ON recipient.issuer = approver.issuer
     JOIN iam_user t ON t.id = recipient.id AND t.id <> a.id AND NOT t.is_active
-    JOIN pilot_revocations w ON w.issuer = recipient.issuer AND w.subject = recipient.subject
+    JOIN pilot_revocations w ON w.issuer = recipient.issuer AND w.subject = recipient.subject AND w.target = t.id
     WHERE s.id = cookie_hash AND s.expires_at > clock_timestamp()
       AND s.created_at > clock_timestamp() - interval '5 minutes'
       AND approver.issuer = origin AND approver.client = client_id
       AND recipient.subject = requested AND a.oidc_subject <> requested AND NOT w.pending
-    FOR SHARE OF s,r,a,t,w
-  ), decision AS (
-    INSERT INTO pilot_recoveries (issuer, subject, revision, approved_by, target)
-      SELECT origin, requested, revision, actor, target_id FROM eligible
-      ON CONFLICT DO NOTHING RETURNING approved_by
-  )
-  -- A replay by an otherwise eligible approver returns no token payload.
-  SELECT oidc_subject, CASE WHEN approved_by IS NOT NULL THEN payload END
-    FROM eligible LEFT JOIN decision ON actor = approved_by;
-$$;
+      AND NOT EXISTS (SELECT FROM pilot_reserve p WHERE p.actor=a.id
+        AND (p.subject<>a.oidc_subject OR p.target<>requested OR p.recipient<>t.id OR p.closed IS NOT NULL OR p.expires IS NULL OR p.expires<=clock_timestamp()))
+    FOR SHARE OF s,r,a,t,w;
+END $$;
 REVOKE ALL ON FUNCTION pilot_approve FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION pilot_approve TO pilot_recovery;
+
+CREATE FUNCTION pilot_handoff(origin text, requested text, passkey text) RETURNS boolean
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
+BEGIN
+  PERFORM pg_advisory_xact_lock(hashtextextended(requested, 0));
+  -- Initial setup precedes the first withdrawal. After that, only a current,
+  -- unconfirmed, unexpired challenge for this disabled account can pass.
+  RETURN NOT EXISTS (SELECT FROM pilot_revocations WHERE issuer = origin AND subject = requested)
+    OR EXISTS (
+      SELECT FROM pilot_revocations w
+      JOIN pilot_recoveries h USING (issuer, subject, revision, target)
+      JOIN pilot_staff s USING (issuer, subject)
+      WHERE w.issuer = origin AND w.subject = requested AND NOT w.pending
+        AND s.id = w.target AND NOT s.is_active AND h.replacement = passkey
+        AND h.confirmed_at IS NULL AND h.issued_at > clock_timestamp() - interval '5 minutes'
+    );
+END $$;
+REVOKE ALL ON FUNCTION pilot_handoff FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION pilot_handoff TO pilot_enroll;

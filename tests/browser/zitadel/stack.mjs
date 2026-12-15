@@ -1,3 +1,4 @@
+import { rotate } from "./rotate.mjs";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
@@ -14,6 +15,7 @@ import {
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { setTimeout as sleep } from "node:timers/promises";
+import { harden, verifyPolicy } from "./policy.mjs";
 import { challenge, provider } from "./provider.mjs";
 
 const hex = (n = 32) => randomBytes(n).toString("hex");
@@ -37,6 +39,11 @@ export const clients = ["crm", "event", "helpdesk", "backup"];
 export const origin = (app) => "https://" + app + ".localhost:" + port;
 process.umask(0o077);
 const run = mkdtempSync(tmpdir() + "/iam-zitadel-");
+export const vault = run + "/vault";
+// Only the explicit upgrade rehearsal starts on the previous minor.
+const upgrade = process.argv.includes("--upgrade");
+const currentProvider = "v4.22.0@sha256:03f2e7d52ca60eee277cc8938b2fe65c4d72c19fe86fa9bfc43710e92939d322";
+const earlierProvider = "v4.21.0@sha256:07029b6b0690a089f4f518f6c0ef8a9b9ec30045a2514af139de4170e7b933c4";
 const project = "iam-zitadel-" + hex(6);
 const env = {
   ...process.env,
@@ -46,15 +53,19 @@ const env = {
   COMPOSE_REMOVE_ORPHANS: "0",
   PILOT_IAM: process.env.PILOT_IAM || project,
   START: "start-from-init",
+  PROVIDER_RELEASE: upgrade ? earlierProvider : currentProvider,
   PROVIDER_KEYS: run + "/keys:/keys",
   BOOTSTRAP_PASSWORD: hex() + "Aa1!",
   READER: hex(),
   RECOVERY: hex(),
+  GATE: hex(),
+  ENROLL: hex(),
   PILOT_ROLES: JSON.stringify(JSON.parse(readFileSync(new URL("./roles.json", import.meta.url), "utf8"))),
   REVOKER: hex(),
   PILOT_TOKEN: hex(),
   RUN: run,
   PILOT_DB: "postgres",
+  CALLBACK_NET: "192.0.2." + (randomBytes(1)[0] & 248) + "/29",
   PORT: String(port),
   PILOT_USER: process.getuid() + ":" + process.getgid(),
   EXPIRY: new Date(Date.now() + 3600_000).toISOString(),
@@ -112,11 +123,29 @@ export async function ready(fn) {
 }
 
 export let api;
+let operatorPort;
+export async function endBrowser(sub, apps) {
+  assert.match(sub, /^\d{1,32}$/);
+  const sid = sql(
+    "iam",
+    `SELECT pilot_sid FROM iam_session JOIN iam_user ON iam_user.id=user_id WHERE oidc_subject='${sub}'`,
+  );
+  assert.match(sid, /^\d{1,32}$/);
+  const { session } = await api("GET", "/v2/sessions/" + sid);
+  assert.equal(session.factors.user.id, sub);
+  const login = provider(issuer, readFileSync(run + "/keys/login/login.pat", "utf8").trim(), operatorPort);
+  await login("DELETE", "/v2/sessions/" + sid);
+  for (const app of apps) {
+    await ready(() => sql(app, `SELECT count(*) FROM pilot_logouts WHERE sid='${sid}'`) === "1");
+    console.log("Verified signed logout", app);
+  }
+}
 let inspector;
 async function startProvider() {
   compose(["up", "-d", "provider.example.invalid"]);
   const port = Number(compose(["port", "provider.example.invalid", "8080"]).split(":").at(-1));
   assert.ok(port > 0);
+  operatorPort = port;
   await ready(async () => {
     api = provider(issuer, inspector ?? readFileSync(run + "/keys/operator.pat", "utf8").trim(), port);
     return (
@@ -128,9 +157,30 @@ async function startProvider() {
   return port;
 }
 
-export async function startRestoredProvider() {
+export async function startRestoredProvider(verify) {
   env.PILOT_DB = "pilot_restore";
+  if (upgrade) {
+    // Migrate a copy with all app writers stopped. Roll back by switching
+    // to the untouched source, never by downgrading a migrated schema.
+    sql("provider", "CREATE DATABASE pilot_trial TEMPLATE pilot_restore");
+    env.PILOT_DB = "pilot_trial";
+    env.PROVIDER_RELEASE = currentProvider;
+    env.START = "start-from-setup";
+    await startProvider();
+    await verify();
+    compose(["stop", "-t", "8", "provider.example.invalid"]);
+    env.PILOT_DB = "pilot_restore";
+    env.PROVIDER_RELEASE = earlierProvider;
+    env.START = "start";
+    await startProvider();
+    await verify();
+    console.log("Verified provider upgrade and pre-traffic rollback to the untouched store.");
+    compose(["stop", "-t", "8", "provider.example.invalid"]);
+    env.PROVIDER_RELEASE = currentProvider;
+    env.START = "start-from-setup";
+  }
   await startProvider();
+  await verify();
 }
 
 export const writers = [
@@ -140,12 +190,16 @@ export const writers = [
   "hub",
   "access",
   "revoker",
+  "gate",
+  "logout",
   "login",
   "enroll",
   "provider.example.invalid",
 ];
 export async function resume() {
-  await startProvider();
+  const port = await startProvider();
+  inspector = await rotate({ issuer, port, run, inspector, expiry: env.EXPIRY, ready });
+  api = provider(issuer, inspector, port);
   startApps();
 }
 
@@ -184,7 +238,20 @@ export async function roster(sub, active) {
 
 const built = [];
 export function startApps() {
-  compose(["up", "-d", "login", "enroll", "iam", "hub", ...clients, "access", "revoker", "proxy"]);
+  compose([
+    "up",
+    "-d",
+    "login",
+    "enroll",
+    "iam",
+    "hub",
+    ...clients,
+    "access",
+    "revoker",
+    "gate",
+    "logout",
+    "proxy",
+  ]);
 }
 
 export async function start() {
@@ -206,7 +273,9 @@ export async function start() {
     built.push(env[key]);
   }
   env.EXPIRY = new Date(Date.now() + 3600_000).toISOString();
-  for (const name of ["keys/login", "enroll", "tls", "status"])
+  mkdirSync(vault, { mode: 0o700 });
+  mkdirSync(vault + "/trust", { mode: 0o700 });
+  for (const name of ["keys/login", "enroll", "tls", "status", "withdraw", "logout"])
     mkdirSync(run + "/" + name, { recursive: true, mode: 0o700 });
   writeFileSync(run + "/keys/master.key", hex(16), { mode: 0o600 });
   function certificate(dir, host, names) {
@@ -236,6 +305,7 @@ export async function start() {
     "login.localhost",
     ["login", "iam", "hub", ...clients].map((app) => app + ".localhost"),
   );
+  certificate("logout", "logout.example.invalid", ["logout.example.invalid"]);
   certificate("status", "iam.localhost", ["iam.localhost"]);
   writeFileSync(
     run + "/trusted.pem",
@@ -248,6 +318,7 @@ export async function start() {
     "up",
     "-d",
     "--wait",
+    "logout",
     "provider-db.example.invalid",
     "iam-db.example.invalid",
     "hub-db.example.invalid",
@@ -285,6 +356,7 @@ export async function start() {
   inspector = await machine("inspection", "INSPECT");
   const members = await api("POST", "/v2/organizations", { name: "Pilot members", admins });
   assert.ok(members.organizationId && members.organizationId !== organizationId);
+  await harden({ api, organizationId: members.organizationId, issuer });
   const { id } = await api("POST", "/management/v1/projects", { name: "Meldgrove" });
   for (const [name, redirect, auth, logout] of [
     ["IAM", iam + "/oidc/callback/", "POST"],
@@ -299,6 +371,7 @@ export async function start() {
     const client = await api("POST", `/management/v1/projects/${id}/apps/oidc`, {
       name,
       redirectUris: [redirect],
+      backChannelLogoutUri: "https://logout.example.invalid:8443/" + name.toLowerCase(),
       ...(logout && { postLogoutRedirectUris: [logout] }),
       idTokenUserinfoAssertion: true,
       responseTypes: ["OIDC_RESPONSE_TYPE_CODE"],
@@ -317,6 +390,8 @@ export async function start() {
       env.READER +
       "\n\\set revoker " +
       env.REVOKER +
+      "\n\\set gate " +
+      env.GATE +
       "\n" +
       readFileSync(new URL("./access.sql", import.meta.url), "utf8"),
   );
@@ -325,9 +400,29 @@ export async function start() {
     "iam",
     "\\set recovery " +
       env.RECOVERY +
+      "\n\\set enroll " +
+      env.ENROLL +
       "\n" +
       readFileSync(new URL("./recovery.sql", import.meta.url), "utf8"),
   );
+  const listeners = ["iam", "hub", ...clients].map((app) => {
+    const password = hex();
+    const sid = { iam: "pilot_sid", hub: "oidc_sid", backup: "oidc_sid" }[app] ?? "native_sid";
+    const schema = readFileSync(new URL("./sessions.sql", import.meta.url), "utf8")
+      .replaceAll("app_sessions", app === "iam" ? "iam_session" : "sessions")
+      .replaceAll("app_sid", sid)
+      .replaceAll("app_name", app);
+    sql(
+      app,
+      "\\set logout " +
+        password +
+        "\n" +
+        (app === "iam" ? "ALTER TABLE iam_session ADD COLUMN pilot_sid text;\n" : "") +
+        schema,
+    );
+    return { app, client: env[app.toUpperCase() + "_ID"], password };
+  });
+  writeFileSync(run + "/logout/clients.json", JSON.stringify(listeners), { mode: 0o600 });
   async function create(name) {
     const email = name + "@example.invalid";
     const { id: sub } = await api("POST", "/v2/users/new", {
@@ -370,16 +465,13 @@ export async function start() {
     if (token === withdraw || token === recovery)
       await assert.rejects(client("POST", human + "/reactivate", {}), { statusCode: 404 });
   }
-  for (const token of [login, submit, reader, withdraw, inspector]) {
-    const client = provider(issuer, token, apiPort);
-    await assert.rejects(
-      client("POST", "/v2/users/" + unlink.sub + "/passkeys", { domain: new URL(issuer).hostname }),
-      { statusCode: token === submit ? 404 : 403 },
-    );
-  }
-  console.log(
-    "Bootstrap token revoked. Sign-in, enrollment, read and withdrawal accounts refused key issuance.",
-  );
+  const roles = Object.entries({ login, submit, reader, withdraw, inspector, recovery });
+  await verifyPolicy({
+    ...Object.fromEntries(roles.map(([role, token]) => [role, provider(issuer, token, apiPort)])),
+    subject: unlink.sub,
+    issuer,
+  });
+  console.log("Bootstrap retired. Provider policy and credential restrictions verified.");
   const grants = clients.map((app) => {
     const name = app.toUpperCase();
     const group = { event: "event-organizers", helpdesk: "helpdesk-requesters", crm: "crm-staff" }[app];
@@ -393,6 +485,31 @@ export async function start() {
   });
   writeFileSync(run + "/status/clients.json", JSON.stringify(grants), { mode: 0o600 });
   startApps();
+  await ready(() => {
+    compose([
+      "exec",
+      "-T",
+      "revoker",
+      "node",
+      "--input-type=module",
+      "-e",
+      `
+      import {request} from "node:http";
+      import {existsSync} from "node:fs";
+      import assert from "node:assert/strict";
+      assert.equal(existsSync("/revoke.pat"),false);
+      for(const path of ["/${admin.sub}/1","/v2/users/${admin.sub}/reactivate","/v2/users/${admin.sub}/password"]){
+        const status=await new Promise((resolve,reject)=>{
+          const req=request({method:"POST",socketPath:"/withdraw/queue",path},res=>resolve(res.statusCode));
+          req.on("error",reject);
+          req.end();
+        });
+        assert.equal(status,403);
+      }
+    `,
+    ]);
+    return true;
+  });
   staff({ bootstrap: { email: admin.email, subject: admin.sub, role: "superadmin" }, links: [] });
   for (const app of ["crm", "helpdesk", "backup"]) {
     const policy = { issuer, clientId: env[app.toUpperCase() + "_ID"], maxAgeSeconds: 60 };
@@ -448,8 +565,8 @@ export async function issue(sub, approval) {
   return { code, passkeyId };
 }
 
-export async function recover(actor, subject) {
+export async function recover(actor, subject, confirm = false) {
   const cookies = actor ? await actor.page.context().cookies(iam) : [];
   const session = cookies.find((c) => c.name === "__Host-iam_session")?.value;
-  return JSON.parse(compose(["run", "--rm", "-T", "recovery"], { session, subject }));
+  return JSON.parse(compose(["run", "--rm", "-T", "recovery"], { session, subject, confirm }));
 }

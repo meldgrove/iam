@@ -1,3 +1,4 @@
+import { reserve } from "./emergency.mjs";
 import { visit, expired, check } from "./clients.mjs";
 import { protectedRecovery } from "./protected.mjs";
 import { verifyUnlink } from "./unlink.mjs";
@@ -8,6 +9,7 @@ import { createInterface } from "node:readline/promises";
 import { chromium } from "playwright";
 import {
   clients,
+  endBrowser,
   origin,
   start,
   destroy,
@@ -89,10 +91,10 @@ async function current(device, app, status = 200) {
   assert.equal(response.status(), status, app);
   if (status === 200) return response.json();
 }
-async function enroll(device, approver) {
+async function enroll(device, approver, reviewed = false) {
   const { person, page, req } = device;
   await ready(async () => (await page.goto(issuer + "/enroll"))?.ok());
-  await pause("Review the enrollment page before the pilot enters the code.");
+  if (!reviewed) await pause("Review the enrollment page before the pilot enters the code.");
   if (approver) await freshSignIn(approver);
   const { code, passkeyId } = await issue(person.sub, approver);
   const rejected = await req.post(issuer + "/enroll/start", { headers: { origin: hub }, data: { code } });
@@ -105,6 +107,7 @@ async function enroll(device, approver) {
   assert.equal(replay.status(), 403);
   await current(device, iam, 401);
   await current(device, hub, 401);
+  if (approver) assert.deepEqual(await recover(approver, person.sub, true), { confirmed: passkeyId });
   console.log("One-time enrollment completed. Both apps still require sign-in.");
   return passkeyId;
 }
@@ -227,6 +230,7 @@ try {
       ...user,
       email: reviewer.email,
       displayName: "Pilot reviewer",
+      isActive: false,
       role: "superadmin",
     },
     "POST",
@@ -238,6 +242,7 @@ try {
       { userId: reviewerId, subject: reviewer.sub, role: "superadmin" },
     ],
   });
+  reserve(reviewer.sub, admin.sub);
   // A new reviewed roster ends all IAM sessions. Verify SSO restores only
   // the approved administrator before the second person enrolls.
   await operator.page.goto(iam + "/oidc/authenticate/?next=/api/v1/me");
@@ -256,6 +261,23 @@ try {
   const setRole = (role) =>
     write(operator, hub, "users/" + hubId + "/access", { subject: member.sub, role, teams: [] });
   await setRole("member");
+  assert.equal(await hubLogin(first), hubId);
+  stage = "provider logout";
+  const memberApps = clients.filter((app) => app !== "backup");
+  for (const app of memberApps) await visit(first, app);
+  await visit(operator, "backup");
+  await endBrowser(member.sub, ["iam", "hub", ...memberApps]);
+  await current(first, iam, 401);
+  await current(first, hub, 401);
+  for (const app of memberApps) await check(first, app, 401);
+  await check(operator, "backup", 200);
+  await endBrowser(admin.sub, ["iam", "hub", "backup"]);
+  await current(operator, iam, 401);
+  await current(operator, hub, 401);
+  await check(operator, "backup", 401);
+  assert.equal(await freshSignIn(operator), adminId);
+  assert.equal(await hubLogin(operator), account.id);
+  assert.equal(await freshSignIn(first), id);
   assert.equal(await hubLogin(first), hubId);
   const oldGrantDenied = await connectApp(first);
   const setActive = (isActive) => write(operator, iam, "users/" + id, { ...user, isActive });
@@ -306,7 +328,49 @@ try {
   await withdrawn();
   assert.deepEqual(await keys(), [key]);
   const replacement = await device(member);
+  // Lose the first handoff after the old key is gone. Opening an IAM
+  // account or reusing the same passkey proof must still fail.
+  const interrupted = await issue(member.sub, operator);
+  const started = await replacement.req.post(issuer + "/enroll/start", {
+    headers: { origin: issuer },
+    data: { code: interrupted.code },
+  });
+  assert.equal(started.status(), 200);
+  const { ticket } = await started.json();
+  assert.deepEqual(await keys(), []);
+  assert.deepEqual(await recover(operator, member.sub), { denied: "consumed" });
+  assert.deepEqual(await recover(operator, member.sub, true), { denied: "target" });
+  sql(
+    "iam",
+    `DO $$ BEGIN
+    UPDATE iam_user SET is_active=true WHERE id=${id};
+    SET CONSTRAINTS ALL IMMEDIATE;
+    RAISE EXCEPTION 'Premature access';
+  EXCEPTION WHEN raise_exception THEN
+    IF SQLERRM <> 'Recovery not confirmed' THEN RAISE; END IF;
+  END $$;`,
+  );
   const newKey = await enroll(replacement, operator);
+  assert.notEqual(newKey, interrupted.passkeyId);
+  const stale = await replacement.req.post(issuer + "/enroll/finish", {
+    headers: { origin: issuer },
+    data: { ticket },
+  });
+  assert.equal(stale.status(), 403);
+  assert.match(interrupted.passkeyId, /^\d+$/);
+  assert.match(key, /^\d+$/);
+  assert.equal(
+    sql(
+      "iam",
+      `SELECT original_ids=ARRAY['${key}'] AND EXISTS(SELECT FROM pilot_recovery_attempts WHERE supersedes='${interrupted.passkeyId}') FROM pilot_recoveries`,
+    ),
+    "t",
+  );
+  assert.equal(sql("iam", "SELECT count(*) FROM pilot_recovery_attempts"), "2");
+  assert.deepEqual(await recover(operator, member.sub, true), { confirmed: newKey });
+  console.log(
+    "Interrupted handoff required a new passkey assertion. Confirmed the replacement twice safely.",
+  );
   assert.deepEqual(await recover(operator, member.sub), { denied: "consumed" });
   assert.equal(sql("iam", "SELECT count(*) FROM pilot_recoveries"), "1");
   console.log("Recovery refused while withdrawal was pending and after the approval was consumed.");
@@ -340,6 +404,7 @@ try {
     member: replacement,
     device,
     enroll,
+    pause,
     signIn,
     freshSignIn,
     current,

@@ -1,29 +1,24 @@
-// Single pilot worker. The queue survives process restarts. Only this process
-// holds the withdrawal token. It serves no HTTP requests.
-import { readFileSync } from "node:fs";
+// Can request a retry, but cannot acknowledge a withdrawal or use the
+// provider's broad user.write permission directly.
+import { request } from "node:http";
 import { setTimeout as sleep } from "node:timers/promises";
 import pg from "pg";
-import { provider } from "./provider.mjs";
 
 const { ISSUER, REVOKER_DB } = process.env;
 const db = new pg.Pool({ connectionString: REVOKER_DB });
-const api = provider(ISSUER, readFileSync("/revoke.pat", "utf8"));
-
-async function withdraw(subject) {
-  const path = "/v2/users/" + subject;
-  const inactive = async () => (await api("GET", path)).user.state === "USER_STATE_INACTIVE";
-  if (!(await inactive())) await api("POST", path + "/deactivate", {});
-  if (!(await inactive())) return false;
-  // Drain a page per round, including incomplete logins. A lost response
-  // is safe to retry because the next round starts with a fresh read.
-  const result = await api("POST", "/v2/sessions/search", {
-    queries: [{ userIdQuery: { id: subject } }],
+let warnAfter = 0;
+function retry(path) {
+  return new Promise((resolve, reject) => {
+    const req = request(
+      { socketPath: "/withdraw/queue", method: "POST", path, signal: AbortSignal.timeout(30_000) },
+      (res) => {
+        res.resume();
+        resolve(res.statusCode);
+      },
+    );
+    req.on("error", reject);
+    req.end();
   });
-  for (const session of result.sessions ?? []) {
-    if (session.factors.user.id !== subject || !/^\d+$/.test(session.id)) return false;
-    await api("DELETE", "/v2/sessions/" + session.id);
-  }
-  return !result.sessions?.length && Number(result.details.totalResult ?? 0) === 0;
 }
 
 for (;;) {
@@ -32,19 +27,21 @@ for (;;) {
       "UPDATE pilot_revocations SET attempts = attempts + 1 WHERE issuer = $1 AND pending RETURNING subject,revision",
       [ISSUER],
     );
+    let failed = false;
     for (const { subject, revision } of rows) {
-      try {
-        if (await withdraw(subject))
-          await db.query(
-            "UPDATE pilot_revocations SET pending=false WHERE issuer=$1 AND subject=$2 AND revision=$3",
-            [ISSUER, subject, revision],
-          );
-      } catch {
-        console.warn("Provider withdrawal pending. Retrying.");
-      }
+      const status = await retry("/" + subject + "/" + revision).catch(() => 503);
+      if (status !== 204 && status !== 202) failed = true;
+    }
+    if (failed) throw new Error();
+    if (!rows.length && warnAfter) {
+      console.info("Withdrawal queue drained.");
+      warnAfter = 0;
     }
   } catch {
-    console.warn("Withdrawal queue unavailable. Retrying.");
+    if (Date.now() >= warnAfter) {
+      console.warn("Withdrawal pending or queue unavailable. Retrying.");
+      warnAfter = Date.now() + 60_000;
+    }
   }
   await sleep(2000);
 }
