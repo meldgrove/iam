@@ -1,4 +1,4 @@
-# Disposable IAM + Hub pilot. Only the proxy and operator API bind host ports.
+# Disposable six-app pilot. Only the proxy and operator API bind host ports.
 x-database: &database
   image: postgres:18.6-alpine@sha256:77f585114c32fbca283dc835b0596f4e52b51b4c6662d7810b2f4084f60a1873
   tmpfs: [/var/lib/postgresql]
@@ -34,7 +34,7 @@ services:
       ZITADEL_EXTERNALSECURE: true
       ZITADEL_TLS_ENABLED: false
       ZITADEL_TELEMETRY_ENABLED: false
-      ZITADEL_DATABASE_POSTGRES_DSN: postgres://postgres:${Z_DB}@provider-db.example.invalid:5432/postgres?sslmode=disable
+      ZITADEL_DATABASE_POSTGRES_DSN: postgres://postgres:${Z_DB}@provider-db.example.invalid:5432/${PILOT_DB}?sslmode=disable
       ZITADEL_FIRSTINSTANCE_PATPATH: /keys/operator.pat
       ZITADEL_FIRSTINSTANCE_ORG_MACHINE_MACHINE_USERNAME: operator
       ZITADEL_FIRSTINSTANCE_ORG_MACHINE_MACHINE_NAME: Pilot operator
@@ -73,12 +73,130 @@ services:
       - ${RUN}/enroll:/run/enroll
     environment:
       ISSUER: ${ISSUER}
+  crm-db.example.invalid:
+    <<: *database
+    environment:
+      POSTGRES_PASSWORD: ${CRM_DB}
+  crm:
+    image: ${PILOT_CRM:?}
+    command: [web]
+    volumes: ["${RUN}/trusted.pem:/ca.crt:ro"]
+    environment:
+      DATABASE_URL: postgres://postgres:${CRM_DB}@crm-db.example.invalid:5432/${PILOT_DB}
+      APP_URL: ${CRM}
+      AUTH_SECRET: ${CRM_AUTH}
+      ENCRYPTION_KEY: ${CRM_KEY}
+      TRUST_PROXY: "true"
+      IAM_NATIVE: "1"
+      IAM_ORIGIN: ${IAM}
+      IAM_ZITADEL_TOKEN: ${CRM_TOKEN}
+      OIDC_ISSUER: ${ISSUER}
+      OIDC_CLIENT_ID: ${CRM_ID:-}
+      OIDC_CLIENT_SECRET: ${CRM_SECRET:-}
+      NODE_EXTRA_CA_CERTS: /ca.crt
+  event-db.example.invalid:
+    <<: *database
+    environment:
+      POSTGRES_PASSWORD: ${EVENT_DB}
+  event:
+    image: ${PILOT_EVENT:?}
+    command: [web]
+    volumes: ["${RUN}/trusted.pem:/ca.crt:ro"]
+    environment:
+      DATABASE_URL: postgres://postgres:${EVENT_DB}@event-db.example.invalid:5432/${PILOT_DB}
+      APP_URL: ${EVENT}
+      EVENT_LINK_KEY: ${EVENT_KEY}
+      IAM_ORGANIZER_GROUPS: event-organizers
+      IAM_NATIVE: "1"
+      IAM_ORIGIN: ${IAM}
+      IAM_ZITADEL_TOKEN: ${EVENT_TOKEN}
+      OIDC_ISSUER: ${ISSUER}
+      OIDC_CLIENT_ID: ${EVENT_ID:-}
+      OIDC_CLIENT_SECRET: ${EVENT_SECRET:-}
+      NODE_EXTRA_CA_CERTS: /ca.crt
+  helpdesk-db.example.invalid:
+    <<: *database
+    environment:
+      POSTGRES_PASSWORD: ${HELPDESK_DB}
+  helpdesk:
+    image: ${PILOT_HELPDESK:?}
+    command: [web]
+    volumes: ["${RUN}/trusted.pem:/ca.crt:ro"]
+    environment:
+      DATABASE_URL: postgres://postgres:${HELPDESK_DB}@helpdesk-db.example.invalid:5432/${PILOT_DB}
+      APP_URL: ${HELPDESK}
+      AUTH_SECRET: ${HELPDESK_AUTH}
+      ENCRYPTION_KEY: ${HELPDESK_KEY}
+      TRUST_PROXY: "true"
+      DIRECTORY: oidc
+      GROUP_REQUESTERS: helpdesk-requesters
+      GROUP_OPERATORS: helpdesk-operators
+      IAM_NATIVE: "1"
+      IAM_ORIGIN: ${IAM}
+      IAM_ZITADEL_TOKEN: ${HELPDESK_TOKEN}
+      OIDC_ISSUER: ${ISSUER}
+      OIDC_CLIENT_ID: ${HELPDESK_ID:-}
+      OIDC_CLIENT_SECRET: ${HELPDESK_SECRET:-}
+      NODE_EXTRA_CA_CERTS: /ca.crt
+  backup-db.example.invalid:
+    <<: *database
+    environment:
+      POSTGRES_PASSWORD: ${BACKUP_DB}
+  backup:
+    image: ${PILOT_BACKUP:?}
+    command: [web]
+    volumes: ["${RUN}/trusted.pem:/ca.crt:ro"]
+    environment:
+      DATABASE_URL: postgres://postgres:${BACKUP_DB}@backup-db.example.invalid:5432/${PILOT_DB}
+      APP_URL: ${BACKUP}
+      AUTH_SECRET: ${BACKUP_AUTH}
+      ENCRYPTION_KEY: ${BACKUP_KEY}
+      TRUST_PROXY: "true"
+      IAM_NATIVE: "1"
+      IAM_ORIGIN: ${IAM}
+      IAM_ZITADEL_TOKEN: ${BACKUP_TOKEN}
+      OIDC_ISSUER: ${ISSUER}
+      OIDC_CLIENT_ID: ${BACKUP_ID:-}
+      OIDC_CLIENT_SECRET: ${BACKUP_SECRET:-}
+      NODE_EXTRA_CA_CERTS: /ca.crt
+  access:
+    image: ${PILOT_IAM:?}
+    entrypoint: [node, /app/access.mjs]
+    read_only: true
+    restart: on-failure
+    user: "${PILOT_USER}"
+    volumes:
+      - ./access.mjs:/app/access.mjs:ro
+      - ./provider.mjs:/app/provider.mjs:ro
+      - ${RUN}/status:/status:ro
+    environment:
+      PORT: ${PORT}
+      READER_DB: postgres://pilot_reader:${READER}@iam-db.example.invalid:5432/${PILOT_DB}
+      ISSUER: ${ISSUER}
+      IAM_ID: ${IAM_ID}
+      PILOT_TOKEN: ${PILOT_TOKEN}
+    networks:
+      default:
+        aliases: [iam.localhost]
+  revoker:
+    image: ${PILOT_IAM:?}
+    entrypoint: [node, /app/revoke.mjs]
+    user: "${PILOT_USER}"
+    read_only: true
+    restart: on-failure
+    volumes:
+      - ./revoke.mjs:/app/revoke.mjs:ro
+      - ./provider.mjs:/app/provider.mjs:ro
+      - ${RUN}/revoker.pat:/revoke.pat:ro
+    environment:
+      REVOKER_DB: postgres://pilot_revoker:${REVOKER}@iam-db.example.invalid:5432/${PILOT_DB}
+      ISSUER: ${ISSUER}
   iam:
     image: ${PILOT_IAM:?}
     command: [web]
-    volumes: ["${RUN}/tls/ca.crt:/ca.crt:ro"]
+    volumes: ["${RUN}/trusted.pem:/ca.crt:ro"]
     environment:
-      DATABASE_URL: postgres://postgres:${IAM_DB}@iam-db.example.invalid:5432/postgres
+      DATABASE_URL: postgres://postgres:${IAM_DB}@iam-db.example.invalid:5432/${PILOT_DB}
       APP_URL: ${IAM}
       AUTH_SECRET: ${IAM_AUTH}
       ENCRYPTION_KEY: ${IAM_KEY}
@@ -88,23 +206,24 @@ services:
       OIDC_CLIENT_SECRET: ${IAM_SECRET:-}
       NODE_EXTRA_CA_CERTS: /ca.crt
   hub:
-    # Hub a8610c6, direct OIDC with explicit local assignments.
-    image: ghcr.io/meldgrove/hub@sha256:9101c8b3e6e005d33d5e8312d9f2fe6443c85d017c8c32396e184d4bfafd51f5
-    command: [web]
-    volumes: ["${RUN}/tls/ca.crt:/ca.crt:ro"]
+    image: ${PILOT_HUB:?}
+    command: [all]
+    volumes: ["${RUN}/trusted.pem:/ca.crt:ro"]
     environment:
-      DATABASE_URL: postgres://postgres:${HUB_DB}@hub-db.example.invalid:5432/postgres
+      DATABASE_URL: postgres://postgres:${HUB_DB}@hub-db.example.invalid:5432/${PILOT_DB}
       APP_URL: ${HUB}
       AUTH_SECRET: ${HUB_AUTH}
       ENCRYPTION_KEY: ${HUB_KEY}
       DIRECTORY: local
+      IAM_ORIGIN: ${IAM}
+      IAM_PILOT_TOKEN: ${PILOT_TOKEN}
       OIDC_ISSUER: ${ISSUER}
       OIDC_CLIENT_ID: ${HUB_ID:-}
       OIDC_CLIENT_SECRET: ${HUB_SECRET:-}
       NODE_EXTRA_CA_CERTS: /ca.crt
       TRUST_PROXY: "true"
   proxy:
-    depends_on: [login, enroll, iam, hub]
+    depends_on: [login, enroll, iam, hub, access, crm, event, helpdesk, backup]
     image: nginx:1.30.4-alpine@sha256:dc5069ad14f19660b141b21236140b91656bf89bbc3e2417c70ae650cd66104c
     environment:
       PORT: ${PORT}

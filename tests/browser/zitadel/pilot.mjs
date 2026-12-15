@@ -1,9 +1,29 @@
+import { visit, expired, check } from "./clients.mjs";
+import { protectedRecovery } from "./protected.mjs";
+import { verifyRestore } from "./restore.mjs";
+import { connectApp } from "./grants.mjs";
 import assert from "node:assert/strict";
 import { createInterface } from "node:readline/promises";
 import { chromium } from "playwright";
-import { start, destroy, issue, api, issuer, iam, hub, people, staff, ready } from "./stack.mjs";
+import {
+  clients,
+  origin,
+  start,
+  destroy,
+  issue,
+  api,
+  issuer,
+  iam,
+  hub,
+  people,
+  staff,
+  ready,
+  compose,
+  sql,
+  roster,
+} from "./stack.mjs";
 
-const origins = [iam, hub, issuer];
+const origins = [iam, hub, issuer, ...clients.map(origin)];
 const review = process.argv.includes("--review");
 let browser;
 // The runner, including the operator token, is disposable. Clean up even
@@ -52,15 +72,27 @@ async function device(person) {
   return { page, req: ctx.request, person, assertions: () => assertions };
 }
 
+// Retain the pre-withdrawal cookies in memory. An intervening 401 might
+// clear the real browser's cookie and hide a restored session.
+async function savedCookies({ req }) {
+  const { cookies } = await req.storageState();
+  const context = await browser.newContext({
+    ignoreHTTPSErrors: true,
+    storageState: { cookies, origins: [] },
+  });
+  return { req: context.request };
+}
+
 async function current(device, app, status = 200) {
   const response = await device.req.get(app + "/api/v1/me", { maxRedirects: 0 });
   assert.equal(response.status(), status, app);
   if (status === 200) return response.json();
 }
-async function enroll(device) {
+async function enroll(device, approve) {
   const { person, page, req } = device;
   await ready(async () => (await page.goto(issuer + "/enroll"))?.ok());
   await pause("Review the enrollment page before the pilot enters the code.");
+  if (approve) await approve();
   const { code, passkeyId } = await issue(person.sub);
   const rejected = await req.post(issuer + "/enroll/start", { headers: { origin: hub }, data: { code } });
   assert.equal(rejected.status(), 403);
@@ -76,7 +108,7 @@ async function enroll(device) {
   return passkeyId;
 }
 
-async function signIn(device) {
+async function signIn(device, approved = true) {
   const { page, person } = device;
   const before = device.assertions();
   await page.goto(iam + "/oidc/authenticate/?next=/api/v1/me");
@@ -86,8 +118,9 @@ async function signIn(device) {
   await page.waitForLoadState("networkidle");
   await input.fill(person.loginName);
   await page.getByTestId("submit-button").click();
-  await page.waitForURL(iam + "/api/v1/me");
+  await page.waitForURL(iam + (approved ? "/api/v1/me" : "/login?error=denied"));
   assert.ok(device.assertions() > before);
+  if (!approved) return current(device, iam, 401);
   const user = await current(device, iam);
   assert.equal(user.email, person.email);
   console.log("IAM passkey sign-in verified", user.role);
@@ -135,14 +168,17 @@ async function promptRequired({ page, req }, chooseAccount) {
 let stage = "start";
 try {
   browser = await chromium.launch({ executablePath: process.env.CHROME || undefined, headless: !review });
-  const { admin, member } = await start();
+  const { admin, member, reviewer } = await start();
   stage = "administrator bootstrap";
-  const operator = await device(admin);
+  let operator = await device(admin);
   await ready(async () => {
     await current(operator, iam, 401);
     await current(operator, hub, 401);
     return true;
   });
+  for (const path of ["/pilot/access", "/pilot/status"]) {
+    assert.equal((await operator.req.post(iam + path, { maxRedirects: 0 })).status(), 404);
+  }
   await enroll(operator);
   const adminId = await signIn(operator);
   const setup = await operator.req.get(issuer + "/ui/v2/login/passkey/set", { maxRedirects: 0 });
@@ -164,10 +200,23 @@ try {
     personId: null,
   };
   const { id } = await write(operator, iam, "users", user, "POST");
+  const { id: reviewerId } = await write(
+    operator,
+    iam,
+    "users",
+    {
+      ...user,
+      email: reviewer.email,
+      displayName: "Pilot reviewer",
+      role: "superadmin",
+    },
+    "POST",
+  );
   staff({
     links: [
       { userId: adminId, subject: admin.sub },
       { userId: id, subject: member.sub },
+      { userId: reviewerId, subject: reviewer.sub, role: "superadmin" },
     ],
   });
   // A new reviewed roster ends all IAM sessions. Verify SSO restores only
@@ -175,6 +224,7 @@ try {
   await operator.page.goto(iam + "/oidc/authenticate/?next=/api/v1/me");
   await operator.page.waitForURL(iam + "/api/v1/me");
   assert.equal((await current(operator, iam)).id, adminId);
+  await roster(member.sub, true);
   stage = "member enrollment";
   const first = await device(member);
   const key = await enroll(first);
@@ -186,6 +236,7 @@ try {
     write(operator, hub, "users/" + hubId + "/access", { subject: member.sub, role, teams: [] });
   await setRole("member");
   assert.equal(await hubLogin(first), hubId);
+  const oldGrantDenied = await connectApp(first);
   const setActive = (isActive) => write(operator, iam, "users/" + id, { ...user, isActive });
   const path = "/v2/users/" + member.sub;
   async function sessions() {
@@ -198,56 +249,138 @@ try {
     const result = await api("POST", path + "/passkeys/_search", {});
     return (result.result ?? []).map((k) => k.id);
   }
-  async function withdraw(device) {
-    // Use real application authorization, including Hub's grant cleanup.
-    // Do not assume deactivation at the provider ends local sessions.
-    await setActive(false);
-    await setRole(null);
-    await current(device, iam, 401);
-    await current(device, hub, 401);
-    await device.page.goto(iam + "/oidc/authenticate/?next=/api/v1/me");
-    await device.page.waitForURL(iam + "/login?error=denied");
-    await current(device, iam, 401);
-    await hubLogin(device, false);
-    const open = await sessions();
-    assert.ok(open.some((s) => s.factors.webAuthN?.userVerified));
-    for (const session of open) {
-      assert.equal(session.factors.user.id, member.sub);
-      await api("DELETE", "/v2/sessions/" + session.id);
-    }
-    await ready(async () => (await sessions()).length === 0);
+  async function withdrawn() {
+    await ready(
+      () => sql("iam", "SELECT pending FROM pilot_revocations WHERE subject='" + member.sub + "'") === "f",
+    );
+    assert.equal((await api("GET", path)).user.state, "USER_STATE_INACTIVE");
+    assert.equal((await sessions()).length, 0);
     await current(operator, iam);
     await current(operator, hub);
   }
   await pause("Member signed in to both apps. Next, recover the lost key.");
   stage = "member recovery";
-  await withdraw(first);
+  // Hold back provider logout. Both apps must withdraw independently.
+  compose(["stop", "-t", "1", "revoker"]);
+  await setActive(false);
+  await current(first, iam, 401);
+  await roster(member.sub, false);
+  await current(first, hub, 401);
+  await oldGrantDenied();
+  await first.page.goto(iam + "/oidc/authenticate/?next=/api/v1/me");
+  await first.page.waitForURL(iam + "/login?error=denied");
+  await current(first, iam, 401);
+  await hubLogin(first, false);
+  assert.ok((await sessions()).some((s) => s.factors.webAuthN?.userVerified));
+  compose(["start", "revoker"]);
+  await withdrawn();
   assert.deepEqual(await keys(), [key]);
   await api("DELETE", path + "/passkeys/" + key);
   await ready(async () => (await keys()).length === 0);
   console.log("Old sessions ended and last passkey removed.");
+  await api("POST", path + "/reactivate", {});
+  await ready(async () => (await api("GET", path)).user.state === "USER_STATE_ACTIVE");
   const replacement = await device(member);
   const newKey = await enroll(replacement);
   assert.notEqual(newKey, key);
   await ready(async () => (await keys()).includes(newKey));
   assert.deepEqual(await keys(), [newKey]);
   await setActive(true);
+  await roster(member.sub, true);
   await setRole("member");
   assert.equal(await signIn(replacement), id);
   assert.equal(await hubLogin(replacement), hubId);
+  await oldGrantDenied();
+  const grantDenied = await connectApp(replacement);
   await current(first, iam, 401);
   await current(first, hub, 401);
   await promptRequired(first, true);
   console.log("Recovery preserved both account IDs and did not restore old app sessions.");
+  stage = "additional apps";
+  for (const app of clients) {
+    stage = "sign-in " + app;
+    await visit(app === "backup" ? operator : replacement, app);
+  }
+  const oldAdmin = operator;
+  const oldAdminCookies = await savedCookies(operator);
+  const oldMemberCookies = await savedCookies(replacement);
+  stage = "protected recovery";
+  operator = await protectedRecovery({
+    operator,
+    adminId,
+    reviewer,
+    reviewerId,
+    member: replacement,
+    device,
+    enroll,
+    signIn,
+    current,
+    hubLogin,
+    write,
+  });
+  await expired(oldAdmin, "backup");
   await pause("The old browser needs to sign in again. Next, remove member access.");
   stage = "access removal";
-  await withdraw(replacement);
-  await api("POST", path + "/deactivate", {});
-  await ready(async () => (await api("GET", path)).user.state === "USER_STATE_INACTIVE");
+  compose(["pause", "access", "provider.example.invalid"]);
+  try {
+    await setActive(false);
+    await current(replacement, iam, 401);
+    const attempts = () =>
+      Number(
+        sql("iam", "SELECT attempts FROM pilot_revocations WHERE pending AND subject='" + member.sub + "'"),
+      );
+    await ready(() => attempts() > 0);
+    const before = attempts();
+    compose(["restart", "-t", "1", "revoker"]);
+    await ready(() => attempts() > before);
+    // Only advance the age of Hub's last successful read. No session or
+    // grant is changed, and the worker cannot refresh from the paused IAM reader.
+    sql(
+      "hub",
+      "BEGIN; SELECT pg_advisory_xact_lock(hashtext('hub.iam_pilot')); UPDATE settings SET updated_at=clock_timestamp()-interval '15 minutes' WHERE key='iam_pilot_roster'; COMMIT;",
+    );
+    await current(replacement, hub, 401);
+    await grantDenied();
+    await current(operator, hub, 401);
+    for (const app of clients)
+      if (app !== "backup") {
+        stage = "outage " + app;
+        await expired(replacement, app);
+      }
+    console.log("Stale IAM check denied browsers, AI calls and refresh during the outage.");
+  } finally {
+    compose(["unpause", "access", "provider.example.invalid"]);
+  }
+  await roster(member.sub, false);
+  await withdrawn();
+  await grantDenied();
   await promptRequired(replacement, false);
   await current(operator, iam);
   await current(operator, hub);
   console.log("Both apps denied the member. Administrator retained access.");
+  stage = "coordinated restore";
+  await verifyRestore(member.sub, newKey);
+  await ready(async () => {
+    await current(operator, iam);
+    await current(operator, hub);
+    return true;
+  });
+  for (const browser of [oldAdminCookies, oldMemberCookies]) {
+    await current(browser, iam, 401);
+    await current(browser, hub, 401);
+  }
+  await grantDenied();
+  for (const app of clients) {
+    await check(app === "backup" ? oldAdminCookies : oldMemberCookies, app, 401);
+  }
+  for (const name of ["iam", "hub", ...clients]) {
+    assert.equal(
+      sql(name, "SELECT EXISTS (SELECT FROM pg_stat_activity WHERE datname = 'pilot_restore')"),
+      "t",
+      name,
+    );
+  }
+  console.log("Restored apps still refused the withdrawn member and the old administrator device.");
 } catch (error) {
   console.error("Pilot failed during", stage, error.name, error.code ?? "");
   console.error(
