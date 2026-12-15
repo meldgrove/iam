@@ -127,7 +127,7 @@ Create a disposable active person with protected recovery, access to the
 five registered clients and a linked IAM staff account. Review each
 app's assignments ahead of time. Export `APP_URL` (IAM), `OIDC_ISSUER`
 (login), `HUB_URL`, `CRM_URL`, `HELPDESK_URL`, `EVENT_URL` and
-`BACKUPS_URL` as exact HTTPS origins without a trailing slash. Supply
+`BACKUP_URL` as exact HTTPS origins without a trailing slash. Supply
 the one-time code on standard input to `node tests/browser/native.mjs`.
 The check consumes the code and discards the virtual passkey when it
 finishes. It checks code reuse, access to six apps from two browser

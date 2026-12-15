@@ -368,13 +368,13 @@ To leave read-only mode:
 
 ## Backups
 
-### With Meldgrove Backups
+### With Meldgrove Backup
 
 The `backup-agent` service in `compose.yaml` sends the database to
-[Meldgrove Backups](https://github.com/meldgrove/backups) when Backups asks.
+[Meldgrove Backup](https://github.com/meldgrove/backup) when Backup asks.
 While `BACKUP_URL` is empty, it idles.
 
-1. In Backups, add a source of the kind **Meldgrove app**, and put the two
+1. In Backup, add a source of the kind **Meldgrove app**, and put the two
    lines it shows (`BACKUP_URL`, `BACKUP_TOKEN`) into `.env`.
 2. Run `docker compose up -d`, then check the agent:
    `docker compose exec backup-agent backup-agent check`.
@@ -382,7 +382,7 @@ While `BACKUP_URL` is empty, it idles.
    updates run migrations without anyone present.
 
 Keep `ENCRYPTION_KEY` apart from the backups: a restore needs it, the backups
-do not hold it, and Backups shows the name on the source page.
+do not hold it, and Backup shows the name on the source page.
 
 With [automatic updates](updates.md), run the updater's host setup again once
 the app's folder has updater 0.2.2 or later (`git pull`): its deploy script
