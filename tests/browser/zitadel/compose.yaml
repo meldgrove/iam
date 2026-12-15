@@ -23,12 +23,13 @@ services:
       POSTGRES_PASSWORD: ${HUB_DB}
   provider.example.invalid:
     image: ghcr.io/zitadel/zitadel:v4.22.0@sha256:03f2e7d52ca60eee277cc8938b2fe65c4d72c19fe86fa9bfc43710e92939d322
-    command: [start-from-init, --masterkeyFile, /keys/master.key]
+    command: ["${START}", --masterkeyFile, /keys/master.key]
     user: "${PILOT_USER}"
     ports: ["127.0.0.1::8080"]
-    volumes: ["${RUN}/keys:/keys"]
+    volumes: ["${PROVIDER_KEYS}"]
     environment:
       ZITADEL_PORT: 8080
+      ZITADEL_INTERNALAUTHZ_ROLEPERMISSIONMAPPINGS: ${PILOT_ROLES}
       ZITADEL_EXTERNALDOMAIN: login.localhost
       ZITADEL_EXTERNALPORT: ${PORT}
       ZITADEL_EXTERNALSECURE: true
@@ -36,6 +37,7 @@ services:
       ZITADEL_TELEMETRY_ENABLED: false
       ZITADEL_DATABASE_POSTGRES_DSN: postgres://postgres:${Z_DB}@provider-db.example.invalid:5432/${PILOT_DB}?sslmode=disable
       ZITADEL_FIRSTINSTANCE_PATPATH: /keys/operator.pat
+      ZITADEL_FIRSTINSTANCE_ORG_HUMAN_PASSWORD: ${BOOTSTRAP_PASSWORD}
       ZITADEL_FIRSTINSTANCE_ORG_MACHINE_MACHINE_USERNAME: operator
       ZITADEL_FIRSTINSTANCE_ORG_MACHINE_MACHINE_NAME: Pilot operator
       ZITADEL_FIRSTINSTANCE_ORG_MACHINE_PAT_EXPIRATIONDATE: ${EXPIRY}
@@ -178,6 +180,21 @@ services:
     networks:
       default:
         aliases: [iam.localhost]
+  recovery:
+    image: ${PILOT_IAM:?}
+    entrypoint: [node, /app/recovery.mjs]
+    profiles: [approval]
+    user: "${PILOT_USER}"
+    read_only: true
+    logging: { driver: none }
+    volumes:
+      - ./recovery.mjs:/app/recovery.mjs:ro
+      - ./provider.mjs:/app/provider.mjs:ro
+      - ${RUN}/recovery.pat:/recovery.pat:ro
+    environment:
+      RECOVERY_DB: postgres://pilot_recovery:${RECOVERY}@iam-db.example.invalid:5432/${PILOT_DB}
+      ISSUER: ${ISSUER}
+      IAM_ID: ${IAM_ID}
   revoker:
     image: ${PILOT_IAM:?}
     entrypoint: [node, /app/revoke.mjs]

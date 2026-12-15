@@ -1,11 +1,20 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { setTimeout as sleep } from "node:timers/promises";
-import { provider } from "./provider.mjs";
+import { challenge, provider } from "./provider.mjs";
 
 const hex = (n = 32) => randomBytes(n).toString("hex");
 const listener = createServer();
@@ -26,6 +35,7 @@ const commits = {
 };
 export const clients = ["crm", "event", "helpdesk", "backup"];
 export const origin = (app) => "https://" + app + ".localhost:" + port;
+process.umask(0o077);
 const run = mkdtempSync(tmpdir() + "/iam-zitadel-");
 const project = "iam-zitadel-" + hex(6);
 const env = {
@@ -35,7 +45,12 @@ const env = {
   COMPOSE_DISABLE_ENV_FILE: "1",
   COMPOSE_REMOVE_ORPHANS: "0",
   PILOT_IAM: process.env.PILOT_IAM || project,
+  START: "start-from-init",
+  PROVIDER_KEYS: run + "/keys:/keys",
+  BOOTSTRAP_PASSWORD: hex() + "Aa1!",
   READER: hex(),
+  RECOVERY: hex(),
+  PILOT_ROLES: JSON.stringify(JSON.parse(readFileSync(new URL("./roles.json", import.meta.url), "utf8"))),
   REVOKER: hex(),
   PILOT_TOKEN: hex(),
   RUN: run,
@@ -63,14 +78,16 @@ for (const app of Object.keys(commits)) {
   env[name + "_KEY"] = randomBytes(32).toString("base64");
   env[name + "_AUTH"] = hex();
 }
-export function compose(args, body) {
-  return execFileSync("docker", ["compose", "-p", project, "-f", "compose.yaml", ...args], {
+export function compose(args, body, binary = false) {
+  const result = execFileSync("docker", ["compose", "-p", project, "-f", "compose.yaml", ...args], {
     env,
     cwd: import.meta.dirname,
-    encoding: "utf8",
-    input: typeof body === "string" ? body : JSON.stringify(body),
+    encoding: binary ? "buffer" : "utf8",
+    maxBuffer: binary ? 32 * 1024 * 1024 : undefined,
+    input: binary || typeof body === "string" ? body : JSON.stringify(body),
     stdio: ["pipe", "pipe", "inherit"],
-  }).trim();
+  });
+  return binary ? result : result.trim();
 }
 
 export function destroy() {
@@ -95,22 +112,41 @@ export async function ready(fn) {
 }
 
 export let api;
+let inspector;
 async function startProvider() {
   compose(["up", "-d", "provider.example.invalid"]);
-  const apiPort = Number(compose(["port", "provider.example.invalid", "8080"]).split(":").at(-1));
-  assert.ok(apiPort > 0);
+  const port = Number(compose(["port", "provider.example.invalid", "8080"]).split(":").at(-1));
+  assert.ok(port > 0);
   await ready(async () => {
-    api = provider(issuer, readFileSync(run + "/keys/operator.pat", "utf8").trim(), apiPort);
+    api = provider(issuer, inspector ?? readFileSync(run + "/keys/operator.pat", "utf8").trim(), port);
     return (
       (await api("GET", "/.well-known/openid-configuration")).issuer === issuer &&
-      (await api("GET", "/management/v1/orgs/me")).org
+      (await api("GET", "/auth/v1/users/me")).user
     );
   });
+  if (inspector) assert.equal(existsSync(run + "/keys/operator.pat"), false);
+  return port;
 }
 
 export async function startRestoredProvider() {
   env.PILOT_DB = "pilot_restore";
   await startProvider();
+}
+
+export const writers = [
+  "proxy",
+  ...clients,
+  "iam",
+  "hub",
+  "access",
+  "revoker",
+  "login",
+  "enroll",
+  "provider.example.invalid",
+];
+export async function resume() {
+  await startProvider();
+  startApps();
 }
 
 const policy = { issuer, mode: "local", maxAgeSeconds: 900 };
@@ -219,33 +255,36 @@ export async function start() {
   ]);
   await startProvider();
   const organizationId = (await api("GET", "/management/v1/orgs/me")).org.id;
+  const operator = (await api("GET", "/auth/v1/users/me")).user.id;
   await ready(() => readFileSync(run + "/keys/login/login.pat", "utf8").trim());
-  const { id: machine } = await api("POST", "/v2/users/new", {
-    organizationId,
-    username: "submit",
-    machine: { name: "Enrollment completion" },
-  });
-  const { token } = await api("POST", `/v2/users/${machine}/pats`, { expirationDate: env.EXPIRY });
-  writeFileSync(run + "/enroll/submit.pat", token, { mode: 0o600 });
-
-  const { id: revoker } = await api("POST", "/v2/users/new", {
-    organizationId,
-    username: "withdraw",
-    machine: { name: "Pilot withdrawal" },
-  });
-  await api("POST", "/management/v1/orgs/me/members", { userId: revoker, roles: ["ORG_USER_MANAGER"] });
-  const manager = await api("POST", "/v2/users/" + revoker + "/pats", { expirationDate: env.EXPIRY });
-  writeFileSync(run + "/revoker.pat", manager.token, { mode: 0o600 });
-
-  const { id: reader } = await api("POST", "/v2/users/new", {
-    organizationId,
-    username: "sessions",
-    machine: { name: "Pilot session reader" },
-  });
-  await api("POST", "/admin/v1/members", { userId: reader, roles: ["IAM_OWNER_VIEWER"] });
-  const sessionReader = await api("POST", "/v2/users/" + reader + "/pats", { expirationDate: env.EXPIRY });
-  writeFileSync(run + "/status/sessions.pat", sessionReader.token, { mode: 0o600 });
-
+  const services = await api("POST", "/v2/users", {});
+  // This image also provisions a human owner. Retire that identity before
+  // starting Login V2, even though its random password is never used.
+  const owners = services.result.filter((user) => user.human);
+  assert.equal(owners.length, 1);
+  const human = "/v2/users/" + owners[0].userId;
+  await api("POST", human + "/deactivate", {});
+  await ready(async () => (await api("GET", human)).user.state === "USER_STATE_INACTIVE");
+  // Keep every service account outside the managed organization.
+  const admins = [];
+  async function machine(username, role, file) {
+    const { id } = await api("POST", "/v2/users/new", {
+      organizationId,
+      username,
+      machine: { name: "Pilot " + username },
+    });
+    if (role) admins.push({ userId: id, roles: ["ORG_PILOT_" + role] });
+    const { token } = await api("POST", "/v2/users/" + id + "/pats", { expirationDate: env.EXPIRY });
+    if (file) writeFileSync(run + "/" + file, token, { mode: 0o600 });
+    return token;
+  }
+  const submit = await machine("submit", null, "enroll/submit.pat");
+  const withdraw = await machine("withdraw", "WITHDRAW", "revoker.pat");
+  const reader = await machine("sessions", "READER", "status/sessions.pat");
+  const recovery = await machine("recovery", "RECOVER", "recovery.pat");
+  inspector = await machine("inspection", "INSPECT");
+  const members = await api("POST", "/v2/organizations", { name: "Pilot members", admins });
+  assert.ok(members.organizationId && members.organizationId !== organizationId);
   const { id } = await api("POST", "/management/v1/projects", { name: "Meldgrove" });
   for (const [name, redirect, auth, logout] of [
     ["IAM", iam + "/oidc/callback/", "POST"],
@@ -282,10 +321,17 @@ export async function start() {
       readFileSync(new URL("./access.sql", import.meta.url), "utf8"),
   );
 
+  sql(
+    "iam",
+    "\\set recovery " +
+      env.RECOVERY +
+      "\n" +
+      readFileSync(new URL("./recovery.sql", import.meta.url), "utf8"),
+  );
   async function create(name) {
     const email = name + "@example.invalid";
     const { id: sub } = await api("POST", "/v2/users/new", {
-      organizationId,
+      organizationId: members.organizationId,
       username: name,
       human: {
         profile: { givenName: "Pilot", familyName: name },
@@ -298,6 +344,42 @@ export async function start() {
   const admin = await create("admin");
   const member = await create("member");
   const reviewer = await create("reviewer");
+  const unlink = await create("unlink");
+  for (const { sub } of [admin, member, reviewer]) initial.set(sub, await challenge(api, issuer, sub));
+  // Retire the only owner token before exposing any sign-in route.
+  const owner = api;
+  const { result } = await owner("POST", "/v2/users/pats/search", {
+    filters: [{ userIdFilter: { id: operator } }],
+  });
+  assert.equal(result.length, 1);
+  assert.equal(result[0].userId, operator);
+  await owner("DELETE", "/v2/users/" + operator + "/pats/" + result[0].id);
+  rmSync(run + "/keys/operator.pat");
+  await ready(async () => {
+    await assert.rejects(owner("GET", "/auth/v1/users/me"), { statusCode: 401 });
+    return true;
+  });
+  env.START = "start";
+  env.PROVIDER_KEYS = run + "/keys/master.key:/keys/master.key:ro";
+  env.BOOTSTRAP_PASSWORD = "";
+  const apiPort = await startProvider();
+  const login = readFileSync(run + "/keys/login/login.pat", "utf8").trim();
+  for (const token of [reader, withdraw, inspector, recovery]) {
+    const client = provider(issuer, token, apiPort);
+    await assert.rejects(client("GET", "/v2/users/" + operator), { statusCode: 404 });
+    if (token === withdraw || token === recovery)
+      await assert.rejects(client("POST", human + "/reactivate", {}), { statusCode: 404 });
+  }
+  for (const token of [login, submit, reader, withdraw, inspector]) {
+    const client = provider(issuer, token, apiPort);
+    await assert.rejects(
+      client("POST", "/v2/users/" + unlink.sub + "/passkeys", { domain: new URL(issuer).hostname }),
+      { statusCode: token === submit ? 404 : 403 },
+    );
+  }
+  console.log(
+    "Bootstrap token revoked. Sign-in, enrollment, read and withdrawal accounts refused key issuance.",
+  );
   const grants = clients.map((app) => {
     const name = app.toUpperCase();
     const group = { event: "event-organizers", helpdesk: "helpdesk-requesters", crm: "crm-staff" }[app];
@@ -345,24 +427,29 @@ export async function start() {
     compose([...cmd, "apply", "--review", review], mapping);
   }
   await roster(admin.sub, true);
-  return { admin, member, reviewer };
+  return { admin, member, reviewer, unlink };
 }
 
-// The operator authorizes exactly one registration before handing out a code.
-// Only the public challenge, the target path and a short-lived hash cross to the page service.
-export async function issue(sub) {
-  const path = "/v2/users/" + sub + "/passkeys";
-  const { passkeyId, publicKeyCredentialCreationOptions } = await api("POST", path, {
-    domain: new URL(issuer).hostname,
-  });
+const initial = new Map();
+export async function issue(sub, approval) {
+  const registration = approval ? await recover(approval, sub) : initial.get(sub);
+  assert.ok(registration?.passkeyId, "Registration refused by " + (registration?.denied ?? "setup"));
+  initial.delete(sub);
+  const { passkeyId, path, options } = registration;
   const code = randomBytes(24).toString("base64url");
   const grant = {
     hash: createHash("sha256").update(code).digest("hex"),
     until: Date.now() + 5 * 60_000,
-    path: path + "/" + passkeyId,
-    options: publicKeyCredentialCreationOptions.publicKey,
+    path,
+    options,
   };
   writeFileSync(run + "/enroll/new", JSON.stringify(grant), { mode: 0o600 });
   renameSync(run + "/enroll/new", run + "/enroll/pending.json");
   return { code, passkeyId };
+}
+
+export async function recover(actor, subject) {
+  const cookies = actor ? await actor.page.context().cookies(iam) : [];
+  const session = cookies.find((c) => c.name === "__Host-iam_session")?.value;
+  return JSON.parse(compose(["run", "--rm", "-T", "recovery"], { session, subject }));
 }

@@ -1,6 +1,7 @@
 import { visit, expired, check } from "./clients.mjs";
 import { protectedRecovery } from "./protected.mjs";
-import { verifyRestore } from "./restore.mjs";
+import { verifyUnlink } from "./unlink.mjs";
+import { saveEarlier, verifyRestore } from "./restore.mjs";
 import { connectApp } from "./grants.mjs";
 import assert from "node:assert/strict";
 import { createInterface } from "node:readline/promises";
@@ -11,6 +12,7 @@ import {
   start,
   destroy,
   issue,
+  recover,
   api,
   issuer,
   iam,
@@ -26,8 +28,7 @@ import {
 const origins = [iam, hub, issuer, ...clients.map(origin)];
 const review = process.argv.includes("--review");
 let browser;
-// The runner, including the operator token, is disposable. Clean up even
-// when interrupted at a review prompt.
+// Clean up the disposable databases and keys even at a review prompt.
 for (const signal of ["SIGINT", "SIGTERM"])
   process.once(signal, () => {
     try {
@@ -88,12 +89,12 @@ async function current(device, app, status = 200) {
   assert.equal(response.status(), status, app);
   if (status === 200) return response.json();
 }
-async function enroll(device, approve) {
+async function enroll(device, approver) {
   const { person, page, req } = device;
   await ready(async () => (await page.goto(issuer + "/enroll"))?.ok());
   await pause("Review the enrollment page before the pilot enters the code.");
-  if (approve) await approve();
-  const { code, passkeyId } = await issue(person.sub);
+  if (approver) await freshSignIn(approver);
+  const { code, passkeyId } = await issue(person.sub, approver);
   const rejected = await req.post(issuer + "/enroll/start", { headers: { origin: hub }, data: { code } });
   assert.equal(rejected.status(), 403);
   await page.locator("input").fill(code);
@@ -126,6 +127,13 @@ async function signIn(device, approved = true) {
   console.log("IAM passkey sign-in verified", user.role);
   return user.id;
 }
+// Keep the virtual passkey and app cookies, but force a new assertion
+// after any review pauses. Negative tests must also use fresh proof.
+async function freshSignIn(device) {
+  await device.page.context().clearCookies({ domain: new URL(issuer).hostname });
+  return signIn(device);
+}
+
 async function hubLogin(device, approved = true) {
   const before = device.assertions();
   const response = await device.req.post(hub + "/api/auth/sign-in/social", {
@@ -168,7 +176,7 @@ async function promptRequired({ page, req }, chooseAccount) {
 let stage = "start";
 try {
   browser = await chromium.launch({ executablePath: process.env.CHROME || undefined, headless: !review });
-  const { admin, member, reviewer } = await start();
+  const { admin, member, reviewer, unlink } = await start();
   stage = "administrator bootstrap";
   let operator = await device(admin);
   await ready(async () => {
@@ -181,8 +189,19 @@ try {
   }
   await enroll(operator);
   const adminId = await signIn(operator);
-  const setup = await operator.req.get(issuer + "/ui/v2/login/passkey/set", { maxRedirects: 0 });
-  assert.equal(setup.status(), 404);
+  for (const route of [
+    "passkey/set",
+    "password",
+    "password/set",
+    "authenticator/set",
+    "mfa/set",
+    "otp/email/set",
+    "u2f/set",
+    "register",
+  ]) {
+    const setup = await operator.req.get(issuer + "/ui/v2/login/" + route, { maxRedirects: 0 });
+    assert.equal(setup.status(), 404, route);
+  }
   await hubLogin(operator, false);
   const { target, people: rows } = people("inventory");
   assert.equal(target.issuer, issuer);
@@ -225,6 +244,8 @@ try {
   await operator.page.waitForURL(iam + "/api/v1/me");
   assert.equal((await current(operator, iam)).id, adminId);
   await roster(member.sub, true);
+  stage = "binding withdrawals";
+  await verifyUnlink(unlink.sub);
   stage = "member enrollment";
   const first = await device(member);
   const key = await enroll(first);
@@ -259,10 +280,19 @@ try {
     await current(operator, hub);
   }
   await pause("Member signed in to both apps. Next, recover the lost key.");
+  stage = "pre-recovery backup";
+  await saveEarlier(member.sub);
+  await ready(async () => {
+    await current(operator, iam);
+    await current(first, hub);
+    return true;
+  });
   stage = "member recovery";
   // Hold back provider logout. Both apps must withdraw independently.
   compose(["stop", "-t", "1", "revoker"]);
   await setActive(false);
+  assert.equal(await freshSignIn(operator), adminId);
+  assert.deepEqual(await recover(operator, member.sub), { denied: "iam" });
   await current(first, iam, 401);
   await roster(member.sub, false);
   await current(first, hub, 401);
@@ -275,13 +305,11 @@ try {
   compose(["start", "revoker"]);
   await withdrawn();
   assert.deepEqual(await keys(), [key]);
-  await api("DELETE", path + "/passkeys/" + key);
-  await ready(async () => (await keys()).length === 0);
-  console.log("Old sessions ended and last passkey removed.");
-  await api("POST", path + "/reactivate", {});
-  await ready(async () => (await api("GET", path)).user.state === "USER_STATE_ACTIVE");
   const replacement = await device(member);
-  const newKey = await enroll(replacement);
+  const newKey = await enroll(replacement, operator);
+  assert.deepEqual(await recover(operator, member.sub), { denied: "consumed" });
+  assert.equal(sql("iam", "SELECT count(*) FROM pilot_recoveries"), "1");
+  console.log("Recovery refused while withdrawal was pending and after the approval was consumed.");
   assert.notEqual(newKey, key);
   await ready(async () => (await keys()).includes(newKey));
   assert.deepEqual(await keys(), [newKey]);
@@ -303,7 +331,6 @@ try {
   }
   const oldAdmin = operator;
   const oldAdminCookies = await savedCookies(operator);
-  const oldMemberCookies = await savedCookies(replacement);
   stage = "protected recovery";
   operator = await protectedRecovery({
     operator,
@@ -314,6 +341,7 @@ try {
     device,
     enroll,
     signIn,
+    freshSignIn,
     current,
     hubLogin,
     write,
@@ -322,6 +350,7 @@ try {
   await visit(operator, "backup");
   await pause("The old browser needs to sign in again. Next, remove member access.");
   stage = "access removal";
+  const oldMemberCookies = await savedCookies(replacement);
   compose(["pause", "access", "provider.example.invalid"]);
   try {
     await setActive(false);
