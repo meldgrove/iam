@@ -135,7 +135,7 @@ requests. Test sign-out in both directions before inviting people.
 | App | Callback | After logout |
 | --- | --- | --- |
 | IAM, built in | `/oidc/callback/` | `/login/` |
-| Hub, Helpdesk, Backups | `/api/auth/callback/oidc` | `/sign-in` |
+| Hub, Helpdesk, Backup | `/api/auth/callback/oidc` | `/sign-in` |
 | CRM | `/api/auth/callback/oidc` | `/login` |
 | Event | `/auth/callback` | `/` |
 

@@ -18,7 +18,7 @@ let report: ((error: unknown) => void) | undefined;
 let pending: unknown[] | undefined;
 
 function readSettings(): Settings | undefined {
-  const content = document.querySelector<HTMLMetaElement>('meta[name="backups-error-reporting"]')?.content;
+  const content = document.querySelector<HTMLMetaElement>('meta[name="iam-error-reporting"]')?.content;
   if (!content) return undefined;
   try {
     return JSON.parse(content) as Settings;

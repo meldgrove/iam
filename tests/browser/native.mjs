@@ -16,7 +16,7 @@ function localOrigin(name) {
 const login = localOrigin("OIDC_ISSUER");
 const iam = localOrigin("APP_URL");
 const accountOnly = process.argv.includes("--account");
-const clients = (accountOnly ? [] : ["hub", "crm", "helpdesk", "event", "backups"]).map((name) => ({
+const clients = (accountOnly ? [] : ["hub", "crm", "helpdesk", "event", "backup"]).map((name) => ({
   name,
   origin: localOrigin(name.toUpperCase() + "_URL"),
 }));

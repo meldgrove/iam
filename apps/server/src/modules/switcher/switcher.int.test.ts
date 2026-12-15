@@ -62,6 +62,11 @@ it("binds a one-time offer to the same current superadmin, issuer and installati
     .mockRejectedValue(new Error("offline"));
   vi.stubGlobal("fetch", fetch);
   expect(await links.list(member)).toEqual(apps);
+  const backup = { id: "backup", name: "Backup", origin: "https://backup.example.invalid" };
+  for (const link of [{ ...backup, id: "backups", name: "Backups" }, backup]) {
+    fetch.mockResolvedValueOnce(Response.json({ applications: [...apps, link] }));
+    expect(await links.list(member)).toEqual([...apps, backup]);
+  }
   expect(await links.list(member)).toEqual([]);
   expect(await links.change(member, { action: "disconnect" })).toBeNull();
   expect(await links.change(admin, { action: "disconnect" })).toEqual({ action: "disconnect" });

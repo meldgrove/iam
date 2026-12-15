@@ -63,10 +63,7 @@ export function withErrorReportingSettings(indexHtml: string): string {
     release: errorReportRelease(settings),
     tracesSampleRate: settings.SENTRY_TRACES_SAMPLE_RATE,
   }).replace(/[&"<>]/g, (character) => ATTRIBUTE_ESCAPES[character]!);
-  return indexHtml.replace(
-    "</head>",
-    `<meta name="backups-error-reporting" content="${content}" />\n</head>`,
-  );
+  return indexHtml.replace("</head>", `<meta name="iam-error-reporting" content="${content}" />\n</head>`);
 }
 
 /** Reports an unexpected error to Sentry, when it is on. */

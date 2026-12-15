@@ -24,11 +24,16 @@ const originSchema = z.string().refine((value) => {
 const menu = z.strictObject({
   applications: z
     .array(
-      z.strictObject({
-        id: z.enum(["hub", "crm", "event", "helpdesk", "iam", "backups"]),
-        name: z.string().min(1).max(64),
-        origin: originSchema,
-      }),
+      z
+        .strictObject({
+          id: z.enum(["hub", "crm", "event", "helpdesk", "iam", "backup", "backups"]),
+          name: z.string().min(1).max(64),
+          origin: originSchema,
+        })
+        .transform((link) =>
+          // The v2 switcher still sends the original ID to older apps.
+          link.id === "backups" ? { ...link, id: "backup" as const, name: "Backup" } : link,
+        ),
     )
     .max(5),
 });
