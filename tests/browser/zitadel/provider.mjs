@@ -47,3 +47,24 @@ export async function challenge(api, issuer, sub) {
   });
   return { passkeyId, path: path + "/" + passkeyId, options: publicKeyCredentialCreationOptions.publicKey };
 }
+
+// A missing session is a definitive denial, even during an app's outage grace.
+// Other provider errors propagate so that a caller cannot mistake them for approval.
+export async function verifiedPasskey(api, sid, subject, lifetime, after) {
+  const { session } = await api("GET", "/v2/sessions/" + sid).catch((error) => {
+    if (error.statusCode === 404) return {};
+    throw error;
+  });
+  const assertion = session?.factors?.webAuthN;
+  const verifiedAt = Date.parse(assertion?.verifiedAt);
+  const now = Date.now();
+  return (
+    session?.id === sid &&
+    session.factors?.user?.id === subject &&
+    assertion?.userVerified === true &&
+    Date.parse(session.expirationDate) > now &&
+    verifiedAt <= now &&
+    now - verifiedAt < lifetime &&
+    (!after || verifiedAt > after.getTime())
+  );
+}

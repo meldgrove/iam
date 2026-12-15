@@ -1,3 +1,4 @@
+import { unlock } from "./emergency.mjs";
 import assert from "node:assert/strict";
 import { api, hub, iam, issuer, people, ready, recover, roster, sql } from "./stack.mjs";
 
@@ -16,6 +17,7 @@ export async function protectedRecovery({
   member,
   device,
   enroll,
+  pause,
   signIn,
   freshSignIn,
   current,
@@ -50,12 +52,25 @@ export async function protectedRecovery({
   }
   assert.equal((await current(operator, iam)).id, adminId);
 
-  // The reviewer is a new identity on a fresh browser, with exactly one
-  // provider session. No other device's passkey assertion can qualify.
+  // Even the reserve passkey grants no IAM access before the two approvals.
+  // Open the window only after all interactive review pauses.
   const actor = await device(reviewer);
   await enroll(actor);
   assert.equal((await sessions(reviewer.sub)).length, 0);
-  assert.equal(await signIn(actor), reviewerId);
+  await signIn(actor, false);
+  await pause(
+    "The reserve identity was denied. Next, approve the emergency window and replace the administrator key.",
+  );
+  const close = unlock(reviewer.sub, sub);
+  assert.equal(await freshSignIn(actor), reviewerId);
+  await roster(reviewer.sub, false);
+  assert.equal(
+    sql(
+      "iam",
+      `SELECT bool_and(s.expires_at<=r.expires) FROM iam_session s CROSS JOIN pilot_reserve r WHERE s.user_id=${reviewerId}`,
+    ),
+    "t",
+  );
   assert.deepEqual(await recover(operator, sub), { denied: "iam" });
   assert.deepEqual(await recover(actor, sub), { denied: "iam" });
   await write(actor, iam, path, disabled);
@@ -89,7 +104,7 @@ export async function protectedRecovery({
   assert.deepEqual(await keys(), original);
   assert.equal((await api("GET", providerPath)).user.state, "USER_STATE_INACTIVE");
   const replacement = await device(operator.person);
-  const key = await enroll(replacement, actor);
+  const key = await enroll(replacement, actor, true);
   assert.equal(
     sql("iam", "SELECT approved_by FROM pilot_recoveries WHERE target=" + adminId),
     String(reviewerId),
@@ -121,6 +136,13 @@ export async function protectedRecovery({
   await current(operator, hub, 401);
   for (const session of previous)
     await assert.rejects(api("GET", "/v2/sessions/" + session.id), { statusCode: 404 });
+  close();
+  await current(actor, iam, 401);
+  await ready(
+    () => sql("iam", `SELECT NOT pending FROM pilot_revocations WHERE subject='${reviewer.sub}'`) === "t",
+  );
+  assert.equal((await sessions(reviewer.sub)).length, 0);
+  console.log("Two offline approvals opened a one-use administrator window. The reserve account is closed.");
   console.log("A different superadmin recovered the account. All prior sessions stayed closed.");
   return replacement;
 }

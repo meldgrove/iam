@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
+import { copyFileSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { create, digest, ledger, syncDirectory } from "./restore-ledger.mjs";
 import {
   api,
   clients,
@@ -10,6 +12,7 @@ import {
   sql,
   startApps,
   startRestoredProvider,
+  vault,
   writers,
 } from "./stack.mjs";
 
@@ -19,26 +22,43 @@ function restored(app, query) {
   return sql(app, "\\connect pilot_restore\n" + query);
 }
 
-// Only the trusted pilot runner holds the current approval. A backup can
-// carry its own matching manifest and still predate a withdrawal.
-let approved;
-let earlier;
+// Record the actual assignments, withdrawal revisions and recovery history
+// outside the seven backups. Never seal a pending withdrawal or recovery.
+const authorization = `
+  SELECT jsonb_build_object(
+    'staff', (SELECT jsonb_agg(to_jsonb(s) || jsonb_build_object('role', u.role) ORDER BY s.issuer, s.subject)
+              FROM pilot_staff s JOIN iam_user u USING (id)),
+    'reserve', (SELECT jsonb_agg(p ORDER BY subject) FROM pilot_reserve p),
+    'withdrawals', (SELECT jsonb_agg(r ORDER BY issuer, subject) FROM pilot_revocations r),
+    'recoveries', (SELECT jsonb_agg(r ORDER BY issuer, subject, revision) FROM pilot_recoveries r),
+    'attempts', (SELECT jsonb_agg(a ORDER BY attempt) FROM pilot_recovery_attempts a))
+  WHERE NOT EXISTS (SELECT FROM pilot_reserve WHERE opened IS NOT NULL AND closed IS NULL)
+    AND NOT EXISTS (SELECT FROM pilot_revocations WHERE pending)
+    AND NOT EXISTS (SELECT FROM pilot_recoveries WHERE confirmed_at IS NULL)`;
+
 function manifest(generation, dumps) {
-  if (dumps.length !== stores.length) throw new Error("Incomplete backup");
   const digests = stores.map((app, index) => {
     const bytes = dumps[index];
     if (!Buffer.isBuffer(bytes) || !bytes.length) throw new Error("Incomplete backup");
-    return [app, createHash("sha256").update(bytes).digest("hex")];
+    return [app, digest(bytes)];
   });
   return JSON.stringify({ generation, digests });
 }
 
-function capture() {
-  compose(["stop", "-t", "8", ...writers]);
+function stopped() {
   assert.deepEqual(
     compose(["ps", "--services", "--status", "running"]).split("\n").sort(),
     stores.map(database).sort(),
   );
+}
+
+function capture(name) {
+  compose(["stop", "-t", "8", ...writers]);
+  stopped();
+  const state = sql("iam", authorization);
+  assert.ok(state);
+  const dir = vault + "/" + name;
+  mkdirSync(dir, { mode: 0o700 });
   const generation = randomUUID();
   const dumps = stores.map((app) => {
     sql(app, `CREATE TABLE pilot_snapshot AS SELECT '${generation}'::uuid AS generation`);
@@ -48,18 +68,33 @@ function capture() {
       true,
     );
     sql(app, "DROP TABLE pilot_snapshot");
+    create(dir + "/" + app, bytes);
     return bytes;
   });
-  approved = manifest(generation, dumps);
-  return { generation, dumps, proof: approved };
+  const proof = manifest(generation, dumps);
+  create(dir + "/manifest", proof);
+  syncDirectory(dir);
+  syncDirectory(vault);
+  stopped();
+  ledger(vault, "seal", name, proof, state);
 }
 
-function restore({ generation, dumps, proof }) {
-  if (!approved || proof !== approved) throw new Error("No current approval");
-  if (manifest(generation, dumps) !== approved) throw new Error("Backup differs from approval");
+function claim(name, source = name) {
+  const dir = vault + "/" + source;
+  const proof = readFileSync(dir + "/manifest", "utf8");
+  const { generation } = JSON.parse(proof);
+  const dumps = stores.map((app) => readFileSync(dir + "/" + app));
+  if (manifest(generation, dumps) !== proof) throw new Error("Backup differs from manifest");
+  const state = ledger(vault, "claim", name, proof);
+  assert.ok(state);
+  return { generation, dumps, state };
+}
+
+function restore(name) {
+  stopped();
   // Consume approval before any writer can reopen. Feed exactly the bytes
   // checked above to pg_restore. Never reopen a path or reuse a destination.
-  approved = undefined;
+  const { generation, dumps, state } = claim(name);
   for (const [index, app] of stores.entries()) {
     compose(
       [
@@ -76,6 +111,7 @@ function restore({ generation, dumps, proof }) {
     );
     assert.equal(restored(app, "SELECT generation FROM pilot_snapshot"), generation);
   }
+  assert.ok(restored("iam", authorization) === state, "Restored authorization differs from the ledger");
 }
 
 // Take a real, coherent backup while the member still has the lost key,
@@ -84,7 +120,7 @@ export async function saveEarlier(sub) {
   assert.match(sub, /^\d{1,32}$/);
   const { result } = await api("POST", "/v2/users/" + sub + "/passkeys/_search", {});
   assert.equal(result?.length, 1);
-  earlier = capture();
+  capture("earlier");
   const active = sql(
     "iam",
     `
@@ -100,38 +136,66 @@ export async function saveEarlier(sub) {
     FROM users u WHERE u.directory_id = '${sub}'`,
   );
   assert.equal(granted, "t");
-  await reopen();
-  assert.throws(() => restore(earlier), /No current approval/);
+  // The original stores also need a durable claim before reopening.
+  stopped();
+  claim("earlier");
+  assert.throws(() => claim("earlier"), /No current approval/);
+  await resume();
 }
 
-// Reopening the original stores invalidates even the newest approval.
-async function reopen() {
-  approved = undefined;
-  await resume();
+function refuseUnsafeSets() {
+  assert.throws(() => claim("latest", "earlier"), /No current approval/);
+  const trust = vault + "/trust";
+  renameSync(trust, trust + ".held");
+  assert.throws(() => claim("latest"), /No current approval/);
+  renameSync(trust + ".held", trust);
+  const current = trust + "/current";
+  renameSync(current, current + ".held");
+  assert.throws(() => claim("latest"), /No current approval/);
+  create(current, "corrupt");
+  assert.throws(() => claim("latest"), /No current approval/);
+  // Even the exact prior approval together with its matching set cannot
+  // override the durable receipt left before writers resumed last time.
+  copyFileSync(trust + "/earlier.spent", current);
+  assert.throws(() => claim("earlier"), /No current approval/);
+  renameSync(current + ".held", current);
+  syncDirectory(trust);
+  syncDirectory(vault);
+
+  const dir = vault + "/latest/";
+  renameSync(dir + "manifest", dir + "held");
+  assert.throws(() => claim("latest"), { code: "ENOENT" });
+  renameSync(dir + "held", dir + "manifest");
+  const proof = readFileSync(dir + "manifest", "utf8");
+  const { generation } = JSON.parse(proof);
+  for (const app of stores) {
+    renameSync(dir + app, dir + "held");
+    assert.throws(() => claim("latest"), { code: "ENOENT" });
+    copyFileSync(vault + "/earlier/" + app, dir + app);
+    assert.throws(() => claim("latest"), /Backup differs/);
+    const mixed = stores.map((store) => readFileSync(dir + store));
+    writeFileSync(dir + "manifest", manifest(generation, mixed));
+    assert.throws(() => claim("latest"), /No current approval/);
+    writeFileSync(dir + "manifest", proof, { flush: true });
+    renameSync(dir + "held", dir + app);
+  }
+  syncDirectory(dir);
+  stopped();
+  console.log("Refused stale, mixed and incomplete backups, rewritten manifests and replayed approvals.");
 }
 
 // Final step. Keep public traffic and all consumers stopped throughout recovery.
 export async function verifyRestore(sub, replacementKey) {
   assert.match(sub, /^\d{1,32}$/);
-  const latest = capture();
+  capture("latest");
   // A missing sessions table or an empty restore could otherwise look
   // like successful withdrawal. Compare what each stopped app retained.
   const count = "SELECT count(*) FROM sessions";
   const sessionsBefore = clients.map((app) => sql(app, count));
 
-  assert.equal(manifest(earlier.generation, earlier.dumps), earlier.proof);
-  assert.throws(() => restore(earlier), /No current approval/);
-  assert.throws(() => restore({ ...latest, proof: undefined }), /No current approval/);
-  assert.throws(() => restore({ ...latest, dumps: latest.dumps.slice(1) }), /Incomplete backup/);
-  for (const [index, stale] of earlier.dumps.entries()) {
-    const mixed = latest.dumps.with(index, stale);
-    assert.throws(() => restore({ ...latest, dumps: mixed }), /Backup differs/);
-    const forged = manifest(latest.generation, mixed);
-    assert.throws(() => restore({ ...latest, dumps: mixed, proof: forged }), /No current approval/);
-  }
-  console.log("Refused stale, incomplete and mixed backups, including a rewritten manifest.");
-  restore(latest);
-  assert.throws(() => restore(latest), /No current approval/);
+  refuseUnsafeSets();
+  restore("latest");
+  assert.throws(() => claim("latest"), /No current approval/);
   assert.deepEqual(
     clients.map((app) => restored(app, count)),
     sessionsBefore,
@@ -163,17 +227,20 @@ export async function verifyRestore(sub, replacementKey) {
   assert.equal(ended, "t");
 
   // Query the restored projections through ZITADEL using the original master key.
-  await startRestoredProvider();
+  await startRestoredProvider(async () => {
+    const path = "/v2/users/" + sub;
+    assert.equal((await api("GET", path)).user.state, "USER_STATE_INACTIVE");
+    const { sessions } = await api("POST", "/v2/sessions/search", {
+      queries: [{ userIdQuery: { id: sub } }],
+    });
+    assert.equal((sessions ?? []).length, 0);
+    const { result } = await api("POST", path + "/passkeys/_search", {});
+    assert.ok(result?.length === 1 && result[0].id === replacementKey);
+  });
   assert.equal(
     sql("provider", "SELECT EXISTS (SELECT FROM pg_stat_activity WHERE datname = 'pilot_restore')"),
     "t",
   );
-  const path = "/v2/users/" + sub;
-  assert.equal((await api("GET", path)).user.state, "USER_STATE_INACTIVE");
-  const { sessions } = await api("POST", "/v2/sessions/search", { queries: [{ userIdQuery: { id: sub } }] });
-  assert.equal((sessions ?? []).length, 0);
-  const { result } = await api("POST", path + "/passkeys/_search", {});
-  assert.ok(result?.length === 1 && result[0].id === replacementKey);
   // The restored roster may still be within its grace period. Require a
   // new successful read from the restored IAM database before testing access.
   const snapshot = () => restored("hub", "SELECT updated_at FROM settings WHERE key='iam_pilot_roster'");

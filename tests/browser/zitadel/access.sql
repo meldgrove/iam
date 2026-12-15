@@ -63,10 +63,36 @@ CREATE CONSTRAINT TRIGGER pilot_revision_change
   AFTER INSERT OR DELETE OR UPDATE OF active, policy, links ON iam_staff_revision
   DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION pilot_change();
 
+-- A cold reserve identity may sign in to IAM only in its single approved
+-- window. Its sessions end with the window even if the operator stops.
+CREATE TABLE pilot_reserve (
+  subject text PRIMARY KEY, target text NOT NULL CHECK (subject <> target),
+  actor bigint NOT NULL, recipient bigint NOT NULL CHECK (recipient <> actor),
+  nonce uuid UNIQUE, signatures text[], opened timestamptz, expires timestamptz, closed timestamptz,
+  CHECK (nonce IS NULL OR (cardinality(signatures)=2 AND expires <= opened + interval '5 minutes'))
+);
+CREATE FUNCTION pilot_reserve_session() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE permit pilot_reserve;
+BEGIN
+  SELECT p.* INTO permit FROM pilot_reserve p WHERE p.actor=NEW.user_id FOR SHARE;
+  IF FOUND THEN
+    IF permit.closed IS NOT NULL OR permit.expires IS NULL OR permit.expires <= clock_timestamp()
+      OR NOT EXISTS (SELECT FROM pilot_staff WHERE id=permit.actor AND subject=permit.subject)
+      THEN RAISE EXCEPTION 'No emergency approval'; END IF;
+    NEW.expires_at := least(NEW.expires_at,permit.expires);
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER pilot_reserve_session BEFORE INSERT OR UPDATE ON iam_session
+  FOR EACH ROW EXECUTE FUNCTION pilot_reserve_session();
+
 CREATE VIEW pilot_access AS
   SELECT s.issuer, s.client, s.subject, concat(s.id, ':', coalesce(r.revision, 0)) AS version
   FROM pilot_staff s LEFT JOIN pilot_revocations r USING (issuer, subject)
-  WHERE s.is_active AND NOT coalesce(r.pending, false);
+  WHERE s.is_active AND NOT coalesce(r.pending, false)
+    AND NOT EXISTS (SELECT FROM pilot_reserve WHERE subject=s.subject OR actor=s.id);
 
 GRANT SELECT ON pilot_access TO pilot_reader;
-GRANT SELECT, UPDATE (attempts, pending) ON pilot_revocations TO pilot_revoker;
+CREATE ROLE pilot_gate LOGIN PASSWORD :'gate';
+GRANT SELECT, UPDATE (attempts) ON pilot_revocations TO pilot_revoker;
+GRANT SELECT, UPDATE (pending) ON pilot_revocations TO pilot_gate;

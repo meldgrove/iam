@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { createServer } from "node:https";
 import { json } from "node:stream/consumers";
 import pg from "pg";
-import { provider } from "./provider.mjs";
+import { provider, verifiedPasskey } from "./provider.mjs";
 
 const { READER_DB, PILOT_TOKEN, ISSUER, IAM_ID } = process.env;
 const db = new pg.Pool({ connectionString: READER_DB });
@@ -34,13 +34,7 @@ async function status(req, client) {
   if (!rows.length) return { active: false };
   if (sid !== undefined) {
     if (typeof sid !== "string" || !/^\d{1,32}$/.test(sid)) return { active: false };
-    // An ended session is a denial, even inside a client's outage grace.
-    const { session } = await api("GET", "/v2/sessions/" + sid).catch((error) => {
-      if (error.statusCode === 404) return {};
-      throw error;
-    });
-    if (session?.factors?.user?.id !== sub || !session.factors.webAuthN?.userVerified)
-      return { active: false };
+    if (!(await verifiedPasskey(api, sid, sub, 12 * 3600_000))) return { active: false };
   }
   return { issuer, client_id, sub, active: true, revision: rows[0].version, ...client.subjects[sub] };
 }

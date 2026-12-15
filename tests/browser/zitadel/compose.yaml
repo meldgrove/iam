@@ -9,10 +9,12 @@ x-database: &database
 
 services:
   provider-db.example.invalid:
+    networks: [identity]
     <<: *database
     environment:
       POSTGRES_PASSWORD: ${Z_DB}
   iam-db.example.invalid:
+    networks: [directory]
     <<: *database
     environment:
       POSTGRES_PASSWORD: ${IAM_DB}
@@ -22,12 +24,14 @@ services:
     environment:
       POSTGRES_PASSWORD: ${HUB_DB}
   provider.example.invalid:
-    image: ghcr.io/zitadel/zitadel:v4.22.0@sha256:03f2e7d52ca60eee277cc8938b2fe65c4d72c19fe86fa9bfc43710e92939d322
+    image: ghcr.io/zitadel/zitadel:${PROVIDER_RELEASE:?}
     command: ["${START}", --masterkeyFile, /keys/master.key]
     user: "${PILOT_USER}"
     ports: ["127.0.0.1::8080"]
-    volumes: ["${PROVIDER_KEYS}"]
+    volumes: ["${PROVIDER_KEYS}", "${RUN}/logout/ca.crt:/callback.crt:ro"]
+    networks: [identity, callbacks]
     environment:
+      SSL_CERT_FILE: /callback.crt
       ZITADEL_PORT: 8080
       ZITADEL_INTERNALAUTHZ_ROLEPERMISSIONMAPPINGS: ${PILOT_ROLES}
       ZITADEL_EXTERNALDOMAIN: login.localhost
@@ -49,9 +53,11 @@ services:
       ZITADEL_DEFAULTINSTANCE_FEATURES_LOGINV2_BASEURI: ${ISSUER}/ui/v2/login/
       ZITADEL_OIDC_DEFAULTLOGINURLV2: ${ISSUER}/ui/v2/login/login?authRequest=
       ZITADEL_OIDC_DEFAULTLOGOUTURLV2: ${ISSUER}/ui/v2/login/logout?post_logout_redirect=
+      ZITADEL_DEFAULTINSTANCE_RESTRICTIONS_DISALLOWPUBLICORGREGISTRATION: true
       ZITADEL_DEFAULTINSTANCE_LOGINPOLICY_ALLOWREGISTER: false
       ZITADEL_DEFAULTINSTANCE_LOGINPOLICY_HIDEPASSWORDRESET: true
   login:
+    networks: [identity]
     image: ghcr.io/zitadel/zitadel-login:v4.22.0@sha256:15f547506223991daf840057ab5e220e528e53576a8ce01f7178902901250d8f
     user: "${PILOT_USER}"
     environment:
@@ -63,18 +69,22 @@ services:
       NEXT_TELEMETRY_DISABLED: "1"
     volumes: ["${RUN}/keys/login:/login:ro"]
   enroll:
-    image: node:26.14.0-bookworm-slim@sha256:c54438ba7af5c051f986abcbd084d07111a0c442343f3c27941806a4dddcb57c
+    networks: [identity, directory]
+    image: ${PILOT_IAM:?}
+    entrypoint: [node, /app/enroll.mjs]
     user: "${PILOT_USER}"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     read_only: true
-    command: ["node", "/enroll.mjs"]
     volumes:
-      - ./enroll.mjs:/enroll.mjs:ro
+      - ./enroll.mjs:/app/enroll.mjs:ro
       - ./enroll.html:/enroll.html:ro
-      - ./provider.mjs:/provider.mjs:ro
+      - ./provider.mjs:/app/provider.mjs:ro
       - ./page.mjs:/page.mjs:ro
       - ${RUN}/enroll:/run/enroll
     environment:
       ISSUER: ${ISSUER}
+      ENROLL_DB: postgres://pilot_enroll:${ENROLL}@iam-db.example.invalid:5432/${PILOT_DB}
   crm-db.example.invalid:
     <<: *database
     environment:
@@ -164,6 +174,8 @@ services:
   access:
     image: ${PILOT_IAM:?}
     entrypoint: [node, /app/access.mjs]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     read_only: true
     restart: on-failure
     user: "${PILOT_USER}"
@@ -178,13 +190,39 @@ services:
       IAM_ID: ${IAM_ID}
       PILOT_TOKEN: ${PILOT_TOKEN}
     networks:
+      identity:
+      directory:
       default:
         aliases: [iam.localhost]
+  logout:
+    image: ${PILOT_IAM:?}
+    entrypoint: [node, /app/logout.mjs]
+    user: "${PILOT_USER}"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    restart: on-failure
+    networks:
+      directory:
+      default:
+      callbacks:
+        aliases: [logout.example.invalid]
+    volumes:
+      - ./logout.mjs:/app/logout.mjs:ro
+      - ${RUN}/logout:/logout:ro
+      - ${RUN}/tls/ca.crt:/ca.crt:ro
+    environment:
+      NODE_EXTRA_CA_CERTS: /ca.crt
+      ISSUER: ${ISSUER}
+      PILOT_DB: ${PILOT_DB}
   recovery:
+    networks: [identity, directory]
     image: ${PILOT_IAM:?}
     entrypoint: [node, /app/recovery.mjs]
     profiles: [approval]
     user: "${PILOT_USER}"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     read_only: true
     logging: { driver: none }
     volumes:
@@ -195,20 +233,40 @@ services:
       RECOVERY_DB: postgres://pilot_recovery:${RECOVERY}@iam-db.example.invalid:5432/${PILOT_DB}
       ISSUER: ${ISSUER}
       IAM_ID: ${IAM_ID}
+  gate:
+    networks: [identity, directory]
+    image: ${PILOT_IAM:?}
+    entrypoint: [node, /app/gate.mjs]
+    user: "${PILOT_USER}"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    restart: on-failure
+    volumes:
+      - ./gate.mjs:/app/gate.mjs:ro
+      - ./provider.mjs:/app/provider.mjs:ro
+      - ${RUN}/revoker.pat:/revoke.pat:ro
+      - ${RUN}/withdraw:/withdraw
+    environment:
+      GATE_DB: postgres://pilot_gate:${GATE}@iam-db.example.invalid:5432/${PILOT_DB}
+      ISSUER: ${ISSUER}
   revoker:
+    networks: [directory]
     image: ${PILOT_IAM:?}
     entrypoint: [node, /app/revoke.mjs]
     user: "${PILOT_USER}"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     read_only: true
     restart: on-failure
     volumes:
       - ./revoke.mjs:/app/revoke.mjs:ro
-      - ./provider.mjs:/app/provider.mjs:ro
-      - ${RUN}/revoker.pat:/revoke.pat:ro
+      - ${RUN}/withdraw:/withdraw:ro
     environment:
       REVOKER_DB: postgres://pilot_revoker:${REVOKER}@iam-db.example.invalid:5432/${PILOT_DB}
       ISSUER: ${ISSUER}
   iam:
+    networks: [default, directory]
     image: ${PILOT_IAM:?}
     command: [web]
     volumes: ["${RUN}/trusted.pem:/ca.crt:ro"]
@@ -250,5 +308,18 @@ services:
       - ${RUN}/tls:/tls:ro
     ports: ["127.0.0.1:${PORT}:${PORT}"]
     networks:
+      identity:
       default:
         aliases: [login.localhost]
+
+# Only the issuer and its HTTPS callback share this internal test network.
+# Use documentation addresses and keep ZITADEL's egress deny list intact.
+networks:
+  identity: {}
+  directory:
+    internal: true
+  callbacks:
+    internal: true
+    ipam:
+      config:
+        - subnet: ${CALLBACK_NET}
