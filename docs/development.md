@@ -128,7 +128,7 @@ Run as a regular user with access to the local Docker socket.
 ```
 
 Add `--review` to watch Chromium and pause for review. Press Enter to
-advance. Finish within 15 minutes of the administrator signing in.
+advance. Finish within 15 minutes of the first administrator sign-in.
 After each recovery pause, the approving administrator signs in
 again. Both the IAM session and the verified passkey assertion must
 be less than five minutes old. The temporary service tokens expire

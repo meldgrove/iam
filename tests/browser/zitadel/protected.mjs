@@ -121,6 +121,6 @@ export async function protectedRecovery({
   await current(operator, hub, 401);
   for (const session of previous)
     await assert.rejects(api("GET", "/v2/sessions/" + session.id), { statusCode: 404 });
-  console.log("A different superadmin recovered the account. Both old sessions stayed closed.");
+  console.log("A different superadmin recovered the account. All prior sessions stayed closed.");
   return replacement;
 }
