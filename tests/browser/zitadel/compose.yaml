@@ -23,7 +23,7 @@ services:
       POSTGRES_PASSWORD: ${HUB_DB}
   provider.example.invalid:
     image: ghcr.io/zitadel/zitadel:v4.22.0@sha256:03f2e7d52ca60eee277cc8938b2fe65c4d72c19fe86fa9bfc43710e92939d322
-    command: [start-from-init, --masterkey, "${MASTER_KEY}"]
+    command: [start-from-init, --masterkeyFile, /keys/master.key]
     user: "${PILOT_USER}"
     ports: ["127.0.0.1::8080"]
     volumes: ["${RUN}/keys:/keys"]

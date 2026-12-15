@@ -128,8 +128,10 @@ node tests/browser/zitadel/pilot.mjs
 ```
 
 Add `--review` on a desktop to watch the browsers and pause at enrollment,
-recovery and removal. Press Enter in the terminal to advance. The pilot
-creates its own Compose project, loopback ports, temporary TLS certificate
+recovery and removal. Press Enter in the terminal to advance. Finish within
+one hour of starting the pilot. The temporary service tokens then expire.
+
+The pilot creates its own Compose project, loopback ports, TLS certificate
 and three empty databases. It tears them down on exit. To reuse an IAM
 image built from this checkout, set `PILOT_IAM` to its local tag. Never
 supply real identities or secrets.

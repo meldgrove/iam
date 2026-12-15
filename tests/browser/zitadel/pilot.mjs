@@ -138,6 +138,11 @@ try {
   const { admin, member } = await start();
   stage = "administrator bootstrap";
   const operator = await device(admin);
+  await ready(async () => {
+    await current(operator, iam, 401);
+    await current(operator, hub, 401);
+    return true;
+  });
   await enroll(operator);
   const adminId = await signIn(operator);
   await hubLogin(operator, false);

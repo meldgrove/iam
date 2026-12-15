@@ -32,7 +32,6 @@ const env = {
   PORT: String(port),
   PILOT_USER: process.getuid() + ":" + process.getgid(),
   EXPIRY: new Date(Date.now() + 3600_000).toISOString(),
-  MASTER_KEY: hex(16),
   Z_DB: hex(),
   COOKIE_KEY: hex(),
   ISSUER: issuer,
@@ -106,6 +105,7 @@ export async function start() {
   }
   for (const name of ["keys/login", "enroll", "tls"])
     mkdirSync(run + "/" + name, { recursive: true, mode: 0o700 });
+  writeFileSync(run + "/keys/master.key", hex(16), { mode: 0o600 });
   execFileSync("openssl", [
     "req",
     "-x509",
