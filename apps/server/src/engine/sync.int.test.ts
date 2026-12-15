@@ -834,6 +834,16 @@ describe("reads from connections", () => {
     ]);
   });
 
+  it("reports archived people with active accounts as drift", async () => {
+    const { connection, person } = await standardSetup();
+    await updatePerson(person.id, { status: "archived" });
+    STORE.accounts.set("x1", listedAccount({ username: "ada", email: "ada@example.invalid" }));
+    const unexpected = async () => summaryOf(await compareAccounts(connection)).unexpected_access;
+    expect(await unexpected()).toEqual([{ id: person.id, name: "Ada Lovelace", status: "archived" }]);
+    STORE.accounts.get("x1")!.active = false;
+    expect(await unexpected()).toEqual([]);
+  });
+
   it("offboards a planned person with an app user", async () => {
     const { person } = await standardSetup();
     const user = await makeUser("viewer", "ada@example.invalid", { personId: person.id });

@@ -91,11 +91,12 @@ A comparison reads accounts and changes nothing in the app. In this app it:
   never linked by username to a person with another work email or none;
 - marks accounts the app no longer lists as "not found";
 - reports drift: active people without an active account, accounts that are
-  active although the person has no access (including planned and offboarded
-  people), and active accounts linked to nobody.
+  active although the person has no access (including planned, offboarded and
+  archived people), and active accounts linked to nobody.
 
 Fixing drift is a decision: start an access update or offboarding from the
-person's page.
+person's page. An archived person can be offboarded while they have an
+active account.
 
 ### Managed groups
 

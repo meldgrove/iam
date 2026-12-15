@@ -260,7 +260,6 @@ export async function drift(connection: Connection): Promise<Record<string, unkn
   const everyone = await q()
     .select()
     .from(people)
-    .where(ne(people.status, "archived"))
     .orderBy(asc(people.lastName), asc(people.firstName), asc(people.id));
   for (const person of everyone) {
     const shouldHave = (await desiredAccess(person)).has(connection.id);
@@ -270,7 +269,7 @@ export async function drift(connection: Connection): Promise<Record<string, unkn
       missingAccess.push({ id: person.id, name: fullName(person) });
     }
     // Planned people keep what a cancelled onboarding created.
-    if (active && !shouldHave && ["planned", "offboarded", "active"].includes(person.status)) {
+    if (active && !shouldHave && ["planned", "offboarded", "archived", "active"].includes(person.status)) {
       unexpectedAccess.push({ id: person.id, name: fullName(person), status: person.status });
     }
   }

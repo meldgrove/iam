@@ -7,6 +7,7 @@ import {
 } from "@iam/shared/labels";
 import {
   accounts,
+  connections,
   jobs,
   people,
   sessions,
@@ -73,13 +74,30 @@ const ARCHIVABLE: PersonStatus[] = ["planned", "offboarded"];
 /** An app user, the operator (`cli`, with a superadmin's rights), or nobody: the schedule. */
 type Actor = Pick<User, "id" | "email" | "role"> | Operator | null;
 
-/** Whether a workflow of this kind may start for the person now. */
-export function canStart(person: Pick<Person, "status">, kind: WorkflowKind): boolean {
-  return ALLOWED_FROM[kind].includes(person.status);
+/**
+ * Whether a workflow of this kind may start for the person now. Archived
+ * people can be offboarded only while they have an active account.
+ */
+export async function canStart(person: Pick<Person, "id" | "status">, kind: WorkflowKind): Promise<boolean> {
+  if (ALLOWED_FROM[kind].includes(person.status)) return true;
+  return (
+    kind === "offboarding" && person.status === "archived" && (await activeAccountsAt(person.id)).length > 0
+  );
 }
 
 export async function canArchive(person: Pick<Person, "id" | "status">): Promise<boolean> {
   return ARCHIVABLE.includes(person.status) && !(await hasOpenWorkflow(person.id));
+}
+
+/** The names of the connections where the person has an active account, turned-off ones too. */
+async function activeAccountsAt(personId: number): Promise<string[]> {
+  const rows = await q()
+    .select({ name: connections.name })
+    .from(accounts)
+    .innerJoin(connections, eq(connections.id, accounts.connectionId))
+    .where(and(eq(accounts.personId, personId), eq(accounts.status, "active")))
+    .orderBy(asc(connections.name));
+  return rows.map((row) => row.name);
 }
 
 async function hasOpenWorkflow(personId: number): Promise<boolean> {
@@ -102,7 +120,7 @@ export async function startWorkflow(
   let kind = requested;
   return atomic(async () => {
     const person = await lockPerson(personId);
-    if (!canStart(person, kind)) {
+    if (!(await canStart(person, kind))) {
       throw new LifecycleError(
         `${WORKFLOW_KIND_LABELS[kind]} cannot start while ${fullName(person)} is ` +
           `${PERSON_STATUS_LABELS[person.status].toLowerCase()}.`,
@@ -465,6 +483,13 @@ export async function archivePerson(
     }
     if (await hasOpenWorkflow(person.id))
       throw new LifecycleError("Finish or cancel the open workflow first.");
+    const active = await activeAccountsAt(person.id);
+    if (active.length > 0) {
+      throw new LifecycleError(
+        `${fullName(person)} still has an active account at ${active.join(", ")}. Start the offboarding first: ` +
+          "it disables every known account. If it is already off there, use Compare accounts now on the connection.",
+      );
+    }
     await q().update(people).set({ status: "archived" }).where(eq(people.id, person.id));
     await record("person.archived", `Archived ${fullName(person)}`, {
       actor: options.actor,

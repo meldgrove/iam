@@ -223,9 +223,9 @@ router.get("/people/:id", async (c) => {
     tasks: await taskRows(eq(tasks.personId, person.id), 20),
     events: user.role === "superadmin" ? await eventRows(eq(auditEvents.personId, person.id), 30) : [],
     can: {
-      onboard: canStart(person, "onboarding"),
-      update: canStart(person, "access_update"),
-      offboard: canStart(person, "offboarding"),
+      onboard: await canStart(person, "onboarding"),
+      update: await canStart(person, "access_update"),
+      offboard: await canStart(person, "offboarding"),
       archive: await canArchive(person),
     },
   };

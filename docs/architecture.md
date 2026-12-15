@@ -45,6 +45,12 @@ the schedule would offboard the person right after. Offboarding turns off the
 person's app user at once. An active app user that has the person's work email
 but is not linked to anyone stays on, and a task asks a person to check it.
 
+Planned and offboarded people can be archived, but not while this app knows
+an active account of theirs (a cancelled onboarding may leave one): offboard
+them first. If the account is already off in the connected app, "Compare
+accounts now" on the connection records that. An archived person who still
+has an active account can be offboarded, and archived again afterwards.
+
 A cancel comes too late for a job that is already running: its change may
 already have happened in the connected app. The job finishes and its result
 (the account, an initial password) is kept. A change that was made is never
@@ -201,8 +207,8 @@ None of these change anything in a connected app.
   an account whose email is not the person's work email, also when the person
   has none), marks accounts it no longer sees as missing, and reports drift:
   people who should have an account but have none, and active accounts the person's access does not
-  grant (including planned people, e.g. after a cancelled onboarding, and
-  offboarded people). Fixing drift is an access update or offboarding an
+  grant (including planned people, e.g. after a cancelled onboarding,
+  offboarded people and archived people). Fixing drift is an access update or offboarding an
   approver starts. A scheduled comparison whose listing lacks at least 10,
   and more than half, of the accounts it saw before fails and records
   nothing: such an answer is more likely broken than true. "Compare
