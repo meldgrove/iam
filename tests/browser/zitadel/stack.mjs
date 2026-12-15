@@ -204,8 +204,10 @@ export async function start() {
   writeFileSync(
     run + "/trusted.pem",
     ["tls", "status"].map((dir) => readFileSync(run + "/" + dir + "/ca.crt", "utf8")).join("\n"),
-    { mode: 0o644 },
   );
+  // The launcher sets umask 077. App containers run as different users
+  // and need read access to this bundle of public certificates only.
+  chmodSync(run + "/trusted.pem", 0o644);
   compose([
     "up",
     "-d",
