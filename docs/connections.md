@@ -452,13 +452,14 @@ work. An attribute the credentials cannot read stays empty in this app.
 - A record is matched by its Personio ID, or else to a person without a source
   that has the same work email. That person is then linked to Personio.
 - Names, personal email, job title, type, the start date, the dates above,
-  department and manager are updated. A work email is filled in only when the person has none; a
-  differing work email is reported, never changed.
+  department and manager are updated. A work email is filled in only when the person has none and
+  nobody else has it; otherwise a differing work email is reported, never changed.
 - The import never offboards anyone. The schedule starts offboarding the day
   after a person's end date. People missing from Personio, and inactive people
   without an end date, are reported in the import summary.
 - Records with a missing ID or name, or an unreadable date, are skipped; the
-  rest still import.
+  rest still import. So is a record that someone changes in this app at the same
+  moment; the next import tries it again.
 
 ## Email (SMTP)
 
