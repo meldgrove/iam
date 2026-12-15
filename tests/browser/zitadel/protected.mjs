@@ -27,6 +27,8 @@ export async function protectedRecovery({
   assert.notEqual(sub, reviewer.sub);
   assert.ok(Number.isSafeInteger(adminId) && Number.isSafeInteger(reviewerId) && adminId !== reviewerId);
   const hubId = (await current(operator, hub)).id;
+  const previous = await sessions(sub);
+  assert.equal(previous.length, 1);
   const path = "users/" + adminId;
   const target = await operator.req.get(iam + "/api/v1/" + path);
   assert.equal(target.status(), 200);
@@ -127,6 +129,7 @@ export async function protectedRecovery({
   assert.equal((await current(replacement, hub)).role, "superadmin");
   await current(operator, iam, 401);
   await current(operator, hub, 401);
+  await assert.rejects(api("GET", "/v2/sessions/" + previous[0].id), { statusCode: 404 });
   console.log("A different superadmin recovered the account. Both old sessions stayed closed.");
   return replacement;
 }

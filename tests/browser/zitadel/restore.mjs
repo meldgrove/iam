@@ -50,9 +50,17 @@ export async function verifyRestore(sub, replacementKey) {
   const generation = randomUUID();
   for (const app of stores)
     sql(app, `CREATE TABLE pilot_snapshot AS SELECT '${generation}'::uuid AS generation`);
+  // A missing sessions table or an empty restore could otherwise look
+  // like successful withdrawal. Compare what each stopped app retained.
+  const count = "SELECT count(*) FROM sessions";
+  const sessionsBefore = clients.map((app) => sql(app, count));
   const stamps = stores.map(copy);
   assert.throws(() => requireSet(generation, stamps.with(1, randomUUID())), /Mixed/);
   requireSet(generation, stamps);
+  assert.deepEqual(
+    clients.map((app) => restored(app, count)),
+    sessionsBefore,
+  );
 
   const inactive = restored(
     "iam",

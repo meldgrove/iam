@@ -43,8 +43,10 @@ export async function expired(device, app) {
     event: "UPDATE sessions SET native_checked=now()-interval '16 minutes'",
     helpdesk:
       "UPDATE sessions SET native_valid_until=now(); UPDATE users SET role_checked_at=now()-interval '16 minutes'",
+    // Force a recheck after 30 seconds but inside the 60-second outage
+    // grace. Only a definitive denial should close the old session.
     backup:
-      "UPDATE sessions SET native_checked_at=now()-interval '16 minutes'; UPDATE users SET native_checked_at=now()-interval '16 minutes'",
+      "UPDATE sessions SET native_checked_at=now()-interval '40 seconds'; UPDATE users SET native_checked_at=now()-interval '40 seconds'",
   };
   sql(app, statements[app]);
   await check(device, app, 401);

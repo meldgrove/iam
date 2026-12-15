@@ -25,7 +25,10 @@ CREATE VIEW pilot_staff AS
 CREATE FUNCTION pilot_change() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE origin text;
 BEGIN
-  SELECT issuer INTO STRICT origin FROM pilot_staff WHERE id = NEW.id;
+  SELECT issuer INTO origin FROM pilot_staff WHERE id = NEW.id;
+  -- Without a current link the local disable still has to work. Never
+  -- guess a provider identity from an old link or an email address.
+  IF NOT FOUND THEN RETURN NEW; END IF;
   IF NOT NEW.is_active THEN
     INSERT INTO pilot_revocations (issuer, subject) VALUES (origin, NEW.oidc_subject)
     ON CONFLICT (issuer, subject) DO UPDATE

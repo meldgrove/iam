@@ -319,6 +319,7 @@ try {
     write,
   });
   await expired(oldAdmin, "backup");
+  await visit(operator, "backup");
   await pause("The old browser needs to sign in again. Next, remove member access.");
   stage = "access removal";
   compose(["pause", "access", "provider.example.invalid"]);
@@ -365,6 +366,15 @@ try {
     await current(operator, hub);
     return true;
   });
+  // Wait on independent readiness endpoints. Never retry a request
+  // with an old cookie, even if the first response is unexpected.
+  for (const app of clients) {
+    const path = app === "event" ? "/healthz" : "/-/readyz";
+    await ready(
+      async () => (await operator.req.get(origin(app) + path, { maxRedirects: 0 })).status() === 200,
+    );
+  }
+  await check(operator, "backup", 200);
   for (const browser of [oldAdminCookies, oldMemberCookies]) {
     await current(browser, iam, 401);
     await current(browser, hub, 401);

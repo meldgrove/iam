@@ -166,6 +166,8 @@ accounts and virtual passkeys. The direct developer command
   AI grant stay blocked. Protected recovery requires a different
   superadmin with a fresh, verified passkey in this walkthrough. The
   runner checks self-approval and an ordinary member are refused.
+  Backup must reject the old administrator session on recheck even
+  inside its outage grace period. The replacement session must work.
 - The outage test pauses the IAM reader and provider, disables the
   member and restarts the withdrawal worker. It ages the last successful
   checks in the disposable databases. Hub refuses browser access, AI

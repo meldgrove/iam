@@ -25,6 +25,7 @@ export function provider(issuer, token, port) {
             response.resume();
             reject(
               Object.assign(new Error("Provider request failed"), {
+                statusCode: response.statusCode,
                 code: `ZITADEL ${method} HTTP ${response.statusCode}`,
               }),
             );

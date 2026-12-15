@@ -18,7 +18,7 @@ export const iam = `https://iam.localhost:${port}`;
 export const hub = `https://hub.localhost:${port}`;
 
 const commits = {
-  hub: "8894f00834f1bb0647a3e53bee4b498c11bbaf9f",
+  hub: "b22857fdc395cd73e97339edf89a54219386835c",
   crm: "2b33e4afd22524ab0ecc8fb9f4a13ad27ccae126",
   event: "9f37958391a23ce08cb443a031c1e9b41aac2a7e",
   helpdesk: "ebb25e27536e39360edf2cc5759655214d610ade",

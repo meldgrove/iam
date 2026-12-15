@@ -34,7 +34,11 @@ async function status(req, client) {
   if (!rows.length) return { active: false };
   if (sid !== undefined) {
     if (typeof sid !== "string" || !/^\d{1,32}$/.test(sid)) return { active: false };
-    const { session } = await api("GET", "/v2/sessions/" + sid);
+    // An ended session is a denial, even inside a client's outage grace.
+    const { session } = await api("GET", "/v2/sessions/" + sid).catch((error) => {
+      if (error.statusCode === 404) return {};
+      throw error;
+    });
     if (session?.factors?.user?.id !== sub || !session.factors.webAuthN?.userVerified)
       return { active: false };
   }
