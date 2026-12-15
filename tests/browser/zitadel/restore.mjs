@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { api, clients, compose, issuer, sql, startApps, startRestoredProvider } from "./stack.mjs";
+import { api, clients, compose, issuer, ready, sql, startApps, startRestoredProvider } from "./stack.mjs";
 
 const stores = ["iam", "hub", "provider", ...clients];
 function restored(app, query) {
@@ -99,7 +99,16 @@ export async function verifyRestore(sub, replacementKey) {
   assert.equal((sessions ?? []).length, 0);
   const { result } = await api("POST", path + "/passkeys/_search", {});
   assert.ok(result?.length === 1 && result[0].id === replacementKey);
+  // The restored roster may still be within its grace period. Require a
+  // new successful read from the restored IAM database before testing access.
+  const snapshot = () => restored("hub", "SELECT updated_at FROM settings WHERE key='iam_pilot_roster'");
+  const previous = snapshot();
+  assert.ok(previous);
   startApps();
+  await ready(() => {
+    const current = snapshot();
+    return current && current !== previous;
+  });
   console.log(
     "Matched seven restored snapshots. The member stayed disabled and the lost key stayed deleted.",
   );

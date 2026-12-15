@@ -179,14 +179,21 @@ accounts and virtual passkeys. The direct developer command
   IAM and Hub records, then starts ZITADEL on its restored database with
   the original master key. The account must remain disabled and the
   lost passkey must still be absent. The runner restarts the six apps
-  on the restored databases and tries the original cookies again.
+  on the restored databases, requires a new successful Hub read from
+  IAM and tries the original cookies again.
 
 ### Limits
 
 This is an isolated rehearsal. The SQL trigger, worker, status reader
-and fixed assignments belong to the test stack. The runner is a trusted
-operator with a bootstrap credential. It enforces recovery approval in
-the walkthrough. A provider administrator could bypass that check.
+and fixed assignments belong to the test stack. Only disabling a
+currently linked IAM user queues provider withdrawal. Deleting a user,
+unlinking an account or changing its subject can leave provider sessions
+open. Keep the pilot variables scoped to the test containers. CRM,
+Event and Helpdesk reject an `IAM_ORIGIN` without the pilot credential.
+
+The runner is a trusted operator with a bootstrap credential. It
+enforces recovery approval in the walkthrough. A provider administrator
+could bypass that check.
 The withdrawal worker needs organization user management rights and
 Login V2 holds its own login credential. The session reader needs the
 instance-wide `IAM_OWNER_VIEWER` role. It serves only private HTTPS
