@@ -145,6 +145,8 @@ try {
   });
   await enroll(operator);
   const adminId = await signIn(operator);
+  const setup = await operator.req.get(issuer + "/ui/v2/login/passkey/set", { maxRedirects: 0 });
+  assert.equal(setup.status(), 404);
   await hubLogin(operator, false);
   const { target, people: rows } = people("inventory");
   assert.equal(target.issuer, issuer);
@@ -203,6 +205,10 @@ try {
     await setRole(null);
     await current(device, iam, 401);
     await current(device, hub, 401);
+    await device.page.goto(iam + "/oidc/authenticate/?next=/api/v1/me");
+    await device.page.waitForURL(iam + "/login?error=denied");
+    await current(device, iam, 401);
+    await hubLogin(device, false);
     const open = await sessions();
     assert.ok(open.some((s) => s.factors.webAuthN?.userVerified));
     for (const session of open) {

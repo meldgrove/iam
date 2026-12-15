@@ -128,8 +128,10 @@ node tests/browser/zitadel/pilot.mjs
 ```
 
 Add `--review` on a desktop to watch the browsers and pause at enrollment,
-recovery and removal. Press Enter in the terminal to advance. Finish within
-one hour of starting the pilot. The temporary service tokens then expire.
+recovery and removal. Press Enter in the terminal to advance. Finish the
+walkthrough within 15 minutes of the administrator signing in. The IAM
+session expires then. The temporary service tokens expire one hour after
+the pilot starts.
 
 The pilot creates its own Compose project, loopback ports, TLS certificate
 and three empty databases. It tears them down on exit. To reuse an IAM
@@ -152,7 +154,8 @@ synthetic subjects it creates. Chromium uses virtual passkeys.
   Its service account has no assigned roles. It submits the result to
   ZITADEL for verification. A separate sign-in is still required.
 - Before replacing the member's only key, the administrator removes both
-  app permissions and the operator ends that person's provider sessions.
+  app permissions. Both apps must refuse a new sign-in while the provider
+  session is still active. The operator then ends the provider sessions.
   The new device must reach the same two local accounts. The previous
   browser must stay signed out. The last step disables the member and
   checks that the administrator still has access.
