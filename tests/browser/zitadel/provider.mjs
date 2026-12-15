@@ -1,0 +1,40 @@
+import { request } from "node:http";
+import { json } from "node:stream/consumers";
+
+// Only the private Compose network and the operator's loopback port carry API traffic.
+// Do not forward redirects, log bodies or put bearer tokens in command arguments.
+export function provider(issuer, token, port) {
+  return (method, path, body) =>
+    new Promise((resolve, reject) => {
+      const req = request(
+        {
+          hostname: port ? "127.0.0.1" : "provider.example.invalid",
+          port: port || 8080,
+          method,
+          path,
+          headers: {
+            host: new URL(issuer).host,
+            "x-forwarded-proto": "https",
+            authorization: "Bearer " + token,
+            "content-type": "application/json",
+          },
+          signal: AbortSignal.timeout(10_000),
+        },
+        (response) => {
+          if (response.statusCode < 200 || response.statusCode >= 300) {
+            response.resume();
+            reject(
+              Object.assign(new Error("Provider request failed"), {
+                code: `ZITADEL ${method} HTTP ${response.statusCode}`,
+              }),
+            );
+          } else if (response.statusCode === 204 || response.headers["content-length"] === "0") {
+            response.resume();
+            resolve();
+          } else json(response).then(resolve, reject);
+        },
+      );
+      req.on("error", reject);
+      req.end(JSON.stringify(body));
+    });
+}
