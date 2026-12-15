@@ -372,9 +372,10 @@ async function matchPerson(connectionId: number, external: ExternalAccount): Pro
   if (candidates.length !== 1) return null;
   const person = candidates[0]!;
   const email = external.email.trim().toLowerCase();
-  if (email && person.workEmail && email !== person.workEmail.trim().toLowerCase()) {
+  if (email && email !== (person.workEmail ?? "").trim().toLowerCase()) {
     // Matched by username alone: as for a job, an email that is not the
-    // person's shows that the username belongs to someone else.
+    // person's work email (they may have none) shows that the username
+    // belongs to someone else.
     return null;
   }
   const linked = await q()

@@ -62,7 +62,9 @@ connection in automatic mode it calls the adapter:
   An account found without its saved ID must be the person's. A user found
   by username whose email is not the person's work email (Keycloak, SCIM,
   Relution), or several users with that username or email, stop the job
-  with nothing changed. A Google address that is an alias of another user
+  with nothing changed. The same goes for a person without a work email: a
+  user with an email is not taken as theirs. Add the work email, or correct
+  the username. A Google address that is an alias of another user
   is not the person's account (creating it stops the job). The job then
   changes exactly the account whose owner it checked.
 - *Disable account*: remove the managed groups (unless the adapter keeps
@@ -195,9 +197,9 @@ None of these change anything in a connected app.
   read-only mode too.
 - **Account comparison** reads all accounts, links unlinked accounts to people
   by work email or username (only on a unique match, and never by username to
-  an account whose email is not the person's work email), marks accounts it no
-  longer sees as missing, and reports drift: people who should have an
-  account but have none, and active accounts the person's access does not
+  an account whose email is not the person's work email, also when the person
+  has none), marks accounts it no longer sees as missing, and reports drift:
+  people who should have an account but have none, and active accounts the person's access does not
   grant (including planned people, e.g. after a cancelled onboarding, and
   offboarded people). Fixing drift is an access update or offboarding an
   approver starts. A scheduled comparison whose listing lacks at least 10,

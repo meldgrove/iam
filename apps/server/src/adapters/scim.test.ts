@@ -464,6 +464,20 @@ describe("the SCIM adapter", () => {
     },
   );
 
+  it("never gives a person without a work email the user of someone else", async () => {
+    const other = user("u7", { userName: "ada" });
+    other.emails = [{ value: "ada.byron@example.invalid" }];
+    const transport = transportFor(() => json(200, listing([other])));
+    const error = await raises(
+      adapter(transport, { user_name_source: "username" }).findAccount(spec({ email: "" })),
+      AdapterError,
+    );
+    expect(error.message).toBe(
+      "The SCIM 2.0 app username ada belongs to a user with an email, but the person has no work email. " +
+        "Nothing was changed. Check the person's username and work email.",
+    );
+  });
+
   it("never takes over someone else's user name on a create conflict", async () => {
     const other = user("u7", { active: false, userName: "ada" });
     other.emails = [{ value: "ada.byron@example.invalid" }];

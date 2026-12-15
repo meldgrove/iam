@@ -87,7 +87,8 @@ A comparison reads accounts and changes nothing in the app. In this app it:
 - stores each account's status (active, disabled, not found);
 - links an unlinked account to a person when exactly one person has its email
   as work email or its username in the person's Username field, and that
-  person has no other linked account there;
+  person has no other linked account there. An account with an email is
+  never linked by username to a person with another work email or none;
 - marks accounts the app no longer lists as "not found";
 - reports drift: active people without an active account, accounts that are
   active although the person has no access (including planned and offboarded
@@ -162,7 +163,8 @@ own client (docs/authentication.md).
 
 - Finding an account: by stored ID, then exact username, then exact email.
   Several matches stop the job, and so does a user with that username whose
-  email differs from the work email.
+  email differs from the work email, or who has an email when the person has
+  no work email.
 - If Keycloak already has the user (HTTP 409), the app links it and enables it
   again, unless its email differs from the work email.
 - A failed setup email or temporary password only adds a note to the job; the
@@ -264,7 +266,7 @@ token. Note the SCIM base URL that `/Users` and `/Groups` follow.
 - Finding an account: by stored ID, then `userName eq`, then `emails.value eq`
   (skipped if the app does not support that filter). Several matches stop the
   job, and so does a user with that `userName` whose emails do not include the
-  work email.
+  work email, or who has an email when the person has no work email.
 - If the user already exists (HTTP 409), the app links it and activates it,
   unless that user is someone else's by the rule above.
 - Deactivation sends a PATCH on `active`; if the app refuses that form, the app
@@ -379,7 +381,8 @@ organization UUID.
   password.
 - Lookups page through all users of the organization, by work email, then by
   login name. Several matches stop the job, and so does a user found by login
-  name whose email differs from the work email.
+  name whose email differs from the work email, or who has an email when the
+  person has no work email.
 - A locked user counts as not active. The app does not reactivate it: the
   job fails and nothing is changed until someone unlocks it in Relution.
   Disabling deactivates a locked user that is still activated, so unlocking

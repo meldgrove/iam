@@ -503,7 +503,8 @@ export abstract class Adapter {
   /**
    * Stops at a user found by username whose emails are known and none is
    * the person's work email. A username can belong to someone else (another
-   * J. Smith); a different email shows it does.
+   * J. Smith); a different email shows it does. A person without a work
+   * email cannot show that such a user is theirs, so it stops for them too.
    */
   checkSameEmail(username: string, emails: Iterable<unknown>, spec: AccountSpec): void {
     const known = new Set<string>();
@@ -513,12 +514,13 @@ export abstract class Adapter {
         .toLowerCase();
       if (value) known.add(value);
     }
-    if (known.size > 0 && spec.email && !known.has(spec.email.trim().toLowerCase())) {
-      throw new AdapterError(
-        `The ${this.label} username ${username} belongs to a user with a different ` +
-          "email. Nothing was changed. Check the person's username and work email.",
-      );
-    }
+    const email = spec.email.trim().toLowerCase();
+    if (known.size === 0 || known.has(email)) return;
+    throw new AdapterError(
+      `The ${this.label} username ${username} belongs to a user with ` +
+        (email ? "a different email" : "an email, but the person has no work email") +
+        ". Nothing was changed. Check the person's username and work email.",
+    );
   }
 
   /** A request whose failures become adapter errors; an error status too. */
