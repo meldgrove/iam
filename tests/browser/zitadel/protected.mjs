@@ -17,6 +17,7 @@ export async function protectedRecovery({
   device,
   enroll,
   signIn,
+  freshSignIn,
   current,
   hubLogin,
   write,
@@ -28,7 +29,7 @@ export async function protectedRecovery({
   assert.ok(Number.isSafeInteger(adminId) && Number.isSafeInteger(reviewerId) && adminId !== reviewerId);
   const hubId = (await current(operator, hub)).id;
   const previous = await sessions(sub);
-  assert.equal(previous.length, 2);
+  assert.equal(previous.length, 3);
   const path = "users/" + adminId;
   const target = await operator.req.get(iam + "/api/v1/" + path);
   assert.equal(target.status(), 200);
@@ -73,6 +74,7 @@ export async function protectedRecovery({
   const original = await keys();
   assert.equal(original.length, 1);
   assert.deepEqual(await recover(null, sub), { denied: "cookie" });
+  await freshSignIn(member);
   assert.equal((await current(member, iam)).role, "viewer");
   assert.deepEqual(await recover(member, sub), { denied: "iam" });
   // A stale IAM session must fail even while the passkey proof is fresh.

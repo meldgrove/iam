@@ -151,23 +151,25 @@ accounts and virtual passkeys. The direct developer command
   check the exact issuer, client and subject against IAM. The test
   supplies per-client assignments for the member and the protected
   administrator. No app can gain access by matching an email address.
-- Setup prepares one registration each for the three synthetic users.
-  It disables the initial human owner, revokes the setup token, checks
-  for HTTP 401 and restarts ZITADEL without setup before opening sign-in.
-  Each enrollment code travels in a POST body and expires in five
-  minutes. The enrollment
-  service holds a hash, the challenge and a service token with no
-  assigned roles. ZITADEL verifies the result. Creating a passkey
-  leaves the browser signed out. The test checks a wrong origin, replay
-  and the blocked stock setup page.
+- Setup prepares one registration for each of the three sign-in
+  accounts. A fourth synthetic user tests unlinking without enrollment.
+  Before opening sign-in, the runner disables the initial human owner,
+  revokes the setup token, checks for HTTP 401 and restarts ZITADEL
+  without setup.
+- Each enrollment code travels in a POST body and expires in five
+  minutes. The enrollment service holds a hash, the challenge and a
+  service token with no assigned roles. ZITADEL verifies the result.
+  Creating a passkey leaves the browser signed out. The test checks a
+  wrong origin, replay and blocked password, registration and
+  authenticator setup pages.
 - Disabling or deleting a user, removing the link or changing its
   subject queues withdrawal of the old identity in the same commit.
   A reviewed revision that keeps the same binding leaves it alone.
   A pending withdrawal blocks reactivation and reassignment.
-  Hub checks the approved
-  subjects every five seconds. A missing subject or a changed revision
-  removes the local assignment, sessions and personal grants. IAM and
-  Hub must deny a new sign-in even while the provider session is live.
+  Hub checks the approved subjects every five seconds. A missing
+  subject or a changed revision removes the local assignment, sessions
+  and personal grants. IAM and Hub must deny a new sign-in even while
+  the provider session is live.
 - After removal of the lost key, a new device uses the original IAM and
   Hub accounts with fresh approvals. The old browser and the previous
   AI grant stay blocked. A one-shot recovery command checks the
@@ -204,12 +206,15 @@ The [pilot roles](../tests/browser/zitadel/roles.json) replace the
 provider's default role mappings on this empty instance. Service
 accounts live outside the organization containing the synthetic users.
 The reader has only session read access there. The withdrawal worker
-cannot start enrollment. Only the recovery command holds a credential
-for replacement challenges. Neither the apps nor the enrollment page
-receive it. Login V2 still needs broad session privileges. ZITADEL
-groups deactivation and reactivation under the same user write
-permission. Protect the worker, the command and the Docker host. A
-host administrator can bypass these checks.
+cannot start enrollment. The worker and recovery command both lack
+permission to reactivate the human owner. Only the recovery command
+has the credential for replacement challenges. Neither the apps nor
+the enrollment page receive it.
+
+Login V2 still needs broad session privileges. ZITADEL groups
+deactivation and reactivation under the same user write permission.
+Protect the worker, the command and the Docker host. A host
+administrator can bypass these checks.
 
 The restore approval lives only in the trusted runner's memory.
 Losing it stops recovery. An older backup cannot establish which

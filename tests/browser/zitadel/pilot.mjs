@@ -93,12 +93,7 @@ async function enroll(device, approver) {
   const { person, page, req } = device;
   await ready(async () => (await page.goto(issuer + "/enroll"))?.ok());
   await pause("Review the enrollment page before the pilot enters the code.");
-  if (approver) {
-    // The operator may have paused longer than the approval window.
-    // Keep the virtual passkey and app cookies, but force a new assertion.
-    await approver.page.context().clearCookies({ domain: new URL(issuer).hostname });
-    await signIn(approver);
-  }
+  if (approver) await freshSignIn(approver);
   const { code, passkeyId } = await issue(person.sub, approver);
   const rejected = await req.post(issuer + "/enroll/start", { headers: { origin: hub }, data: { code } });
   assert.equal(rejected.status(), 403);
@@ -132,6 +127,13 @@ async function signIn(device, approved = true) {
   console.log("IAM passkey sign-in verified", user.role);
   return user.id;
 }
+// Keep the virtual passkey and app cookies, but force a new assertion
+// after any review pauses. Negative tests must also use fresh proof.
+async function freshSignIn(device) {
+  await device.page.context().clearCookies({ domain: new URL(issuer).hostname });
+  return signIn(device);
+}
+
 async function hubLogin(device, approved = true) {
   const before = device.assertions();
   const response = await device.req.post(hub + "/api/auth/sign-in/social", {
@@ -187,8 +189,19 @@ try {
   }
   await enroll(operator);
   const adminId = await signIn(operator);
-  const setup = await operator.req.get(issuer + "/ui/v2/login/passkey/set", { maxRedirects: 0 });
-  assert.equal(setup.status(), 404);
+  for (const route of [
+    "passkey/set",
+    "password",
+    "password/set",
+    "authenticator/set",
+    "mfa/set",
+    "otp/email/set",
+    "u2f/set",
+    "register",
+  ]) {
+    const setup = await operator.req.get(issuer + "/ui/v2/login/" + route, { maxRedirects: 0 });
+    assert.equal(setup.status(), 404, route);
+  }
   await hubLogin(operator, false);
   const { target, people: rows } = people("inventory");
   assert.equal(target.issuer, issuer);
@@ -278,6 +291,7 @@ try {
   // Hold back provider logout. Both apps must withdraw independently.
   compose(["stop", "-t", "1", "revoker"]);
   await setActive(false);
+  assert.equal(await freshSignIn(operator), adminId);
   assert.deepEqual(await recover(operator, member.sub), { denied: "iam" });
   await current(first, iam, 401);
   await roster(member.sub, false);
@@ -317,7 +331,6 @@ try {
   }
   const oldAdmin = operator;
   const oldAdminCookies = await savedCookies(operator);
-  const oldMemberCookies = await savedCookies(replacement);
   stage = "protected recovery";
   operator = await protectedRecovery({
     operator,
@@ -328,6 +341,7 @@ try {
     device,
     enroll,
     signIn,
+    freshSignIn,
     current,
     hubLogin,
     write,
@@ -336,6 +350,7 @@ try {
   await visit(operator, "backup");
   await pause("The old browser needs to sign in again. Next, remove member access.");
   stage = "access removal";
+  const oldMemberCookies = await savedCookies(replacement);
   compose(["pause", "access", "provider.example.invalid"]);
   try {
     await setActive(false);

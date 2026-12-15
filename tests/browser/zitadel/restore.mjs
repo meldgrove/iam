@@ -100,9 +100,13 @@ export async function saveEarlier(sub) {
     FROM users u WHERE u.directory_id = '${sub}'`,
   );
   assert.equal(granted, "t");
-  // Even the newest backup loses approval as soon as writes may resume.
-  approved = undefined;
+  await reopen();
   assert.throws(() => restore(earlier), /No current approval/);
+}
+
+// Reopening the original stores invalidates even the newest approval.
+async function reopen() {
+  approved = undefined;
   await resume();
 }
 

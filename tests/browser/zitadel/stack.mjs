@@ -335,7 +335,7 @@ export async function start() {
       username: name,
       human: {
         profile: { givenName: "Pilot", familyName: name },
-        email: { email, ...(name === "unlink" ? { isVerified: true } : { returnCode: {} }) },
+        email: { email, returnCode: {} },
       },
     });
     const { user } = await api("GET", "/v2/users/" + sub);
@@ -367,6 +367,8 @@ export async function start() {
   for (const token of [reader, withdraw, inspector, recovery]) {
     const client = provider(issuer, token, apiPort);
     await assert.rejects(client("GET", "/v2/users/" + operator), { statusCode: 404 });
+    if (token === withdraw || token === recovery)
+      await assert.rejects(client("POST", human + "/reactivate", {}), { statusCode: 404 });
   }
   for (const token of [login, submit, reader, withdraw, inspector]) {
     const client = provider(issuer, token, apiPort);
