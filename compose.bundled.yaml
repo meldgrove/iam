@@ -36,6 +36,11 @@ services:
   provider:
     image: ghcr.io/zitadel/zitadel:v4.22.0@sha256:03f2e7d52ca60eee277cc8938b2fe65c4d72c19fe86fa9bfc43710e92939d322
     command: ["${IDENTITY_START:-start}", --masterkeyFile, /keys/master.key]
+    healthcheck:
+      test: ["CMD", "/app/zitadel", "ready"]
+      interval: 5s
+      timeout: 5s
+      retries: 24
     restart: unless-stopped
     user: "${BUNDLE_UID:?}"
     volumes: ["${IDENTITY_KEYS:?}"]
