@@ -114,9 +114,8 @@ export async function nativeAccount(sub: string, clientId?: string): Promise<Nat
       : membership.some((item) => item.teamId === rule.id),
   );
   if (!matches.length) return null;
-  const groups = client.registration.scopes.includes("groups")
-    ? [...new Set(matches.flatMap((rule) => rule.groups))].sort()
-    : [];
+  const sharesGroups = client.registration.scopes.includes("groups");
+  const groups = sharesGroups ? [...new Set(matches.flatMap((rule) => rule.groups))].sort() : [];
   // A grant can predate a scope reduction. Never resolve a field for
   // a client that is no longer authorized to receive it.
   return {
@@ -124,7 +123,10 @@ export async function nativeAccount(sub: string, clientId?: string): Promise<Nat
     name: client.registration.scopes.includes("profile") ? name : "",
     email: client.registration.scopes.includes("email") ? email : "",
     groups,
-    revision: revision(client.revision, matches, groups),
+    // A new revision signs the person out of the app everywhere and ends
+    // their connections there. So it covers only their rights in the app:
+    // not its name, nor which of the matching rules gave them these groups.
+    revision: revision(sharesGroups, groups),
   };
 }
 

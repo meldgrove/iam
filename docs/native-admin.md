@@ -132,5 +132,14 @@ Meldgrove or third-party application separately.
 
 Choose **Edit access** to change scopes or rules. To replace a secret or
 change a callback, register a new client and disable the old one.
+
+Saving **Edit access** signs out only the people whose rights in the app
+change: those who get other groups, or lose access. They are signed out on all
+devices within a minute and reconnect their AI apps and other connections
+there. The same happens when someone joins or leaves a team and gets other
+groups. Allowing or removing the groups scope signs everyone out of the app.
+A changed app name, or another team with the same groups, signs nobody out. An
+app may keep a name or work email it already received until the next sign-in.
+
 **Disable** is permanent. It stops new sign-ins and access renewal.
 A third-party app controls its own sessions after sign-in.
