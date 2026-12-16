@@ -1,0 +1,21 @@
+# A separate project. The agent can read only encrypted maintenance archives.
+services:
+  backup-agent:
+    image: ghcr.io/meldgrove/backup-agent@sha256:3033304b6d95c746a66c22c2b54aa2d097e068519c4002c23d01ef39c92927fa
+    restart: unless-stopped
+    user: ${ARCHIVE_UID:?Set the archive owner UID and GID}
+    read_only: true
+    tmpfs: ["/tmp"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      APP_NAME: iam
+      BACKUP_URL: ${BACKUP_URL:-}
+      BACKUP_TOKEN: ${BACKUP_TOKEN:-}
+    volumes:
+      - type: bind
+        source: ${ARCHIVE_DIR:?Set the absolute encrypted archive path}
+        target: /data/identity
+        read_only: true
+        bind:
+          create_host_path: false

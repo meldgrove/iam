@@ -8,7 +8,7 @@ import { createServer } from "node:http";
 import { connect } from "node:net";
 import { setTimeout as delay } from "node:timers/promises";
 import { chromium } from "playwright";
-import { setup, exercise, withdrawn, transferHub } from "./clients.mjs";
+import { setup, exercise, withdrawn, transferHub, transferCrm } from "./clients.mjs";
 
 const origin = (app) => "https://" + app + ".example.invalid";
 const iam = origin("iam");
@@ -16,7 +16,9 @@ const issuer = origin("login");
 const hosts = ["iam", "hub", "event", "helpdesk", "crm", "backup", "login"].map(
   (app) => new URL(origin(app)).host + ":443",
 );
-const withHub = process.argv.includes("--transfer-hub");
+const small = Boolean(process.env.BUNDLE_THREE);
+const withCrm = process.argv.includes("--transfer-apps");
+const withHub = withCrm || process.argv.includes("--transfer-hub");
 const transfer = withHub || process.argv.includes("--transfer");
 const root = import.meta.dirname + "/../../..";
 const run = mkdtempSync(tmpdir() + "/iam-bundle-");
@@ -36,6 +38,7 @@ async function start() {
   for (const stage of stages)
     execFileSync("python3", ["-B", import.meta.dirname + "/stack.py", run, stage], {
       cwd: root,
+      env: { ...process.env, TRANSFER_CRM: withCrm ? "1" : "" },
       stdio: "inherit",
     });
   const port = Number(compose(["port", "tlsproxy", "443"]).split(":").pop());
@@ -210,10 +213,13 @@ async function testTransfer(operator, adminId) {
   assert.equal(sql("SELECT actor_id FROM iam_auditevent WHERE action='source.test'"), "42");
   assert.equal(sql("SELECT count(*) FROM switcher_pairs"), "0");
   assert.equal(sql("SELECT count(*) FROM iam_staff_revision WHERE NOT active AND policy ? 'native'"), "1");
-  for (const table of ["native_credential", "native_identity", "native_artifact"])
+  for (const table of ["native_credential", "native_identity", "native_artifact", "native_binding"])
     assert.equal(sql("SELECT count(*) FROM " + table), "0");
   assert.equal(sql("SELECT count(*) FROM iam_session WHERE id='old'"), "0");
-  assert.equal(sql("SELECT app FROM bundled_clients"), "hub");
+  assert.equal(
+    sql("SELECT string_agg(app,',' ORDER BY app) FROM bundled_clients"),
+    withCrm ? "crm,hub" : "hub",
+  );
   assert.equal(sql("SELECT count(*) FROM bundled_accounts"), "1");
   assert.equal(sql("SELECT count(*) FROM iam_connection WHERE secret_data<>''"), "1");
   assert.equal(compose(["exec", "-T", "web", "printenv", "READ_ONLY"]), "1");
@@ -238,6 +244,10 @@ async function testTransfer(operator, adminId) {
       api(operator, "admin/bundled/" + id, { action: "access", app: "hub", groups: [] });
     await approve(adminId);
     await transferHub({ compose, origin, operator, backup, approveBackup: () => approve(backupId) });
+    if (withCrm) {
+      await api(operator, "admin/bundled/" + adminId, { action: "access", app: "crm", groups: [] });
+      await transferCrm({ compose, origin, operator });
+    }
   }
 }
 
@@ -281,7 +291,13 @@ async function test() {
     isActive: true,
     personId: null,
   };
-  const { id } = await api(operator, "users", details, 201);
+  await operator.page.goto(iam + "/admin/users/new");
+  await operator.page.locator("#email").fill(details.email);
+  await operator.page.locator("#display-name").fill(details.displayName);
+  await operator.page.locator('form button[type="submit"]').first().click();
+  await operator.page.waitForURL(/\/admin\/users\/\d+$/);
+  const id = Number(operator.page.url().split("/").pop());
+  await operator.page.getByRole("button", { name: "Issue first enrollment code" }).waitFor();
   const path = "admin/bundled/" + id;
   // Interrupt initial enrollment before the credential service can save a code.
   sql(`CREATE FUNCTION refuse_code() RETURNS trigger LANGUAGE plpgsql AS
@@ -338,19 +354,41 @@ async function test() {
   await signIn(person, false);
   await api(operator, path, { action: "enroll" }, 409);
   console.log("Enrollment, reissue and administrator authorization verified.");
-  const groups = {
-    crm: ["crm-staff"],
-    event: ["event-organizers"],
-    helpdesk: ["helpdesk-requesters"],
-    hub: [],
-    backup: [],
-  };
+  const groups = small
+    ? { hub: [], crm: ["crm-staff"] }
+    : {
+        crm: ["crm-staff"],
+        event: ["event-organizers"],
+        helpdesk: ["helpdesk-requesters"],
+        hub: [],
+        backup: [],
+      };
+  assert.deepEqual(
+    (await api(operator, path)).map((row) => row.app),
+    Object.keys(groups).sort(),
+  );
+  if (small) {
+    await api(operator, path, { action: "access", app: "event", groups: [] }, 409);
+    await operator.page.reload();
+    await operator.page.getByText("App approvals").waitFor();
+    assert.equal(await operator.page.getByLabel("event groups").count(), 0);
+    await operator.page.getByLabel("crm groups").fill("crm-staff");
+    const approval = operator.page.waitForResponse(
+      (r) => r.url() === iam + "/api/v1/" + path && r.request().method() === "POST",
+    );
+    await operator.page
+      .getByLabel("crm groups")
+      .locator("..")
+      .getByRole("button", { name: "Approve" })
+      .click();
+    assert.equal((await approval).status(), 200);
+  }
   for (const [app, list] of Object.entries(groups)) {
-    await api(operator, path, { action: "access", app, groups: list });
+    if (!small || app !== "crm") await api(operator, path, { action: "access", app, groups: list });
     if (app !== "event")
       await api(operator, "admin/bundled/" + adminId, { action: "access", app, groups: [] });
   }
-  const services = { compose, origin, admin, member, operator, device: person };
+  const services = { compose, origin, admin, member, operator, device: person, small };
   await setup(services);
   await exercise(services);
   await api(person, "people", null, 401);
@@ -372,7 +410,9 @@ async function test() {
   await api(person, "people", null, 401);
   await api(operator, path, { action: "iam", allow: true, role: "viewer" });
   await iamSso(person);
-  console.log("Five apps worked without IAM read access. Explicit approval, withdrawal and SSO verified.");
+  console.log(
+    "Approved apps worked without IAM read access. Explicit approval, withdrawal and SSO verified.",
+  );
   for (const app of Object.keys(groups))
     assert.equal((await person.req.post(origin(app) + "/api/auth/backchannel-logout")).status(), 503);
   await api(operator, "users/" + id, { ...details, isActive: false }, 200, "PUT");

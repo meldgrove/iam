@@ -11,7 +11,8 @@ import { api, errorMessage, verifyPasskey } from "@/lib/api";
 import { useMe } from "@/hooks/use-me";
 
 type Assignment = {
-  app: string;
+  app: string | null;
+  onboarding: boolean;
   groups: string[] | null;
   subject: string | null;
   login: string | null;
@@ -77,6 +78,7 @@ export function BundledAccess({ user, issuer }: { user: UserRow; issuer: string 
     }
   }
   const account = state.data?.[0];
+  const apps = state.data?.filter((row): row is Assignment & { app: string } => row.app !== null) ?? [];
   return (
     <Card className="mt-6">
       <CardContent className="grid gap-4">
@@ -106,7 +108,7 @@ export function BundledAccess({ user, issuer }: { user: UserRow; issuer: string 
                     Check withdrawal
                   </Button>
                 ) : user.isActive ? (
-                  !user.lastLogin && (
+                  account.onboarding && (
                     <Button disabled={busy} onClick={() => void act({ action: "enroll" })}>
                       {account.subject
                         ? "Reissue code for unfinished enrollment"
@@ -186,14 +188,26 @@ export function BundledAccess({ user, issuer }: { user: UserRow; issuer: string 
                 )}
               </>
             )}
-            {user.isActive && account.subject && (
+            {user.isActive && account.subject && apps.length > 0 && (
               <>
                 <h3 className="font-medium">App approvals</h3>
                 <p className="text-muted-foreground text-sm">
                   Enter group names separated by commas. Each app also checks its own role assignments. Saving
                   replaces any previous approval and ends access under it.
                 </p>
-                {state.data?.map(({ app, groups }) => (
+                {apps.some((row) => row.app === "hub") && (
+                  <p className="text-muted-foreground text-sm">
+                    For Hub, approve access here. Assign roles and teams in Hub after the first sign-in
+                    attempt.
+                  </p>
+                )}
+                {apps.some((row) => row.app === "crm") && (
+                  <p className="text-muted-foreground text-sm">
+                    With the guided CRM setup, use crm-viewers, crm-staff or crm-managers for ordinary access.
+                    Assign administrators in CRM.
+                  </p>
+                )}
+                {apps.map(({ app, groups }) => (
                   <form
                     key={app + JSON.stringify(groups)}
                     className="grid items-center gap-2 sm:grid-cols-[7rem_1fr_auto_auto]"
@@ -207,13 +221,14 @@ export function BundledAccess({ user, issuer }: { user: UserRow; issuer: string 
                     }}
                   >
                     <label htmlFor={"groups-" + app} className="font-medium capitalize">
-                      {app}
+                      {app === "crm" ? "CRM" : app}
                     </label>
                     <Input
                       id={"groups-" + app}
                       name="groups"
                       defaultValue={groups?.join(", ")}
-                      placeholder="Groups (optional)"
+                      aria-label={app + " groups"}
+                      placeholder={app === "crm" ? "e.g. crm-staff" : "Groups (optional)"}
                     />
                     <Button type="submit" disabled={busy} variant="outline">
                       {groups ? "Save groups" : "Approve"}

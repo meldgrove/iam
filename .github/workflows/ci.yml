@@ -82,6 +82,9 @@ jobs:
         run: |
           createdb -h localhost -U iam iam_custody_test
           node --test tests/browser/custody.test.mjs tests/browser/zitadel/*.test.mjs
+          node --test tests/browser/bundled/transfer.test.mjs
+          python3 -B tests/bundled_install_test.py
+          python3 -B tests/bundled_maintenance_test.py
           RUN_BUNDLED_POSTGRES=1 python3 -B tests/bundled_snapshot_test.py
 
       - name: Migrations match the schema
@@ -139,7 +142,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: meldgrove/updater
-          ref: 8367505d1c3c009e99f6535bbbf6697bc00466a2
+          ref: 28c90a24777b84fea731d5a1ff87e15edc2607ec
           path: .ci-updater
           persist-credentials: false
       - name: Install on a fresh server and repair a disabled updater

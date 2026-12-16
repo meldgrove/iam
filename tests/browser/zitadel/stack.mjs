@@ -206,6 +206,12 @@ export function staff(mapping) {
   const { review } = JSON.parse(compose([...cmd, "plan"], input));
   assert.match(review, /^[a-f0-9]{64}$/);
   compose([...cmd, "apply", "--review", review], input);
+  const links = mapping.bootstrap ? [mapping.bootstrap] : mapping.links;
+  assert.deepEqual(
+    sql("iam", "SELECT subject FROM bundled_staff").split("\n").sort(),
+    links.map((link) => link.subject).sort(),
+    "The pilot roster must match the reviewed IAM links",
+  );
 }
 
 export function people(...args) {
@@ -378,6 +384,7 @@ export async function start() {
     env[name + "_ID"] = client.clientId;
     env[name + "_SECRET"] = client.clientSecret;
   }
+  assert.match(env.IAM_ID, /^\d{1,32}$/);
   policy.clientId = env.IAM_ID;
   for (const app of ["iam", "hub", ...clients]) compose(["run", "--rm", "-T", app, "migrate"]);
   sql(
@@ -389,7 +396,12 @@ export async function start() {
       "\n\\set gate " +
       env.GATE +
       "\n" +
-      readFileSync(new URL("../../../bundled/access.sql", import.meta.url), "utf8"),
+      // This disposable pilot uses the direct staff CLI. Restrict its view to
+      // this run's issuer and client. Real transfers must exclude direct links.
+      readFileSync(new URL("../../../bundled/access.sql", import.meta.url), "utf8").replace(
+        "r.policy ? 'bundled'",
+        `NOT (r.policy ? 'bundled') AND r.policy->>'issuer' = '${issuer}' AND r.policy->>'clientId' = '${env.IAM_ID}'`,
+      ),
   );
 
   sql(

@@ -60,7 +60,9 @@ function UserForm({ user, people }: { user: UserRow | null; people: Ref[] }) {
       user ? api.put<ActionResult>(`/users/${user.id}`, input) : api.post<ActionResult>("/users", input),
     onSuccess: async (result) => {
       toast.success(result.message);
-      await navigate({ to: "/admin/users" });
+      if (!user && superadmin && bundledIssuer && result.id)
+        await navigate({ to: "/admin/users/$userId", params: { userId: String(result.id) } });
+      else await navigate({ to: "/admin/users" });
       await refresh(client, [["users"], ["audit"], ["me"]]);
     },
     onError: (error) => {
@@ -103,7 +105,9 @@ function UserForm({ user, people }: { user: UserRow | null; people: Ref[] }) {
               type="email"
               hint={
                 bundledIssuer
-                  ? "Save the user, then open the record to approve a passkey."
+                  ? !user && superadmin
+                    ? "Save to continue to passkey enrollment. IAM access needs separate approval."
+                    : "A superadmin approves IAM access separately from other apps."
                   : nativeSignIn
                     ? "Choose a person below. A superadmin must link the exact sign-in identity under Passkeys and apps."
                     : "For identification only. An operator must map the user ID to a provider account."

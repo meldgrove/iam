@@ -11,9 +11,11 @@
       "user.write",
       "user.credential.write",
       "project.create",
+      "project.member.write",
       "project.app.write"
     ]
   },
+  { "role": "PROJECT_BUNDLED_REGISTER", "permissions": ["project.app.read", "project.app.write"] },
   { "role": "ORG_OWNER", "permissions": ["org.read"] },
   {
     "role": "IAM_LOGIN_CLIENT",

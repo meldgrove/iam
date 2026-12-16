@@ -69,7 +69,8 @@ jobs:
             export "BUNDLE_${app^^}=$image"
           done
           node tests/browser/bundled/run.mjs
-          node tests/browser/bundled/run.mjs --transfer
+          BUNDLE_THREE=1 node tests/browser/bundled/run.mjs
+          node tests/browser/bundled/run.mjs --transfer-apps
       - name: Rehearse a provider upgrade and pre-traffic rollback
         if: github.event_name != 'pull_request'
         run: node tests/browser/zitadel/pilot.mjs --upgrade

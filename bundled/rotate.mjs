@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import {
   closeSync,
   existsSync,
+  readdirSync,
   fsyncSync,
   openSync,
   readFileSync,
@@ -13,7 +14,7 @@ import { dirname } from "node:path";
 import { provider } from "./provider.mjs";
 import { digest } from "./registration.mjs";
 
-function replace(path, text) {
+export function replace(path, text) {
   const tmp = path + ".new";
   // A stopped process can leave an incomplete write. Only the renamed file counts.
   rmSync(tmp, { force: true });
@@ -84,6 +85,11 @@ export async function rotate({ issuer, port, run, inspector, expiry, ready }) {
     "status/sessions.pat",
     "revoker.pat",
     "recovery.pat",
+    ...(existsSync(run + "/registration")
+      ? readdirSync(run + "/registration")
+          .filter((name) => /^(hub|crm|helpdesk|event|backup)\.pat$/.test(name))
+          .map((name) => "registration/" + name)
+      : []),
     ...(inspector ? [null] : []),
   ]) {
     const path = file && run + "/" + file;

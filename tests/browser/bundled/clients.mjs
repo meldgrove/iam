@@ -15,10 +15,18 @@ function clientId(compose, app) {
   return value;
 }
 
-export async function setup({ compose, origin, admin, member }) {
+export async function setup({ compose, origin, admin, member, small }) {
   const issuer = origin("login");
   const first = { email: admin.email, subject: admin.sub };
   const second = { email: member.email, subject: member.sub };
+  if (small) {
+    const cmd = ["exec", "-T", "crm", "cli", "staff", "bundle-first"];
+    const body = { ...first, name: "Admin" };
+    const { review } = JSON.parse(compose(cmd, body));
+    assert.match(review, /^[a-f0-9]{64}$/);
+    compose([...cmd, "--review", review], body);
+    return;
+  }
   const staff = (app, mapping) => {
     const cmd = ["exec", "-T", app, "cli", "staff"];
     const policy = { issuer, clientId: clientId(compose, app), maxAgeSeconds: 60, ...mapping.policy };
@@ -152,7 +160,7 @@ export async function transferHub({ compose, origin, operator, backup, approveBa
 }
 
 // Wait for the worker to read both IAM approvals. Neither one assigns a Hub role.
-async function hubAccess({ compose, origin, admin, member, operator, device }) {
+async function hubAccess({ compose, origin, admin, member, operator, device, small }) {
   const hub = origin("hub");
   const deadline = Date.now() + 60_000;
   while (true) {
@@ -177,10 +185,13 @@ async function hubAccess({ compose, origin, admin, member, operator, device }) {
   const first = rows.find((p) => p.from === admin.sub);
   const second = rows.find((p) => p.from === member.sub);
   assert.ok(first && second && first.id !== second.id, "Hub did not record two distinct subjects");
-  const approval = { target, id: first.id, subject: admin.sub, reviewed: true };
-  const { checksum } = people(["superadmin"], approval);
+  const approval = small
+    ? { subject: admin.sub }
+    : { target, id: first.id, subject: admin.sub, reviewed: true };
+  const operation = small ? "bundle-first" : "superadmin";
+  const { checksum } = people([operation], approval);
   assert.match(checksum, /^[a-f0-9]{64}$/);
-  assert.equal(people(["superadmin", "--apply", checksum], approval).applied, true);
+  assert.equal(people([operation, "--apply", checksum], approval).applied, true);
   assert.equal(await visit(operator, origin, "hub", admin, "superadmin"), first.id);
   const assign = await operator.req.put(hub + "/api/v1/users/" + second.id + "/access", {
     headers: { origin: hub },
@@ -259,9 +270,15 @@ async function connect({ req }, hub) {
   });
 }
 
-export async function exercise({ compose, origin, admin, member, operator, device }) {
-  await hubAccess({ compose, origin, admin, member, operator, device });
+export async function exercise({ compose, origin, admin, member, operator, device, small }) {
+  await hubAccess({ compose, origin, admin, member, operator, device, small });
   await connect(device, origin("hub"));
+  if (small) {
+    await visit(operator, origin, "crm", admin, "superadmin");
+    await visit(device, origin, "crm", member, "member");
+    console.log("Verified IAM, Hub and CRM with two first-admin approvals and one passkey per person.");
+    return;
+  }
   await visit(operator, origin, "backup", admin, "superadmin");
   for (const [app, role] of Object.entries({
     crm: "member",
@@ -273,7 +290,7 @@ export async function exercise({ compose, origin, admin, member, operator, devic
   console.log("Verified single sign-on for all five clients and a personal Hub AI grant.");
 }
 
-export async function withdrawn({ compose, origin, operator, device }) {
+export async function withdrawn({ compose, origin, operator, device, small }) {
   const denied = grants.get(device.req);
   assert.ok(denied, "Missing Hub grant from exercise");
   // Refresh must reject withdrawal even when a cached role is still fresh.
@@ -290,10 +307,46 @@ export async function withdrawn({ compose, origin, operator, device }) {
       "UPDATE sessions SET native_checked_at=now()-interval '40 seconds'; UPDATE users SET native_checked_at=now()-interval '40 seconds' WHERE native_checked_at IS NOT NULL",
   };
   for (const [app, query] of Object.entries(due)) {
+    if (small && !["hub", "crm"].includes(app)) continue;
     sql(compose, app, query);
     await current(device, origin, app, 401);
   }
   await current(operator, origin, "hub", 200);
-  await current(operator, origin, "backup", 200);
-  console.log("Verified withdrawal for all five clients, the Hub AI grant and refresh token.");
+  await current(operator, origin, small ? "crm" : "backup", 200);
+  console.log("Verified withdrawal for all connected clients, the Hub AI grant and refresh token.");
+}
+
+export async function transferCrm({ compose, origin, operator }) {
+  const staff = (args, body) =>
+    JSON.parse(compose(["run", "--rm", "-T", "--no-deps", "crm", "cli", "staff", ...args], body));
+  const ownerId = sql(
+    compose,
+    "crm",
+    `
+    INSERT INTO users (name,email,role) VALUES ('Owner','admin@example.invalid','admin') RETURNING id;
+    INSERT INTO staff_policies(policy) VALUES
+      ('{"issuer":"https://old.example.invalid","mode":"local","clientId":"crm","maxAgeSeconds":600}');
+    INSERT INTO staff_links(revision,user_id,subject,superadmin)
+      SELECT staff_policies.id,users.id,'old-subject',true FROM staff_policies CROSS JOIN users;
+    INSERT INTO contacts(first_name,owner_id) SELECT 'Sample',id FROM users;
+  `,
+  );
+  const plan = staff(["bundle-inventory"]);
+  assert.equal(plan.people.length, 1);
+  assert.equal(plan.people[0].id, ownerId);
+  assert.equal(plan.people[0].role, "superadmin");
+  plan.people[0].to = operator.person.sub;
+  plan.people[0].reviewed = true;
+  const { review } = staff(["bundle"], plan);
+  assert.match(review, /^[a-f0-9]{64}$/);
+  assert.ok(staff(["bundle", "--review", review], plan).revision);
+  compose(["up", "-d", "crm"]);
+  const deadline = Date.now() + 60_000;
+  while ((await operator.req.get(origin("crm") + "/-/readyz")).status() !== 200) {
+    assert.ok(Date.now() < deadline, "CRM did not start");
+    await delay(500);
+  }
+  assert.equal(await visit(operator, origin, "crm", operator.person, "superadmin"), ownerId);
+  assert.equal(sql(compose, "crm", "SELECT owner_id FROM contacts WHERE first_name='Sample'"), ownerId);
+  console.log("Transferred CRM owner retained the same account and contact.");
 }

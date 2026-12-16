@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Review or transfer one native IAM administrator on a private restored copy."""
+"""Review or transfer native or external IAM staff on a private restored copy."""
 
 import argparse
 import hashlib
@@ -27,7 +27,7 @@ def private(path):
         raise ValueError("Use a private file outside the checkout")
 
 
-def transfer(state, source, dump, keyfile, apply=None):
+def transfer(state, source, dump, keyfile, apply=None, *, source_admin_id=None):
     if state.absolute() != state.resolve():
         raise ValueError("Choose a direct installation path")
     state = state.resolve()
@@ -39,6 +39,8 @@ def transfer(state, source, dump, keyfile, apply=None):
         raise ValueError("Check the encryption key file")
     if apply is not None and not re.fullmatch("[0-9a-f]{64}", apply):
         raise ValueError("Check the review checksum")
+    if source_admin_id is not None and not re.fullmatch("[1-9][0-9]{0,15}", source_admin_id):
+        raise ValueError("Check the original IAM administrator ID")
     values = install.prepare(state, cfg, source_key=key)
     # Digest exactly the bytes restored, even if a backup job replaces the input.
     digest = hashlib.sha256()
@@ -56,6 +58,7 @@ def transfer(state, source, dump, keyfile, apply=None):
             "--no-owner", "--no-acl", "-U", "iam", "-d", "iam", archive=archive, staging=True,
         )
     evidence = dict(dump=digest.hexdigest(), key=hashlib.sha256(key.encode()).hexdigest(), apply=apply)
+    evidence["sourceAdminId"] = source_admin_id
     install.write(state / "transfer.json", json.dumps(evidence))
     job = ("run", "--rm", "--no-deps", "-T", "migrate")
     install.compose(state, *job, staging=True)
@@ -78,8 +81,11 @@ def main():
     for name in ("state", "settings", "dump", "keyfile"):
         cli.add_argument(name, type=Path)
     cli.add_argument("--apply", metavar="CHECKSUM")
+    cli.add_argument("--source-admin-id", metavar="ID", help="Original IAM user ID for an external issuer")
     args = cli.parse_args()
-    result = transfer(args.state, args.settings, args.dump, args.keyfile, args.apply)
+    result = transfer(
+        args.state, args.settings, args.dump, args.keyfile, args.apply, source_admin_id=args.source_admin_id
+    )
     print(json.dumps(result, indent=2))
 
 
