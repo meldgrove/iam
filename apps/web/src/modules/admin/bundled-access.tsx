@@ -108,7 +108,9 @@ export function BundledAccess({ user, issuer }: { user: UserRow; issuer: string 
                 ) : user.isActive ? (
                   !user.lastLogin && (
                     <Button disabled={busy} onClick={() => void act({ action: "enroll" })}>
-                      Issue first enrollment code
+                      {account.subject
+                        ? "Reissue code for unfinished enrollment"
+                        : "Issue first enrollment code"}
                     </Button>
                   )
                 ) : (
@@ -160,12 +162,16 @@ export function BundledAccess({ user, issuer }: { user: UserRow; issuer: string 
                 </Button>
               </div>
             )}
-            {user.isActive && account.subject && (
+            {account.subject && (user.isActive || user.iamAccess) && (
               <>
                 <h3 className="font-medium">IAM access</h3>
                 <p className="text-muted-foreground text-sm">
-                  {user.iamAccess ? "Approved as " + ROLE_LABELS[user.role] + "." : "No access to IAM."} Even
-                  viewers can read people, workflows and identity requests. Other apps have separate
+                  {!user.isActive
+                    ? "Recovery will restore access as " + ROLE_LABELS[user.role] + " unless withdrawn."
+                    : user.iamAccess
+                      ? "Approved as " + ROLE_LABELS[user.role] + "."
+                      : "No access to IAM."}{" "}
+                  Even viewers can read people, workflows and identity requests. Other apps have separate
                   approvals.
                 </p>
                 {user.id !== me.id && (
@@ -178,6 +184,10 @@ export function BundledAccess({ user, issuer }: { user: UserRow; issuer: string 
                     {user.iamAccess ? "Withdraw IAM access" : "Approve IAM as " + ROLE_LABELS[user.role]}
                   </Button>
                 )}
+              </>
+            )}
+            {user.isActive && account.subject && (
+              <>
                 <h3 className="font-medium">App approvals</h3>
                 <p className="text-muted-foreground text-sm">
                   Enter group names separated by commas. Each app also checks its own role assignments. Saving

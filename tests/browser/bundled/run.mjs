@@ -194,6 +194,7 @@ async function emergency(operator, admin, adminId) {
   await api(reserve, "me", null, 401);
   assert.equal(await signIn(replacement), adminId);
   console.log("Emergency recovery with two signatures, restricted session and retirement verified.");
+  return replacement;
 }
 const sql = (query) =>
   compose(
@@ -316,20 +317,20 @@ async function test() {
   await operator.page.goto(iam + "/admin/users/" + id);
   await operator.page.getByRole("button", { name: "Approve IAM as Viewer" }).click();
   await operator.page.getByRole("button", { name: "Withdraw IAM access" }).waitFor();
-  async function iamSso() {
-    const before = person.assertions();
-    await person.page.goto(iam + "/oidc/authenticate/?next=/api/v1/me");
-    await person.page.waitForURL(iam + "/api/v1/me");
-    assert.equal((await api(person, "me")).id, id);
-    assert.equal(person.assertions(), before);
+  async function iamSso(device) {
+    const before = device.assertions();
+    await device.page.goto(iam + "/oidc/authenticate/?next=/api/v1/me");
+    await device.page.waitForURL(iam + "/api/v1/me");
+    assert.equal((await api(device, "me")).id, id);
+    assert.equal(device.assertions(), before);
   }
-  await iamSso();
+  await iamSso(person);
   await api(person, "people");
   await api(person, path, { action: "recover" }, 403);
   await api(operator, path, { action: "iam", allow: false, role: "viewer" });
   await api(person, "people", null, 401);
   await api(operator, path, { action: "iam", allow: true, role: "viewer" });
-  await iamSso();
+  await iamSso(person);
   console.log("Five apps worked without IAM read access. Explicit approval, withdrawal and SSO verified.");
   for (const app of Object.keys(groups))
     assert.equal((await person.req.post(origin(app) + "/api/auth/backchannel-logout")).status(), 503);
@@ -339,6 +340,13 @@ async function test() {
   console.log("Withdrawal verified including Hub OAuth.");
   for (let i = 0; i < 30 && (await api(operator, path))[0].pending; i++) await delay(1000);
   assert.equal((await api(operator, path))[0].pending, false);
+  await operator.page.goto(iam + "/admin/users/" + id);
+  const revoked = operator.page.waitForResponse(
+    (r) => r.url() === iam + "/api/v1/" + path && r.request().method() === "POST",
+  );
+  await operator.page.getByRole("button", { name: "Withdraw IAM access" }).click();
+  assert.equal((await revoked).status(), 200);
+  await api(operator, path, { action: "iam", allow: true, role: "viewer" }, 409);
   const abandoned = await api(operator, path, { action: "recover" });
   const [{ recovery }] = await api(operator, path);
   assert.ok(recovery);
@@ -387,12 +395,34 @@ async function test() {
   );
   await operator.page.getByRole("button", { name: "Confirm replacement" }).click();
   assert.equal((await confirmed).status(), 200);
-  assert.equal(await signIn(replacement), id);
+  await signIn(replacement, false);
+  await api(operator, path, { action: "iam", allow: true, role: "viewer" });
+  await iamSso(replacement);
   assert.ok((await api(operator, path)).every((entry) => entry.groups === null));
   await api(person, "me", null, 401);
   console.log("Confirmed replacement retained the subject and left previous grants withdrawn.");
-  await emergency(operator, admin, adminId);
+  const restored = await emergency(operator, admin, adminId);
   await api(replacement, "me");
+  await api(restored, "users/" + id, { ...details, role: "superadmin" }, 200, "PUT");
+  await iamSso(replacement);
+  assert.equal((await api(replacement, "me")).role, "superadmin");
+  // Keep the first withdrawal open while the other administrator enters the handler.
+  sql(`CREATE FUNCTION overlap() RETURNS trigger LANGUAGE plpgsql AS
+    $$ BEGIN PERFORM pg_sleep(1); RETURN NEW; END $$;
+    CREATE TRIGGER overlap BEFORE UPDATE OF iam_access ON bundled_accounts
+      FOR EACH ROW EXECUTE FUNCTION overlap();`);
+  const remove = (actor, target) =>
+    actor.req.post(iam + "/api/v1/admin/bundled/" + target, {
+      headers: { origin: iam },
+      data: { action: "iam", allow: false, role: "superadmin" },
+    });
+  const results = await Promise.all([remove(restored, id), remove(replacement, adminId)]);
+  assert.deepEqual(results.map((r) => r.status()).sort(), [200, 403]);
+  const [survivor, removed] = results[0].ok() ? [restored, replacement] : [replacement, restored];
+  await api(survivor, "me");
+  await api(removed, "me", null, 401);
+  console.log("Reciprocal withdrawals preserved one authorized superadmin.");
+
   compose([
     "run",
     "--rm",
@@ -403,7 +433,7 @@ async function test() {
     "bundled/setup.mjs",
     "close-sessions",
   ]);
-  await api(replacement, "me", null, 401);
+  await api(survivor, "me", null, 401);
   console.log("Restore cleanup ended outstanding provider sessions.");
 }
 try {

@@ -150,7 +150,9 @@ uses **Verify my passkey**, then **Replace lost passkeys**. Send the
 new code privately. After enrollment, choose **Confirm replacement**.
 IAM verifies the new key before reactivation. This restores IAM access
 only if it was previously approved, with the saved role. Review that
-role before confirming. Approve access to the other apps again. If interrupted, try confirmation first. If enrollment did not
+role before confirming. To keep IAM records private after recovery,
+choose **Withdraw IAM access** while the user is still disabled. New
+approvals require an active account. Approve the other apps separately. If interrupted, try confirmation first. If enrollment did not
 complete, use a fresh passkey sign-in before retrying recovery. Stop
 on an unexpected key or subject and investigate without editing the
 database. Never substitute an email match or a password reset.

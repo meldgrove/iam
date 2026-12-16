@@ -3,7 +3,7 @@ import { and, asc, eq, ne } from "drizzle-orm";
 import { userInputSchema, type UserRow } from "@iam/shared/api/iam";
 import { ROLE_LABELS } from "@iam/shared/labels";
 import { config } from "../config";
-import { iamAccess, protectedSuperadmin } from "../auth/policy";
+import { iamAccess, lockBundledEditor, protectedSuperadmin } from "../auth/policy";
 import { nativeIdentities, people, sessions, users, type User } from "../db/schema";
 import { atomic, q } from "../db/tx";
 import type { AppEnv } from "../http/env";
@@ -180,6 +180,7 @@ router.put("/users/:id", async (c) => {
   const actor = requireRole(c, "admin");
   const input = await jsonBody(c, userInputSchema);
   const saved = await atomic(async () => {
+    await lockBundledEditor(actor, idParam(c));
     const [existing] = await q()
       .select()
       .from(users)

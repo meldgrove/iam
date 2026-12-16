@@ -6,7 +6,7 @@ import { getCookie } from "hono/cookie";
 import { z } from "zod";
 import { identifier, identityService, passkey } from "../auth/bundled";
 import { cookieName } from "../auth/session";
-import { activePolicy } from "../auth/policy";
+import { activePolicy, lockBundledEditor } from "../auth/policy";
 import { config } from "../config";
 import { users, staffRevisions, sessions, ROLES } from "../db/schema";
 import { atomic, q } from "../db/tx";
@@ -138,8 +138,15 @@ bundledAdmin.post("/:id", async (c) => {
   if (op.action === "iam") {
     if (!subject || actor.id === id) throw refused();
     await atomic(async () => {
-      const [target] = await q().select().from(users).where(eq(users.id, id)).for("update");
-      if (!target?.isActive || target.oidcSubject !== subject || target.role !== op.role) throw refused();
+      await lockBundledEditor(actor, id);
+      const [target] = await q().select().from(users).where(eq(users.id, id));
+      if (
+        !target ||
+        (op.allow && !target.isActive) ||
+        target.oidcSubject !== subject ||
+        target.role !== op.role
+      )
+        throw refused();
       const changed = await q().execute(sql`UPDATE bundled_accounts SET iam_access=${op.allow}
         WHERE user_id=${id} AND subject=${subject}
         AND NOT EXISTS (SELECT FROM bundled_reserve WHERE actor=${id} OR (recipient=${id} AND closed IS NULL))`);
@@ -156,7 +163,8 @@ bundledAdmin.post("/:id", async (c) => {
   if (op.action === "access") {
     if (!subject || !user.isActive) throw refused();
     await atomic(async () => {
-      const [target] = await q().select().from(users).where(eq(users.id, id)).for("update");
+      await lockBundledEditor(actor, id);
+      const [target] = await q().select().from(users).where(eq(users.id, id));
       if (!target?.isActive || target.oidcSubject !== subject) throw refused();
       await q().execute(sql`DELETE FROM bundled_assignments WHERE subject=${subject} AND app=${op.app}`);
       if (op.groups)
