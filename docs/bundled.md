@@ -41,7 +41,9 @@ never transfer accounts.
    integrations. Allow the required DNS, TLS and callback traffic.
 2. Use the settings example below. Keep `iam` and `hub` at their original
    origins. Include `crm` only if connecting it too. Choose a new permanent
-   HTTPS issuer on a separate hostname. Set `admin` to the verified
+   HTTPS issuer on a separate hostname unless following the
+   [native hostname procedure](#keep-the-native-login-hostname).
+   Set `admin` to the verified
    current administrator's address. Add a top-level
    `"backupAdmin": "backup@example.invalid"` for a separate account.
    Use unoccupied loopback ports. Use a trusted full IAM `pg_dump -Fc`
@@ -94,6 +96,34 @@ original settings, routes and databases together. After writes resume,
 freeze and reconcile both sides before recovery. Never point an old
 issuer at the transferred database. A new transfer needs fresh reviews
 and passkeys.
+
+### Keep the native login hostname
+
+For a standalone native IAM only, set `issuer` to the exact current HTTPS
+origin and add `"retainNativeIssuer": true` to the **transfer** settings.
+Omit this field for a new hostname. The review checksum covers the choice.
+An external provider cannot use this option. All app origins must still
+have separate hostnames.
+
+- Check the single native administrator and absence of registered clients
+  as above. The existing native subject must be a version 4 UUID and
+  the client ID must be nonnumeric. ZITADEL issues numeric IDs for both.
+  Wait for pending logout deliveries to finish. An earlier inactive staff
+  revision on the same host blocks retention. Verify independently that
+  no other services trust the old provider.
+- Rehearse on an isolated network with disposable devices, separate DNS
+  and no access to the live service. Test rollback. For cutover, drain
+  traffic and stop the native login process before the final dump. Keep
+  it stopped. Route the entire login host to the new loopback login port
+  only after the checksum-approved transfer. Never split the paths across
+  providers. Refresh discovery and signing key caches. Check the exact
+  issuer, new authorization endpoint and retirement of the old endpoints.
+- The hostname stays the same. The signing keys, clients, subjects,
+  sessions and passkeys change. Enroll fresh passkeys on the same domain.
+  Old credentials can still appear in a device picker. Test a new key and
+  denial of old sessions before opening traffic. Keep rollback credentials
+  secure until acceptance. For rollback isolate the entire new installation
+  before restoring the original routes, trust settings and frozen data.
 
 ## Prepare a fresh installation
 

@@ -49,6 +49,8 @@ def prepare(path, transfer=False):
         del cfg["origins"]["crm"]
     if transfer:
         cfg["backupAdmin"] = "backup@example.invalid"
+        if "crm" in cfg["origins"]:
+            cfg["retainNativeIssuer"] = True
     install.write(path / "config.json", json.dumps(cfg))
     subprocess.run(
         [

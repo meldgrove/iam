@@ -143,8 +143,10 @@ to check a native dump, invalid source links, a changed review, a wrong
 connection key and two separate administrators. With `BUNDLE_HUB` set
 to a Hub image supporting `people bundle`, use `--transfer-hub` to also
 transfer a Keycloak owner and team and verify both sign-ins in Hub.
-Use `--transfer-apps` with both Hub and CRM to include a CRM owner
-with an external provider and verify the same contact after sign-in.
+Use `--transfer-apps` with both Hub and CRM to retain the native login
+hostname, verify sign-in with an old resident credential still on the
+test device and check the same CRM contact after transfer from an
+external provider.
 
 Run `RUN_BUNDLED_POSTGRES=1 python3 -B tests/bundled_snapshot_test.py -v`
 with Docker to check the restore procedure on fresh databases. The test

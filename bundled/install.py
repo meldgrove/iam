@@ -38,6 +38,8 @@ def validate(data, *, transfer=False):
     fields = {"admin", "origins", "issuer", "version", "webPort", "loginPort"}
     if transfer:
         fields.add("backupAdmin")
+        if data.get("retainNativeIssuer") is True:
+            fields.add("retainNativeIssuer")
     if set(data) != fields:
         raise ValueError("Check installation fields")
     if not isinstance(data["origins"], dict) or not {"iam"} <= set(data["origins"]) <= set(APPS):

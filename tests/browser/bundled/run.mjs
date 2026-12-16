@@ -62,7 +62,7 @@ async function start() {
   });
 }
 
-async function device(person) {
+async function device(person, previousSubject) {
   const ctx = await browser.newContext({
     ignoreHTTPSErrors: true,
     proxy: { server: "http://127.0.0.1:" + proxy.address().port },
@@ -71,7 +71,7 @@ async function device(person) {
   page.setDefaultTimeout(15500);
   const cdp = await ctx.newCDPSession(page);
   await cdp.send("WebAuthn.enable");
-  await cdp.send("WebAuthn.addVirtualAuthenticator", {
+  const { authenticatorId } = await cdp.send("WebAuthn.addVirtualAuthenticator", {
     options: {
       protocol: "ctap2",
       transport: "internal",
@@ -81,6 +81,22 @@ async function device(person) {
       automaticPresenceSimulation: true,
     },
   });
+  if (previousSubject) {
+    // The old resident credential can still appear in the device's picker.
+    await cdp.send("WebAuthn.addCredential", {
+      authenticatorId,
+      credential: {
+        credentialId: Buffer.from("old-key").toString("base64"),
+        isResidentCredential: true,
+        rpId: new URL(issuer).hostname,
+        userHandle: Buffer.from(previousSubject).toString("base64"),
+        privateKey: generateKeyPairSync("ec", { namedCurve: "prime256v1" })
+          .privateKey.export({ type: "pkcs8", format: "der" })
+          .toString("base64"),
+        signCount: 0,
+      },
+    });
+  }
   let assertions = 0;
   cdp.on("WebAuthn.credentialAsserted", () => assertions++);
   return { person, page, req: ctx.request, assertions: () => assertions };
@@ -278,7 +294,28 @@ async function test() {
     );
   const { subject, login, code } = first();
   const admin = { sub: subject, email: "admin@example.invalid", login };
-  const operator = await device(admin);
+  const previous = withCrm
+    ? sql("SELECT links->0->>'subject' FROM iam_staff_revision WHERE NOT active AND policy ? 'native'")
+    : undefined;
+  const operator = await device(admin, previous);
+  if (withCrm) {
+    assert.ok(previous && previous !== subject);
+    assert.equal(
+      sql("SELECT policy->>'issuer' FROM iam_staff_revision WHERE NOT active AND policy ? 'native'"),
+      issuer,
+    );
+    assert.equal(
+      sql("SELECT details->>'retainNativeIssuer' FROM iam_auditevent WHERE action='bundled.transfer'"),
+      "true",
+    );
+    const discovery = await (await operator.req.get(issuer + "/.well-known/openid-configuration")).json();
+    assert.equal(discovery.issuer, issuer);
+    assert.notEqual(discovery.authorization_endpoint, issuer + "/auth");
+    for (const retired of ["/auth", "/jwks", "/add"]) {
+      assert.equal((await operator.req.get(issuer + retired)).status(), 404);
+    }
+    console.log("Login origin retained, old native endpoints retired.");
+  }
   await enroll(operator, code);
   const adminId = await signIn(operator);
   console.log("First passkey and signed IAM session verified.");

@@ -27,8 +27,21 @@ export async function inspect(db, settings, evidence) {
   const old = new URL(policy.issuer);
   assert.ok(old.protocol === "https:" && !old.username && !old.password && !old.search && !old.hash);
   if (native) assert.equal(old.origin, policy.issuer);
-  for (const url of [settings.issuer, ...Object.values(settings.origins)])
-    assert.notEqual(new URL(url).hostname, old.hostname);
+  for (const url of Object.values(settings.origins)) assert.notEqual(new URL(url).hostname, old.hostname);
+  if (settings.retainNativeIssuer === true) {
+    // The opt-in is part of the reviewed settings. Only the original standalone
+    // issuer has disjoint IDs from the new provider's numeric clients and users.
+    assert.ok(native && policy.directory === null && policy.issuer === settings.issuer);
+    assert.ok(typeof policy.clientId === "string" && !/^\d+$/.test(policy.clientId));
+    const history = await db.query(
+      "SELECT policy->>'issuer' AS issuer FROM iam_staff_revision WHERE NOT active",
+    );
+    for (const row of history.rows) assert.notEqual(new URL(row.issuer).hostname, old.hostname);
+    assert.equal((await db.query("SELECT FROM native_delivery LIMIT 1")).rowCount, 0);
+  } else {
+    assert.equal(settings.retainNativeIssuer, undefined);
+    assert.notEqual(new URL(settings.issuer).hostname, old.hostname);
+  }
 
   const { rows: staff } = await db.query(`SELECT id,email,role,is_active,person_id,role_source,oidc_subject,
       CASE WHEN role_source='provider' THEN coalesce(directory_expires_at<=clock_timestamp(),true) END AS directory_expired
@@ -69,6 +82,8 @@ export async function inspect(db, settings, evidence) {
     assert.ok(identity.enabled && identity.privileged && identity.settled);
     assert.equal(identity.bootstrap_user_id, u.id);
     assert.equal(identity.sub, u.oidc_subject);
+    if (settings.retainNativeIssuer)
+      assert.ok(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(identity.sub));
     assert.deepEqual(links, [{ userId: Number(u.id), role: u.role, subject: identity.sub }]);
   }
   const {
@@ -135,7 +150,16 @@ export async function replace(db, plan, subject) {
     `INSERT INTO iam_auditevent (actor_label,action,summary,target_type,target_id,details,created_at)
     VALUES ('operator','bundled.transfer','Replaced staff sign-in and staged an unlinked backup administrator',
       'user',$1,$2,now())`,
-    [from.userId, { subject, previous: from.revision, backup: backup.id, checksum }],
+    [
+      from.userId,
+      {
+        subject,
+        previous: from.revision,
+        backup: backup.id,
+        checksum,
+        retainNativeIssuer: to.retainNativeIssuer,
+      },
+    ],
   );
   return { id: from.userId };
 }
