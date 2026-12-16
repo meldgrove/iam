@@ -6,6 +6,7 @@ import pg from "pg";
 import { drainSessions, provider } from "./provider.mjs";
 import { harden } from "./policy.mjs";
 import { digest, provision, initial } from "./registration.mjs";
+import { inspect, replace } from "./transfer.mjs";
 import { rotate } from "./rotate.mjs";
 
 const { ISSUER: issuer, APP_URL, EXPIRY } = process.env;
@@ -35,13 +36,30 @@ const redirects = {
   backup: ["/api/auth/callback/oidc", "/sign-in"],
 };
 
-async function setup(db) {
-  const { admin, origins } = JSON.parse(read("installation.json"));
+async function setup(db, action) {
+  const settings = JSON.parse(read("installation.json"));
+  const { admin, origins } = settings;
+  assert.equal(APP_URL, origins.iam);
+  assert.equal(issuer, settings.issuer);
   await db.query("BEGIN");
-  await db.query("LOCK TABLE iam_user,iam_staff_revision IN EXCLUSIVE MODE");
-  for (const table of ["iam_user", "iam_staff_revision", "iam_session", "native_identity"]) {
-    const { rowCount } = await db.query("SELECT FROM " + table + " LIMIT 1");
-    assert.equal(rowCount, 0);
+  let plan;
+  if (action === "setup") {
+    assert.deepEqual(Object.keys(origins).sort(), Object.keys(redirects).sort());
+    await db.query("LOCK TABLE iam_user,iam_staff_revision IN EXCLUSIVE MODE");
+    for (const table of ["iam_user", "iam_staff_revision", "iam_session", "native_identity"]) {
+      const { rowCount } = await db.query("SELECT FROM " + table + " LIMIT 1");
+      assert.equal(rowCount, 0);
+    }
+  } else {
+    assert.deepEqual(Object.keys(origins).sort(), ["hub", "iam"]);
+    const evidence = JSON.parse(read("transfer.json"));
+    plan = await inspect(db, settings, evidence);
+    if (action === "review") {
+      await db.query("ROLLBACK");
+      process.stdout.write(JSON.stringify(plan));
+      return;
+    }
+    assert.equal(plan.checksum, evidence.apply);
   }
   await ready(() => read("keys/operator.pat") && read("keys/login/login.pat"));
   const api = provider(issuer, read("keys/operator.pat"));
@@ -75,6 +93,7 @@ async function setup(db) {
   const { id: project } = await api("POST", "/management/v1/projects", { name: "Meldgrove" });
   for (const [app, [callback, after]] of Object.entries(redirects)) {
     const origin = origins[app];
+    if (!origin) continue;
     const { clientId, clientSecret } = await api(
       "POST",
       "/management/v1/projects/" + project + "/apps/oidc",
@@ -96,14 +115,16 @@ async function setup(db) {
     if (app === "iam") {
       save("iam.json", JSON.stringify({ ...credentials, MEMBERS: organizationId }));
       const { subject, login } = await provision(api, organizationId, admin, "Administrator");
-      const {
-        rows: [user],
-      } = await db.query(
-        `INSERT INTO iam_user
+      const user = plan
+        ? await replace(db, plan, subject)
+        : (
+            await db.query(
+              `INSERT INTO iam_user
      (email,display_name,role,is_active,role_source,oidc_subject,created_at)
      VALUES ($1,'Administrator','superadmin',true,'local',$2,now()) RETURNING id`,
-        [admin, subject],
-      );
+              [admin, subject],
+            )
+          ).rows[0];
       const policy = {
         issuer,
         clientId,
@@ -112,7 +133,8 @@ async function setup(db) {
         directory: null,
         bundled: APP_URL,
       };
-      await db.query("INSERT INTO iam_staff_revision (policy,links) VALUES ($1,$2)", [
+      await db.query("INSERT INTO iam_staff_revision (previous_id,policy,links) VALUES ($1,$2,$3)", [
+        plan?.from.revision ?? null,
         policy,
         JSON.stringify([{ userId: Number(user.id), role: "superadmin", subject }]),
       ]);
@@ -120,11 +142,12 @@ async function setup(db) {
         "INSERT INTO bundled_accounts (subject,login,user_id,iam_access) VALUES ($1,$2,$3,true)",
         [subject, login, user.id],
       );
-      await db.query(
-        `INSERT INTO iam_auditevent (actor_label,action,summary,target_type,target_id,details,created_at)
+      if (!plan)
+        await db.query(
+          `INSERT INTO iam_auditevent (actor_label,action,summary,target_type,target_id,details,created_at)
      VALUES ('operator','bundled.bootstrap','Created the first passkey administrator','user',$1,'{}',now())`,
-        [user.id],
-      );
+          [user.id],
+        );
     } else {
       const token = hex();
       await db.query("INSERT INTO bundled_clients(app,client,digest) VALUES ($1,$2,$3)", [
@@ -169,8 +192,11 @@ async function first(db) {
   await db.query("BEGIN");
   const { rows } = await db.query(`SELECT a.subject,a.login FROM bundled_accounts a
  JOIN iam_user u ON u.id=a.user_id AND u.oidc_subject=a.subject
- JOIN iam_auditevent e ON e.action='bundled.bootstrap' AND e.target_id=u.id::text
- WHERE u.is_active AND u.role='superadmin' AND u.last_login IS NULL
+ JOIN iam_auditevent e ON e.target_type='user' AND e.target_id=u.id::text
+ WHERE u.is_active AND u.role='superadmin' AND a.iam_access AND (
+   (e.action='bundled.bootstrap' AND u.last_login IS NULL)
+   OR (e.action='bundled.transfer' AND e.details->>'subject'=a.subject
+     AND (u.last_login IS NULL OR u.last_login<e.created_at)))
  AND NOT EXISTS(SELECT FROM bundled_revocations r WHERE r.subject=a.subject)
  FOR SHARE OF u`);
   assert.equal(rows.length, 1);
@@ -202,7 +228,7 @@ try {
   if (action === "rotate") await rotate({ issuer, run: dir, expiry: EXPIRY, ready });
   else {
     await db.connect();
-    if (action === "setup") await setup(db);
+    if (["setup", "transfer", "review"].includes(action)) await setup(db, action);
     else if (action === "close-sessions") await closeSessions(db);
     else if (action === "first") await first(db);
     else throw new Error("Unknown operation");

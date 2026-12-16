@@ -303,7 +303,7 @@ SELECT encode(sha256(convert_to(jsonb_build_array(
 WHERE EXISTS (SELECT FROM iam_staff_revision WHERE active AND policy->>'issuer'='{issuer}'
                   AND policy->>'bundled'='{app}' AND policy->>'clientId'='{client}')
   AND EXISTS (SELECT FROM bundled_staff WHERE is_active)
-  AND (SELECT count(*) FROM bundled_clients) = 5
+  AND (SELECT array_agg(app ORDER BY app) FROM bundled_clients) = {clients}
   AND NOT EXISTS (SELECT FROM bundled_reserve
                   WHERE closed IS NULL AND (opened IS NOT NULL OR deadline > clock_timestamp()))
   AND NOT EXISTS (SELECT FROM bundled_revocations WHERE pending)
@@ -325,7 +325,9 @@ HAVING count(*) > 0 AND EXISTS (SELECT FROM projections.instance_domains WHERE d
 def fingerprints(state, values, names):
     queries = {
         "iam": AUTHORIZATION.format(
-            issuer=values["OIDC_ISSUER"], app=values["APP_URL"], client=values["OIDC_CLIENT_ID"]
+            issuer=values["OIDC_ISSUER"], app=values["APP_URL"], client=values["OIDC_CLIENT_ID"],
+            clients="ARRAY['hub']" if values.get("BUNDLED_HUB_ONLY") == "1"
+            else "ARRAY['backup','crm','event','helpdesk','hub']",
         ),
         "provider": EVENTS.format(domain=values["OIDC_ISSUER"][8:]),
     }

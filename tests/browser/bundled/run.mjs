@@ -8,7 +8,7 @@ import { createServer } from "node:http";
 import { connect } from "node:net";
 import { setTimeout as delay } from "node:timers/promises";
 import { chromium } from "playwright";
-import { setup, exercise, withdrawn } from "./clients.mjs";
+import { setup, exercise, withdrawn, transferHub } from "./clients.mjs";
 
 const origin = (app) => "https://" + app + ".example.invalid";
 const iam = origin("iam");
@@ -16,6 +16,8 @@ const issuer = origin("login");
 const hosts = ["iam", "hub", "event", "helpdesk", "crm", "backup", "login"].map(
   (app) => new URL(origin(app)).host + ":443",
 );
+const withHub = process.argv.includes("--transfer-hub");
+const transfer = withHub || process.argv.includes("--transfer");
 const root = import.meta.dirname + "/../../..";
 const run = mkdtempSync(tmpdir() + "/iam-bundle-");
 const file = run + "/state/.env";
@@ -30,7 +32,8 @@ const proxy = createServer();
 let browser;
 
 async function start() {
-  for (const stage of ["prepare", "clients"])
+  const stages = withHub ? ["transfer", "hub"] : transfer ? ["transfer"] : ["prepare", "clients"];
+  for (const stage of stages)
     execFileSync("python3", ["-B", import.meta.dirname + "/stack.py", run, stage], {
       cwd: root,
       stdio: "inherit",
@@ -201,6 +204,43 @@ const sql = (query) =>
     ["exec", "-T", "postgres", "psql", "-XqAt", "-U", "iam", "-d", "iam", "-v", "ON_ERROR_STOP=1"],
     query,
   );
+async function testTransfer(operator, adminId) {
+  assert.equal(adminId, 42);
+  assert.equal(sql("SELECT display_name FROM iam_user WHERE id=42"), "Original");
+  assert.equal(sql("SELECT actor_id FROM iam_auditevent WHERE action='source.test'"), "42");
+  assert.equal(sql("SELECT count(*) FROM switcher_pairs"), "0");
+  assert.equal(sql("SELECT count(*) FROM iam_staff_revision WHERE NOT active AND policy ? 'native'"), "1");
+  for (const table of ["native_credential", "native_identity", "native_artifact"])
+    assert.equal(sql("SELECT count(*) FROM " + table), "0");
+  assert.equal(sql("SELECT count(*) FROM iam_session WHERE id='old'"), "0");
+  assert.equal(sql("SELECT app FROM bundled_clients"), "hub");
+  assert.equal(sql("SELECT count(*) FROM bundled_accounts"), "1");
+  assert.equal(sql("SELECT count(*) FROM iam_connection WHERE secret_data<>''"), "1");
+  assert.equal(compose(["exec", "-T", "web", "printenv", "READ_ONLY"]), "1");
+  assert.ok(!compose(["ps", "--services", "--status", "running"]).split("\n").includes("worker"));
+  const email = "backup@example.invalid";
+  const backupId = Number(sql("SELECT id FROM iam_user WHERE oidc_subject IS NULL AND role='superadmin'"));
+  assert.ok(backupId > 0 && backupId !== adminId);
+  const path = "admin/bundled/" + backupId;
+  const { code } = await api(operator, path, { action: "enroll" });
+  const [{ login, subject }] = await api(operator, path);
+  const backup = await device({ login, sub: subject, email });
+  await enroll(backup, code);
+  assert.equal(sql("SELECT count(*) FROM bundled_accounts WHERE iam_access"), "1");
+  await api(operator, path, { action: "iam", allow: true, role: "superadmin" });
+  assert.equal(await signIn(backup), backupId);
+  await api(backup, "users");
+  console.log(
+    "Restored IAM ID, retired sessions, held worker and independent backup administrator verified.",
+  );
+  if (withHub) {
+    const approve = (id) =>
+      api(operator, "admin/bundled/" + id, { action: "access", app: "hub", groups: [] });
+    await approve(adminId);
+    await transferHub({ compose, origin, operator, backup, approveBackup: () => approve(backupId) });
+  }
+}
+
 async function test() {
   sql("CREATE TABLE iam_migration_probe (id bigserial); CREATE TABLE bundled_probe(id bigserial);");
   compose(["run", "--rm", "--no-deps", "-T", "migrate"]);
@@ -233,6 +273,7 @@ async function test() {
   const adminId = await signIn(operator);
   console.log("First passkey and signed IAM session verified.");
   assert.throws(first);
+  if (transfer) return testTransfer(operator, adminId);
   const details = {
     email: "member@example.invalid",
     displayName: "Member",

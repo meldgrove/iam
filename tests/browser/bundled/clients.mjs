@@ -98,6 +98,59 @@ async function visit(device, origin, app, person, role) {
   }
 }
 
+// A compatible Hub checkout is required only for --transfer-hub.
+export async function transferHub({ compose, origin, operator, backup, approveBackup }) {
+  const people = (args, body) =>
+    JSON.parse(
+      compose(
+        ["run", "--rm", "-T", "--no-deps", "hub", "node", "apps/server/dist/cli.mjs", "people", ...args],
+        body,
+      ),
+    );
+  const ownerId = sql(
+    compose,
+    "hub",
+    `
+    INSERT INTO settings (key,value) VALUES ('staff_authority',
+      '{"issuer":"https://old.example.invalid/realms/staff","mode":"keycloak","client":"hub"}');
+    INSERT INTO users (name,email,role,role_source,directory_id,role_checked_at)
+      VALUES ('Owner','admin@example.invalid','superadmin','directory','previous',now()) RETURNING id;
+    INSERT INTO accounts (provider_id,account_id,user_id) SELECT 'oidc','previous',id FROM users;
+    INSERT INTO teams (directory_id,name) VALUES ('old-team','Operations');
+    INSERT INTO user_teams SELECT users.id,teams.id FROM users CROSS JOIN teams;
+  `,
+  );
+  const plan = people(["bundle-inventory"]);
+  assert.equal(plan.people[0].id, ownerId);
+  plan.people[0].to = operator.person.sub;
+  plan.people[0].reviewed = true;
+  plan.teams[0].reviewed = true;
+  const { checksum } = people(["bundle"], plan);
+  assert.equal(people(["bundle", "--apply", checksum], plan).applied, true);
+  assert.equal(sql(compose, "hub", "SELECT team_id FROM user_teams"), plan.teams[0].id);
+  await approveBackup();
+  compose(["up", "-d", "hub"]);
+  const deadline = Date.now() + 60_000;
+  while (true) {
+    const row = sql(compose, "hub", "SELECT value->'subjects' FROM settings WHERE key='iam_pilot_roster'");
+    if (JSON.parse(row)[backup.person.sub]) break;
+    assert.ok(Date.now() < deadline, "Hub did not receive the backup approval");
+    await delay(1000);
+  }
+  assert.equal(await visit(operator, origin, "hub", operator.person, "superadmin"), ownerId);
+  await visit(backup, origin, "hub", backup.person, null);
+  const { target, people: rows } = people(["inventory"]);
+  const second = rows.find((p) => p.from === backup.person.sub);
+  assert.ok(second && second.id !== ownerId);
+  const approval = { target, id: second.id, subject: second.from, reviewed: true };
+  const reviewed = people(["superadmin"], approval);
+  assert.equal(people(["superadmin", "--apply", reviewed.checksum], approval).applied, true);
+  assert.equal(await visit(backup, origin, "hub", backup.person, "superadmin"), second.id);
+  console.log(
+    "Hub retained the original owner and membership. Both IAM passkeys signed in as separate Hub superadmins.",
+  );
+}
+
 // Wait for the worker to read both IAM approvals. Neither one assigns a Hub role.
 async function hubAccess({ compose, origin, admin, member, operator, device }) {
   const hub = origin("hub");

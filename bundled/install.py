@@ -19,22 +19,28 @@ ORIGIN = re.compile(r"https[:]//(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]
 SERVICES = ("signin", "enrollment", "control", "gate", "reader", "revoker", "edge")
 
 
-def configuration(source):
+def configuration(source, *, transfer=False):
     data = json.loads(source.read_text())
-    if set(data) != {"admin", "origins", "issuer", "version", "webPort", "loginPort"}:
+    fields = {"admin", "origins", "issuer", "version", "webPort", "loginPort"}
+    if transfer:
+        fields.add("backupAdmin")
+    if set(data) != fields:
         raise ValueError("Check installation fields")
-    if set(data["origins"]) != set(APPS):
-        raise ValueError("Provide all six app origins")
+    if set(data["origins"]) != ({"iam", "hub"} if transfer else set(APPS)):
+        raise ValueError("Check app origins")
     urls = [data["issuer"], *data["origins"].values()]
-    if len(set(urls)) != 7 or not all(
+    if len(set(urls)) != len(urls) or not all(
         ORIGIN.fullmatch(x) and not x.endswith(".localhost") for x in urls
     ):
-        raise ValueError("Use seven distinct canonical HTTPS origins on port 443")
-    if (
-        not re.fullmatch(r"[a-z0-9._+-]+@[a-z0-9.-]+\.[a-z]+", data["admin"])
-        or len(data["admin"]) > 254
-    ):
-        raise ValueError("Set the first administrator email in lowercase")
+        raise ValueError("Use distinct canonical HTTPS origins on port 443")
+    for name in ("admin", "backupAdmin") if transfer else ("admin",):
+        if (
+            not re.fullmatch(r"[a-z0-9._+-]+@[a-z0-9.-]+\.[a-z]+", data[name])
+            or len(data[name]) > 254
+        ):
+            raise ValueError("Set the administrator email in lowercase")
+    if transfer and data["admin"] == data["backupAdmin"]:
+        raise ValueError("Choose two separate administrators")
     if (
         not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,100}", data["version"])
         or data["version"] == "latest"
@@ -71,7 +77,7 @@ def expiry():
     )
 
 
-def compose(state, *args, data=None, capture=False, staging=False):
+def compose(state, *args, data=None, capture=False, staging=False, archive=None):
     # Do not let an inherited OIDC_*, COMPOSE_FILE or project name override this installation.
     env = {
         k: os.environ[k]
@@ -84,7 +90,9 @@ def compose(state, *args, data=None, capture=False, staging=False):
         env=env,
         cwd=HERE.parent,
         input=data,
-        text=True,
+        stdin=archive,
+        stderr=subprocess.DEVNULL if archive else None,
+        text=archive is None,
         check=True,
         stdout=subprocess.PIPE if capture else sys.stderr,
     ).stdout
@@ -107,8 +115,10 @@ def operation(state, action, staging=False, next_expiry=None):
     )
 
 
-def install(state, source):
-    cfg = configuration(source)
+ROLES = ("reader", "gate", "revoker", "recovery", "enroll", "runtime")
+
+
+def prepare(state, cfg, *, source_key=None):
     if state.is_relative_to(HERE.parent) or any(c in str(state) + str(HERE) for c in ":$'\n\r"):
         raise ValueError("Choose a private state directory outside the source checkout")
     state.mkdir(mode=0o700)
@@ -129,11 +139,10 @@ def install(state, source):
     write(state / "keys/master.key", secrets.token_hex(16))
     write(state / "installation.json", json.dumps(cfg))
     pg = secrets.token_hex(32)
-    roles = ("reader", "gate", "revoker", "recovery", "enroll", "runtime")
     values = {
         k.upper(): secrets.token_hex(32)
         for k in (
-            *roles,
+            *ROLES,
             "identity_password",
             "auth_secret",
             "cookie_key",
@@ -165,6 +174,8 @@ def install(state, source):
         TOKEN_EXPIRY=expiry(),
         ENCRYPTION_KEY=base64.urlsafe_b64encode(secrets.token_bytes(32)).decode(),
     )
+    if source_key is not None:
+        values.update(ENCRYPTION_KEY=source_key, READ_ONLY=1, BUNDLED_HUB_ONLY=1)
     save(
         state / ".bootstrap",
         dict(
@@ -177,9 +188,18 @@ def install(state, source):
             OIDC_CLIENT_SECRET=secrets.token_hex(32),
         ),
     )
+    return values
+
+
+def install(state, source):
+    values = prepare(state, configuration(source))
     compose(state, "up", "-d", "--wait", "postgres", "identity-db", staging=True)
     compose(state, "run", "--rm", "--no-deps", "-T", "migrate", staging=True)
-    sql = "".join(f"\\set {role} {values[role.upper()]}\n" for role in roles)
+    finish(state, values)
+
+
+def finish(state, values, *, transfer=False):
+    sql = "".join(f"\\set {role} {values[role.upper()]}\n" for role in ROLES)
     sql += "\n".join(
         (HERE / name).read_text()
         for name in ("access.sql", "recovery.sql", "directory.sql", "reserve.sql")
@@ -202,7 +222,7 @@ def install(state, source):
     )
     compose(state, "up", "-d", "provider", staging=True)
     try:
-        operation(state, "setup", staging=True)
+        operation(state, "transfer" if transfer else "setup", staging=True)
     finally:
         # Never leave the bootstrap provider running after a partial setup.
         compose(state, "rm", "-sf", "provider", staging=True)
@@ -215,11 +235,11 @@ def install(state, source):
     (state / "iam.json").unlink()
     save(state / ".env", values)
     (state / ".bootstrap").unlink()
-    start(state)
+    start(state, worker=not transfer)
 
 
-def start(state):
-    compose(state, "up", "-d", "--wait", "provider", *SERVICES, "web", "worker")
+def start(state, *, worker=True):
+    compose(state, "up", "-d", "--wait", "provider", *SERVICES, "web", *(["worker"] if worker else []))
 
 
 def main():

@@ -134,6 +134,12 @@ signatures. Chromium uses virtual passkeys. Only its test
 context ignores the temporary certificate. App containers trust the
 temporary CA explicitly. The test removes its stack at the end.
 
+Run `node tests/browser/bundled/run.mjs --transfer` with the IAM image
+to check a native dump, invalid source links, a changed review, a wrong
+connection key and two separate administrators. With `BUNDLE_HUB` set
+to a Hub image supporting `people bundle`, use `--transfer-hub` to also
+transfer a Keycloak owner and team and verify both sign-ins in Hub.
+
 Run `RUN_BUNDLED_POSTGRES=1 python3 -B tests/bundled_snapshot_test.py -v`
 with Docker to check the restore procedure on fresh databases. The test
 uses a local substitute for the SSH transport. Both this test and the
