@@ -27,14 +27,14 @@ function restored(app, query) {
 const authorization = `
   SELECT jsonb_build_object(
     'staff', (SELECT jsonb_agg(to_jsonb(s) || jsonb_build_object('role', u.role) ORDER BY s.issuer, s.subject)
-              FROM pilot_staff s JOIN iam_user u USING (id)),
-    'reserve', (SELECT jsonb_agg(p ORDER BY subject) FROM pilot_reserve p),
-    'withdrawals', (SELECT jsonb_agg(r ORDER BY issuer, subject) FROM pilot_revocations r),
-    'recoveries', (SELECT jsonb_agg(r ORDER BY issuer, subject, revision) FROM pilot_recoveries r),
-    'attempts', (SELECT jsonb_agg(a ORDER BY attempt) FROM pilot_recovery_attempts a))
-  WHERE NOT EXISTS (SELECT FROM pilot_reserve WHERE opened IS NOT NULL AND closed IS NULL)
-    AND NOT EXISTS (SELECT FROM pilot_revocations WHERE pending)
-    AND NOT EXISTS (SELECT FROM pilot_recoveries WHERE confirmed_at IS NULL)`;
+              FROM bundled_staff s JOIN iam_user u USING (id)),
+    'reserve', (SELECT jsonb_agg(p ORDER BY subject) FROM bundled_reserve p),
+    'withdrawals', (SELECT jsonb_agg(r ORDER BY issuer, subject) FROM bundled_revocations r),
+    'recoveries', (SELECT jsonb_agg(r ORDER BY issuer, subject, revision) FROM bundled_recoveries r),
+    'attempts', (SELECT jsonb_agg(a ORDER BY attempt) FROM bundled_recovery_attempts a))
+  WHERE NOT EXISTS (SELECT FROM bundled_reserve WHERE opened IS NOT NULL AND closed IS NULL)
+    AND NOT EXISTS (SELECT FROM bundled_revocations WHERE pending)
+    AND NOT EXISTS (SELECT FROM bundled_recoveries WHERE confirmed_at IS NULL)`;
 
 function manifest(generation, dumps) {
   const digests = stores.map((app, index) => {
@@ -125,7 +125,7 @@ export async function saveEarlier(sub) {
     "iam",
     `
     SELECT s.is_active AND EXISTS (SELECT FROM iam_session WHERE user_id = s.id)
-    FROM pilot_staff s WHERE s.issuer = '${issuer}' AND s.subject = '${sub}'`,
+    FROM bundled_staff s WHERE s.issuer = '${issuer}' AND s.subject = '${sub}'`,
   );
   assert.equal(active, "t");
   const granted = sql(
@@ -206,8 +206,8 @@ export async function verifyRestore(sub, replacementKey) {
     `
     SELECT NOT s.is_active AND NOT r.pending AND r.revision >= 2
       AND NOT EXISTS (SELECT FROM iam_session WHERE user_id = s.id)
-      AND NOT EXISTS (SELECT FROM pilot_access WHERE subject = s.subject)
-    FROM pilot_staff s JOIN pilot_revocations r USING (issuer, subject)
+      AND NOT EXISTS (SELECT FROM bundled_access WHERE subject = s.subject)
+    FROM bundled_staff s JOIN bundled_revocations r USING (issuer, subject)
     WHERE s.issuer = '${issuer}' AND s.subject = '${sub}'`,
   );
   assert.equal(inactive, "t");
@@ -254,7 +254,7 @@ export async function verifyRestore(sub, replacementKey) {
       "iam",
       `
       SELECT count(*) > 0 AND bool_and(datname = 'pilot_restore')
-      FROM pg_stat_activity WHERE usename = 'pilot_reader'`,
+      FROM pg_stat_activity WHERE usename = 'bundled_reader'`,
     );
     return reader === "t";
   });

@@ -43,6 +43,7 @@ router.get("/users", async (c) => {
 
 router.get("/users/options", async (c) => {
   requireRole(c, "admin");
+  if (c.get("reserve")) return c.json({ people: [] });
   const list = await q()
     .select()
     .from(people)
@@ -71,6 +72,20 @@ async function saveUser(actor: User, existing: User | null, input: ReturnType<ty
     (input.role === "superadmin" || (existing && (await protectedSuperadmin(existing))))
   ) {
     throw new AppError(403, "forbidden", "Only superadmins can manage superadmins.");
+  }
+  if (config().IAM_BUNDLED && existing?.oidcSubject) {
+    if (
+      actor.role !== "superadmin" ||
+      existing.personId !== input.personId ||
+      existing.email !== input.email.trim().toLowerCase()
+    )
+      throw new AppError(
+        403,
+        "bundled_link",
+        "Only superadmins can manage linked accounts. Their email and person are fixed.",
+      );
+    if (!existing.isActive && input.isActive)
+      throw new AppError(409, "bundled_recovery", "Confirm passkey recovery to reactivate this account.");
   }
   if (config().IAM_NATIVE && existing?.oidcSubject) {
     if (input.personId !== existing.personId)

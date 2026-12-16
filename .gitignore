@@ -8,3 +8,4 @@ test-results/
 playwright-report/
 *.log
 .vite*/
+__pycache__/

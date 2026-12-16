@@ -46,7 +46,7 @@ createServer(async (req, res) => {
     const args = [ISSUER, subject, revision];
     const filter = "issuer=$1 AND subject=$2 AND revision=$3 AND pending";
     const pending = await connection.query(
-      "SELECT FROM pilot_revocations WHERE " + filter + " FOR UPDATE SKIP LOCKED",
+      "SELECT FROM bundled_revocations WHERE " + filter + " FOR UPDATE SKIP LOCKED",
       args,
     );
     if (!pending.rowCount) {
@@ -54,7 +54,7 @@ createServer(async (req, res) => {
       return res.writeHead(403).end();
     }
     const done = await withdraw(subject);
-    if (done) await connection.query("UPDATE pilot_revocations SET pending=false WHERE " + filter, args);
+    if (done) await connection.query("UPDATE bundled_revocations SET pending=false WHERE " + filter, args);
     await connection.query("COMMIT");
     res.writeHead(done ? 204 : 202).end();
   } catch {

@@ -26,6 +26,34 @@ describe("config", () => {
     resetConfigForTests();
   });
 
+  it("requires a separate HTTPS authority and exact settings for bundled sign-in", () => {
+    const options = {
+      IAM_BUNDLED: "1",
+      APP_URL: "https://iam.example.invalid",
+      OIDC_ISSUER: "https://login.example.invalid",
+      OIDC_CLIENT_ID: "12345",
+      OIDC_CLIENT_SECRET: "test-client-secret-test-client-secret",
+    };
+    expect(configWith(options)().OIDC_SCOPES).toBe("openid email profile");
+    for (const override of [
+      { IAM_NATIVE: "1" },
+      { OIDC_CLIENT_ID: "client" },
+      { OIDC_ISSUER: options.APP_URL },
+      { OIDC_ISSUER: "https://login.localhost" },
+      { OIDC_ISSUER: "https://login.example.invalid/" },
+      { APP_URL: "https://iam.example.invalid:9999" },
+      { OIDC_ISSUER: "http://login.example.invalid" },
+      { OIDC_JWKS_ENDPOINT: "https://other.example.invalid" },
+      { OIDC_SIGN_ALGO: "HS256" },
+      { NODE_ENV: "development", DEV_LOGIN: "1" },
+      { OIDC_ADMIN_GROUPS: "admins" },
+      { KEYCLOAK_URL: "https://other.example.invalid" },
+    ]) {
+      process.env = { ...original };
+      expect(configWith({ ...options, ...override })).toThrow(/IAM_BUNDLED/);
+    }
+  });
+
   it("defaults to external sign-in and refuses mixed or incomplete native settings", () => {
     expect(configWith({ IAM_NATIVE: undefined })().IAM_NATIVE).toBe(false);
     const native = {

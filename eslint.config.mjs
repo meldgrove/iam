@@ -39,8 +39,8 @@ export default tseslint.config(
     languageOptions: { globals: globals.node },
   },
   {
-    // The end-to-end check reports its progress on the console.
-    files: ["tests/browser/**/*.mjs"],
+    // The end-to-end checks and standalone identity services report to the console.
+    files: ["tests/browser/**/*.mjs", "bundled/*.mjs"],
     languageOptions: { globals: globals.node },
     rules: { "no-console": "off" },
   },

@@ -22,7 +22,11 @@ async function withHandoff(grant, action) {
   try {
     await db.connect();
     await db.query("BEGIN");
-    const { rows } = await db.query("SELECT pilot_handoff($1,$2,$3) AS valid", [issuer, match[1], match[2]]);
+    const { rows } = await db.query("SELECT bundled_handoff($1,$2,$3) AS valid", [
+      issuer,
+      match[1],
+      match[2],
+    ]);
     if (!rows[0].valid || !(Date.now() < grant.until)) throw new Error();
     await action();
     await db.query("COMMIT");

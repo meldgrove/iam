@@ -45,6 +45,7 @@ x-application: &application
     READ_ONLY: ${READ_ONLY:-0}
     # Sign-in: OIDC_ISSUER for any OpenID Connect provider, or KEYCLOAK_URL and KEYCLOAK_REALM.
     IAM_NATIVE: ${IAM_NATIVE:-0}
+    IAM_BUNDLED: ${IAM_BUNDLED:-0}
     NATIVE_BRAND: ${NATIVE_BRAND:-Meldgrove}
     OIDC_ISSUER: ${OIDC_ISSUER:-}
     KEYCLOAK_URL: ${KEYCLOAK_URL:-}

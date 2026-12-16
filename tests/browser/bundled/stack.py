@@ -1,0 +1,183 @@
+"""Private DNS and TLS around the unmodified installation path."""
+
+import base64
+import json
+import os
+from pathlib import Path
+import secrets
+import socket
+import subprocess
+import sys
+
+ROOT = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(ROOT / "bundled"))
+import install
+
+POSTGRES = (
+    "postgres:18.6-alpine@sha256:77f585114c32fbca283dc835b0596f4e52b51b4c6662d7810b2f4084f60a1873"
+)
+VECTOR = (
+    "pgvector/pgvector:pg18@sha256:63e9cea029fb69c2afb405eadc3e39e40d0619028d7745d203c04fd3352d3f2d"
+)
+NGINX = (
+    "nginx:1.30.4-alpine@sha256:dc5069ad14f19660b141b21236140b91656bf89bbc3e2417c70ae650cd66104c"
+)
+
+
+def port():
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+def prepare(path):
+    apps = install.APPS
+    names = [app + ".example.invalid" for app in (*apps, "login")]
+    cfg = dict(
+        admin="admin@example.invalid",
+        origins={x: "https://" + x + ".example.invalid" for x in apps},
+        issuer="https://login.example.invalid",
+        version=os.environ["BUNDLE_VERSION"],
+        webPort=port(),
+        loginPort=port(),
+    )
+    install.write(path / "config.json", json.dumps(cfg))
+    subprocess.run(
+        [
+            "openssl",
+            "req",
+            "-x509",
+            "-newkey",
+            "ec",
+            "-pkeyopt",
+            "ec_paramgen_curve:prime256v1",
+            "-nodes",
+            "-days",
+            "1",
+            "-subj",
+            "/CN=" + names[-1],
+            "-addext",
+            "subjectAltName=" + ",".join("DNS:" + n for n in names),
+            "-keyout",
+            str(path / "key.pem"),
+            "-out",
+            str(path / "ca.crt"),
+        ],
+        check=True,
+    )
+    (path / "ca.crt").chmod(0o644)
+    proxy = """access_log off;
+error_log /dev/null;
+resolver 127.0.0.11 valid=1s ipv6=off;
+ssl_certificate /ca.crt;
+ssl_certificate_key /key.pem;
+proxy_set_header Host $http_host;
+proxy_set_header X-Forwarded-Host $http_host;
+proxy_set_header X-Forwarded-Proto https;
+proxy_buffer_size 32k;
+proxy_buffers 8 32k;
+"""
+    for host in names:
+        app = host.split(".")[0]
+        address = {"iam": "web:8000", "login": "edge:8080"}.get(app, app + ":3000")
+        proxy += f"server {{ listen 443 ssl; server_name {host}; location / {{set $app {address}; proxy_pass 'http://$app';}} }}\n"
+    install.write(path / "tls.conf", proxy)
+    ca = f"{path}/ca.crt:/ca.crt:ro"
+    services = {
+        "tlsproxy": dict(
+            image=NGINX,
+            networks={"default": {"aliases": names}, "callbacks": {"aliases": names}},
+            volumes=[
+                ca,
+                f"{path}/key.pem:/key.pem:ro",
+                f"{path}/tls.conf:/etc/nginx/conf.d/default.conf:ro",
+            ],
+            ports=["127.0.0.1::443"],
+        ),
+        "web": dict(volumes=[ca], environment={"NODE_EXTRA_CA_CERTS": "/ca.crt"}),
+        "provider": dict(volumes=[ca], environment={"SSL_CERT_FILE": "/ca.crt"}),
+    }
+    # Reserved documentation addresses. Leave ZITADEL's private callback filter enabled.
+    callbacks = {
+        "ipam": {"config": [{"subnet": "192.0.2." + str(secrets.randbelow(32) * 8) + "/29"}]}
+    }
+    override = path / "local.json"
+    install.write(override, json.dumps(dict(services=services, networks=dict(callbacks=callbacks))))
+    save = install.save
+
+    def with_dns(file, values):
+        save(file, dict(values, COMPOSE_FILE=values["COMPOSE_FILE"] + ":" + str(override)))
+
+    install.save = with_dns
+    compose = install.compose
+
+    def with_proxy(state, *args, **kwargs):
+        if args == ("up", "-d", "provider"):
+            compose(state, "up", "-d", "tlsproxy", staging=True)
+        return compose(state, *args, **kwargs)
+
+    install.compose = with_proxy
+    state = path / "state"
+    install.install(state, path / "config.json")
+    install.compose = compose
+    install.save = save
+    return state
+
+
+def clients(state):
+    path = state.parent
+    services = {}
+    for app in install.APPS[1:]:
+        password = secrets.token_hex(32)
+        db = app + "-db.example.invalid"
+        services[db] = dict(
+            image=VECTOR if app == "hub" else POSTGRES,
+            environment={"POSTGRES_PASSWORD": password},
+            tmpfs=["/var/lib/postgresql"],
+            healthcheck={
+                "test": ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres"],
+                "interval": "1s",
+                "retries": 45,
+            },
+        )
+        env = dict(
+            line.split("=", 1)
+            for line in (state / "clients" / (app + ".env")).read_text().splitlines()
+        )
+        env.update(
+            NODE_EXTRA_CA_CERTS="/ca.crt",
+            DATABASE_URL=f"postgres://postgres:{password}@{app}-db.example.invalid:5432/postgres",
+        )
+        key = base64.b64encode(secrets.token_bytes(32)).decode()
+        if app == "event":
+            env.update(EVENT_LINK_KEY=key, IAM_ORGANIZER_GROUPS="event-organizers")
+        else:
+            env.update(AUTH_SECRET=secrets.token_hex(32), ENCRYPTION_KEY=key, TRUST_PROXY="true")
+        if app == "helpdesk":
+            env.update(GROUP_REQUESTERS="helpdesk-requesters", GROUP_OPERATORS="helpdesk-operators")
+        services[app] = dict(
+            image=os.environ["BUNDLE_" + app.upper()],
+            command=["all" if app == "hub" else "web"],
+            volumes=[f"{path}/ca.crt:/ca.crt:ro"],
+            environment=env,
+        )
+    extra = path / "apps.json"
+    install.write(extra, json.dumps(dict(services=services)))
+    file = state / ".env"
+    values = {k: v[1:-1] for k, v in (line.split("=", 1) for line in file.read_text().splitlines())}
+    values["COMPOSE_FILE"] += ":" + str(extra)
+    install.save(file, values)
+    run = lambda *a: install.compose(state, *a)
+    run("up", "-d", "--wait", *[x for x in services if x.endswith(".invalid")])
+    for app in install.APPS[1:]:
+        run("run", "--rm", "-T", app, "migrate")
+    run("up", "-d", *install.APPS[1:])
+
+
+if __name__ == "__main__":
+    os.umask(0o077)
+    directory = Path(sys.argv[1])
+    if sys.argv[2] == "prepare":
+        prepare(directory)
+    else:
+        clients(directory / "state")

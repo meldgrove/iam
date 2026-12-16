@@ -5,6 +5,10 @@ on:
     paths:
       - ".github/workflows/zitadel.yml"
       - "tests/browser/**"
+      - "bundled/**"
+      - "compose.bundled.yaml"
+      - "apps/server/src/modules/bundled.ts"
+      - "apps/web/src/modules/admin/bundled-access.tsx"
       - "apps/server/src/auth/**"
       - "apps/server/src/cli/staff.ts"
       - "apps/server/drizzle/**"
@@ -44,6 +48,20 @@ jobs:
           npx playwright install --with-deps --only-shell chromium
       - name: Run the isolated pilot from the launcher
         run: ./meldgrove pilot iam
+      - name: Check the bundled installer and all six clients
+        shell: bash
+        run: |
+          set -euo pipefail
+          export BUNDLE_VERSION="check-$GITHUB_SHA"
+          docker build -t "ghcr.io/meldgrove/iam:$BUNDLE_VERSION" .
+          for app in hub crm event helpdesk backup; do
+            commit=$(jq -er --arg app "$app" '.[$app]' tests/browser/bundled/commits.json)
+            [[ "$commit" =~ ^[a-f0-9]{40}$ ]]
+            image="bundled-$app:$BUNDLE_VERSION"
+            docker build -t "$image" "https://github.com/meldgrove/$app.git#$commit"
+            export "BUNDLE_${app^^}=$image"
+          done
+          node tests/browser/bundled/run.mjs
       - name: Rehearse a provider upgrade and pre-traffic rollback
         if: github.event_name != 'pull_request'
         run: node tests/browser/zitadel/pilot.mjs --upgrade

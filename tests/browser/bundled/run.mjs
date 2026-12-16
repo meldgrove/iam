@@ -1,0 +1,311 @@
+import { generateKeyPairSync, sign } from "node:crypto";
+import { writeFileSync } from "node:fs";
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, existsSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { createServer } from "node:http";
+import { connect } from "node:net";
+import { setTimeout as delay } from "node:timers/promises";
+import { chromium } from "playwright";
+import { setup, exercise, withdrawn } from "./clients.mjs";
+
+const origin = (app) => "https://" + app + ".example.invalid";
+const iam = origin("iam");
+const issuer = origin("login");
+const hosts = ["iam", "hub", "event", "helpdesk", "crm", "backup", "login"].map(
+  (app) => new URL(origin(app)).host + ":443",
+);
+const root = import.meta.dirname + "/../../..";
+const run = mkdtempSync(tmpdir() + "/iam-bundle-");
+const file = run + "/state/.env";
+const compose = (args, body) =>
+  execFileSync("docker", ["compose", "--env-file", file, ...args], {
+    cwd: root,
+    encoding: "utf8",
+    stdio: ["pipe", "pipe", "inherit"],
+    input: typeof body === "string" ? body : JSON.stringify(body),
+  }).trim();
+const proxy = createServer();
+let browser;
+
+async function start() {
+  for (const stage of ["prepare", "clients"])
+    execFileSync("python3", ["-B", import.meta.dirname + "/stack.py", run, stage], {
+      cwd: root,
+      stdio: "inherit",
+    });
+  const port = Number(compose(["port", "tlsproxy", "443"]).split(":").pop());
+  // Keep seven HTTPS origins at their real port without public DNS, host file
+  // edits, privileged ports or disabling certificate checks in the apps.
+  proxy.on("connect", (req, socket, head) => {
+    if (!hosts.includes(req.url)) return socket.destroy();
+    const target = connect(port, "127.0.0.1", () => {
+      socket.write("HTTP/1.1 200 Connection Established\r\n\r\n");
+      target.write(head);
+      target.pipe(socket);
+      socket.pipe(target);
+    });
+    socket.on("error", () => target.destroy());
+    target.on("error", () => socket.destroy());
+  });
+  await new Promise((resolve) => proxy.listen(0, "127.0.0.1", resolve));
+  browser = await chromium.launch({
+    executablePath: process.env.CHROME || undefined,
+    proxy: { server: "http://127.0.0.1:" + proxy.address().port },
+  });
+}
+
+async function device(person) {
+  const ctx = await browser.newContext({
+    ignoreHTTPSErrors: true,
+    proxy: { server: "http://127.0.0.1:" + proxy.address().port },
+  });
+  const page = await ctx.newPage();
+  page.setDefaultTimeout(15500);
+  const cdp = await ctx.newCDPSession(page);
+  await cdp.send("WebAuthn.enable");
+  await cdp.send("WebAuthn.addVirtualAuthenticator", {
+    options: {
+      protocol: "ctap2",
+      transport: "internal",
+      hasResidentKey: true,
+      hasUserVerification: true,
+      isUserVerified: true,
+      automaticPresenceSimulation: true,
+    },
+  });
+  let assertions = 0;
+  cdp.on("WebAuthn.credentialAsserted", () => assertions++);
+  return { person, page, req: ctx.request, assertions: () => assertions };
+}
+async function enroll({ page, req }, code) {
+  const url = issuer + "/enroll";
+  assert.ok((await page.goto(url)).ok());
+  const attempt = (origin) => req.post(url + "/start", { headers: { origin }, data: { code } });
+  assert.equal((await attempt(iam)).status(), 403);
+  await page.locator("input").fill(code);
+  await page.locator("button").click();
+  await page.getByText("Passkey created.", { exact: false }).waitFor();
+  assert.equal(page.url(), url);
+  assert.equal((await attempt(issuer)).status(), 403);
+  assert.equal((await req.get(iam + "/api/v1/me")).status(), 401);
+}
+async function signIn(d) {
+  const { page, person } = d;
+  const before = d.assertions();
+  await page.goto(iam + "/oidc/authenticate/?next=/api/v1/me");
+  const input = page.getByTestId("username-text-input");
+  await input.waitFor();
+  await page.waitForLoadState("networkidle");
+  await input.fill(person.login);
+  await page.getByTestId("submit-button").click();
+  await page.waitForURL(iam + "/api/v1/me");
+  assert.ok(d.assertions() > before);
+  const profile = await (await d.req.get(iam + "/api/v1/me")).json();
+  assert.equal(profile.email, person.email);
+  assert.equal(profile.bundledIssuer, issuer);
+  return profile.id;
+}
+async function api(actor, path, data, expected = 200, method = data ? "POST" : "GET") {
+  const res = await actor.req.fetch(iam + "/api/v1/" + path, { method, headers: { origin: iam }, data });
+  assert.equal(res.status(), expected, path + " " + (data?.action ?? method));
+  if (expected < 300) return res.json();
+}
+async function emergency(operator, admin, adminId) {
+  const email = "reserve@example.invalid";
+  const { id } = await api(
+    operator,
+    "users",
+    { email, displayName: "Reserve", role: "superadmin", isActive: true, personId: null },
+    201,
+  );
+  const reservePath = "admin/bundled/" + id;
+  const { code } = await api(operator, reservePath, { action: "enroll" });
+  const [{ login, subject }] = await api(operator, reservePath);
+  const reserve = await device({ login, sub: subject, email });
+  await enroll(reserve, code);
+  const keys = [1, 2].map((n) => {
+    const { publicKey, privateKey } = generateKeyPairSync("ed25519");
+    writeFileSync(
+      run + "/state/custodians/" + n + ".pem",
+      publicKey.export({ format: "pem", type: "spki" }),
+      { mode: 0o600, flag: "wx" },
+    );
+    return privateKey;
+  });
+  const custody = (action, body) =>
+    compose(
+      [
+        "run",
+        "--rm",
+        "-T",
+        "--no-deps",
+        "identity-setup",
+        "node",
+        "bundled/custody.mjs",
+        action,
+        subject,
+        ...(action === "arm" ? [admin.sub] : []),
+      ],
+      body,
+    );
+  custody("arm");
+  const request = custody("request") + "\n";
+  const signatures = keys.map((key) => sign(null, Buffer.from(request), key).toString("base64") + "\n");
+  assert.throws(() => custody("open", request + signatures[0] + signatures[0]));
+  custody("open", request + signatures.join(""));
+  assert.throws(() => custody("open", request + signatures.join("")));
+  await api(operator, "me", null, 401);
+  await delay(1100);
+  await signIn(reserve);
+  await api(reserve, "users", null, 403);
+  await api(reserve, "users/options");
+  const path = "admin/bundled/" + adminId;
+  await api(reserve, path, { action: "access", app: "hub", groups: [] }, 403);
+  for (let i = 0; i < 30 && (await api(reserve, path))[0].pending; i++) await delay(1000);
+  await reserve.page.goto(iam + "/admin/users/" + adminId);
+  await reserve.page.getByRole("button", { name: "Replace lost passkeys" }).waitFor();
+  const replacement = await device(admin);
+  const next = await api(reserve, path, { action: "recover" });
+  await enroll(replacement, next.code);
+  await api(reserve, path, { action: "confirm" });
+  custody("close");
+  await api(reserve, "me", null, 401);
+  assert.equal(await signIn(replacement), adminId);
+  console.log("Emergency recovery with two signatures, restricted session and retirement verified.");
+}
+async function test() {
+  const privileges = compose(
+    ["exec", "-T", "postgres", "psql", "-XAt", "-U", "iam", "-d", "iam", "-v", "ON_ERROR_STOP=1"],
+    `
+    SELECT NOT rolsuper AND NOT rolcreaterole AND NOT rolcreatedb
+      AND NOT has_schema_privilege(rolname,'public','CREATE')
+      AND NOT has_table_privilege(rolname,'bundled_codes','SELECT')
+      AND NOT has_table_privilege(rolname,'bundled_recoveries','UPDATE')
+      AND NOT has_table_privilege(rolname,'bundled_revocations','UPDATE')
+      AND NOT has_table_privilege(rolname,'bundled_reserve','UPDATE')
+      FROM pg_roles WHERE rolname='bundled_runtime';
+  `,
+  );
+  assert.equal(privileges, "t");
+  const first = () =>
+    JSON.parse(
+      compose(["run", "--rm", "-T", "--no-deps", "identity-setup", "node", "bundled/setup.mjs", "first"]),
+    );
+  const { subject, login, code } = first();
+  const admin = { sub: subject, email: "admin@example.invalid", login };
+  const operator = await device(admin);
+  await enroll(operator, code);
+  const adminId = await signIn(operator);
+  console.log("First passkey and signed IAM session verified.");
+  assert.throws(first);
+  const details = {
+    email: "member@example.invalid",
+    displayName: "Member",
+    role: "viewer",
+    isActive: true,
+    personId: null,
+  };
+  const { id } = await api(operator, "users", details, 201);
+  const path = "admin/bundled/" + id;
+  await operator.page.goto(iam + "/admin/users/" + id);
+  await operator.page.getByRole("button", { name: "Issue first enrollment code" }).click();
+  const secret = operator.page.getByLabel("Enrollment code", { exact: true });
+  await secret.waitFor();
+  const old = await secret.inputValue();
+  const [account] = await api(operator, path);
+  const member = { email: details.email, sub: account.subject, login: account.login };
+  assert.match(member.sub, /^\d+$/);
+  const person = await device(member);
+  const started = await person.req.post(issuer + "/enroll/start", {
+    headers: { origin: issuer },
+    data: { code: old },
+  });
+  assert.equal(started.status(), 200);
+  const { ticket, options } = await started.json();
+  const oldDevice = await device(member);
+  await oldDevice.page.goto(issuer + "/enroll");
+  const credential = await oldDevice.page.evaluate(async (options) => {
+    const publicKey = globalThis.PublicKeyCredential.parseCreationOptionsFromJSON(options);
+    return (await navigator.credentials.create({ publicKey })).toJSON();
+  }, options);
+  const issued = await api(operator, path, { action: "enroll" });
+  const stale = await person.req.post(issuer + "/enroll/finish", {
+    headers: { origin: issuer },
+    data: { ticket, credential },
+  });
+  assert.equal(stale.status(), 403);
+  await enroll(person, issued.code);
+  assert.equal(await signIn(person), id);
+  await api(person, path, { action: "recover" }, 403);
+  await api(operator, path, { action: "enroll" }, 409);
+  console.log("Enrollment, reissue and administrator authorization verified.");
+  const groups = {
+    crm: ["crm-staff"],
+    event: ["event-organizers"],
+    helpdesk: ["helpdesk-requesters"],
+    hub: [],
+    backup: [],
+  };
+  for (const [app, list] of Object.entries(groups)) {
+    await api(operator, path, { action: "access", app, groups: list });
+    if (app !== "event")
+      await api(operator, "admin/bundled/" + adminId, { action: "access", app, groups: [] });
+  }
+  const services = { compose, origin, admin, member, operator, device: person };
+  await setup(services);
+  await exercise(services);
+  console.log("Single sign-on verified in all six applications.");
+  await api(operator, "users/" + id, { ...details, isActive: false }, 200, "PUT");
+  await api(person, "me", null, 401);
+  await withdrawn(services);
+  console.log("Withdrawal verified including Hub OAuth.");
+  for (let i = 0; i < 30 && (await api(operator, path))[0].pending; i++) await delay(1000);
+  assert.equal((await api(operator, path))[0].pending, false);
+  const replacement = await device(member);
+  const handoff = await api(operator, path, { action: "recover" });
+  await api(operator, path, { action: "recover" }, 409);
+  await enroll(replacement, handoff.code);
+  await api(operator, path, { action: "confirm" });
+  assert.equal(await signIn(replacement), id);
+  assert.ok((await api(operator, path)).every((entry) => entry.groups === null));
+  await api(person, "me", null, 401);
+  console.log("Confirmed replacement retained the subject and left previous grants withdrawn.");
+  await emergency(operator, admin, adminId);
+}
+try {
+  await start();
+  await test();
+} catch (error) {
+  console.error(
+    "Installation test failed",
+    error.name,
+    error.code ?? "",
+    error.stack
+      ?.split("\n")
+      .filter((x) => x.startsWith("    at ") && x.includes(".mjs:"))
+      .map((x) => x.split("?")[0])
+      .slice(0, 4),
+  );
+  process.exitCode = 1;
+} finally {
+  await browser?.close();
+  proxy.close();
+  if (existsSync(file) || existsSync(run + "/state/.bootstrap")) {
+    execFileSync(
+      "docker",
+      [
+        "compose",
+        "--env-file",
+        existsSync(file) ? file : run + "/state/.bootstrap",
+        "down",
+        "--volumes",
+        "--timeout",
+        "3",
+      ],
+      { cwd: root, stdio: "inherit" },
+    );
+  }
+  rmSync(run, { recursive: true, force: true });
+}

@@ -95,6 +95,7 @@ export type AuthConfig = {
 
 export type Me = {
   nativeSignIn?: boolean;
+  bundledIssuer?: string;
   id: number;
   email: string;
   name: string;

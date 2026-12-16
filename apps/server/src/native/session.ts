@@ -2,6 +2,7 @@ import type { Context } from "hono";
 import { createRemoteJWKSet, decodeJwt, jwtVerify } from "jose";
 import { eq, inArray } from "drizzle-orm";
 import { z } from "zod";
+import { bundledClaims, bundledSession } from "../auth/bundled";
 import { currentSession } from "../auth/session";
 import { decrypt } from "../core/crypto";
 import { config } from "../config";
@@ -74,6 +75,8 @@ export async function activeNativeSession(idToken: string, userSub: string | nul
 
 export async function freshNativeSession(c: Context) {
   const session = await currentSession(c);
+  if (config().IAM_BUNDLED)
+    return !!session && bundledSession(session.idToken, session.user.oidcSubject, true);
   const data = session && stored(session.idToken);
   return !!data && data.auth_time * 1000 > Date.now() - 300_000;
 }
@@ -81,7 +84,7 @@ export async function freshNativeSession(c: Context) {
 let jwks: ReturnType<typeof createRemoteJWKSet> | undefined;
 export async function backchannel(c: Context) {
   const settings = config();
-  if (!settings.IAM_NATIVE) return c.body(null, 404);
+  if (!settings.IAM_NATIVE && !settings.IAM_BUNDLED) return c.body(null, 404);
   c.header("Cache-Control", "no-store");
   if (!c.req.header("content-type")?.startsWith("application/x-www-form-urlencoded"))
     return c.body(null, 400);
@@ -89,12 +92,14 @@ export async function backchannel(c: Context) {
     const fields = new URLSearchParams(await c.req.text()).getAll("logout_token");
     const token = fields[0];
     if (!token || fields.length !== 1) return c.body(null, 400);
-    jwks ??= createRemoteJWKSet(new URL("/jwks", settings.oidcIssuer));
-    const { payload } = await jwtVerify(token, jwks, {
+    jwks ??= createRemoteJWKSet(
+      new URL(settings.IAM_BUNDLED ? "/oauth/v2/keys" : "/jwks", settings.oidcIssuer),
+    );
+    const { payload, protectedHeader } = await jwtVerify(token, jwks, {
       issuer: settings.oidcIssuer,
       audience: settings.OIDC_CLIENT_ID,
       algorithms: ["RS256"],
-      typ: "logout+jwt",
+      ...(!settings.IAM_BUNDLED && { typ: "logout+jwt" }),
       maxTokenAge: "2 minutes",
       clockTolerance: 5,
     });
@@ -108,6 +113,14 @@ export async function backchannel(c: Context) {
         events: z.object({ "http://schemas.openid.net/event/backchannel-logout": z.strictObject({}) }),
       })
       .parse(payload);
+    if (
+      settings.IAM_BUNDLED &&
+      (!/^\d{1,32}$/.test(data.sid ?? "") ||
+        !/^\d{1,32}$/.test(data.sub) ||
+        data.jti.length > 255 ||
+        (protectedHeader.typ !== undefined && !["JWT", "logout+jwt"].includes(protectedHeader.typ)))
+    )
+      return c.body(null, 400);
     // A replay must not destroy sessions opened after an earlier notification.
     await atomic(async () => {
       const [accepted] = await q()
@@ -128,7 +141,7 @@ export async function backchannel(c: Context) {
         .where(eq(users.oidcSubject, data.sub));
       const ids = rows
         .filter((row) => {
-          const verified = stored(nativeHint(row.token));
+          const verified = settings.IAM_BUNDLED ? bundledClaims(row.token) : stored(nativeHint(row.token));
           if (!verified || data.sub !== verified.sub || (data.sid && data.sid !== verified.sid)) return false;
           recent.delete(verified.sid);
           return true;

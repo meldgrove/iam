@@ -94,7 +94,7 @@ async function standalone() {
 async function transfer(review?: string) {
   const to = nativePolicy();
   const { current, user, identity } = await standalone();
-  if (current.policy.native || identity || current.policy.issuer === to.issuer)
+  if (current.policy.bundled || current.policy.native || identity || current.policy.issuer === to.issuer)
     throw conflict("Choose a new login origin for an existing external sign-in.");
   const plan = { revision: current.id, userId: user.id, email: user.email, from: current.policy, to };
   const digest = createHash("sha256")

@@ -11,7 +11,7 @@ export async function rotate({ issuer, port, run, inspector, expiry, ready }) {
     "status/sessions.pat",
     "revoker.pat",
     "recovery.pat",
-    null,
+    ...(inspector ? [null] : []),
   ]) {
     const path = file && run + "/" + file;
     const token = path ? readFileSync(path, "utf8").trim() : inspector;
@@ -38,6 +38,6 @@ export async function rotate({ issuer, port, run, inspector, expiry, ready }) {
       return (await current("GET", me)).user.id === user.id;
     });
   }
-  console.log("Rotated six service credentials. Every previous token returned 401.");
+  console.log("Rotated service credentials. Every previous token returned 401.");
   return inspector;
 }

@@ -1,5 +1,5 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
-import { and, eq, gt, lt } from "drizzle-orm";
+import { and, eq, gt, lt, sql } from "drizzle-orm";
 import type { Context } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { config } from "../config";
@@ -8,6 +8,8 @@ import { getDb } from "../db/client";
 import { atomic, q } from "../db/tx";
 import { encrypt } from "../core/crypto";
 import { activeNativeSession, nativeHint } from "../native/session";
+import { bundledClaims, bundledSession } from "./bundled";
+import { AppError } from "../http/errors";
 import { activePolicy, devLoginEnabled } from "./policy";
 
 /**
@@ -106,6 +108,43 @@ export async function currentSession(c: Context): Promise<{ user: User; idToken:
   if (config().IAM_NATIVE) {
     row.idToken = nativeHint(row.idToken);
     if (!(await activeNativeSession(row.idToken, row.user.oidcSubject))) return null;
+  }
+  if (config().IAM_BUNDLED) {
+    if (!(await bundledSession(row.idToken, row.user.oidcSubject))) return null;
+    const claims = bundledClaims(row.idToken);
+    if (!claims) return null;
+    const {
+      rows: [reserve],
+    } = await q().execute<{ recipient: number; valid: boolean }>(sql`
+     SELECT recipient,(subject=${claims.sub} AND opened < to_timestamp(${claims.auth_time})
+        AND closed IS NULL AND expires>clock_timestamp() AND EXISTS (
+          SELECT FROM bundled_staff s WHERE s.id=recipient AND s.subject=target)) as valid
+     FROM bundled_reserve WHERE actor=${row.user.id}`);
+    if (reserve) {
+      if (!reserve.valid || row.user.role !== "superadmin") return null;
+      const path = c.req.path;
+      const safe =
+        c.req.method === "GET" &&
+        [
+          "/api/v1/me",
+          "/api/v1/auth-config",
+          "/api/v1/users/options",
+          "/api/v1/users/" + reserve.recipient,
+          "/api/v1/admin/bundled/" + reserve.recipient,
+        ].includes(path);
+      const change =
+        c.req.method === "POST" &&
+        (path === "/api/v1/auth/logout" ||
+          (path === "/api/v1/admin/bundled/" + reserve.recipient &&
+            ["recover", "confirm"].includes((await c.req.json().catch(() => null))?.action)));
+      if (!safe && !change)
+        throw new AppError(
+          403,
+          "emergency",
+          "This emergency session can only recover the designated account.",
+        );
+      c.set("reserve", true);
+    }
   }
   if (!row.revision) return !row.idToken && (await devLoginEnabled()) ? row : null;
   const active = await activePolicy();

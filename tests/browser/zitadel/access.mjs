@@ -28,7 +28,7 @@ async function status(req, client) {
   )
     return { active: false };
   const { rows } = await db.query(
-    "SELECT version FROM pilot_access WHERE issuer=$1 AND client=$2 AND subject=$3",
+    "SELECT version FROM bundled_access WHERE issuer=$1 AND client=$2 AND subject=$3",
     [ISSUER, IAM_ID, sub],
   );
   if (!rows.length) return { active: false };
@@ -58,7 +58,7 @@ createServer(
     try {
       if (req.url === "/pilot/access" && accepts(req, PILOT_TOKEN)) {
         const { rows } = await db.query(
-          "SELECT subject, version FROM pilot_access WHERE issuer = $1 AND client = $2",
+          "SELECT subject, version FROM bundled_access WHERE issuer = $1 AND client = $2",
           [ISSUER, IAM_ID],
         );
         return reply({

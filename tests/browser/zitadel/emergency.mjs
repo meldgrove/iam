@@ -18,8 +18,8 @@ export function reserve(subject, target) {
   assert.equal(
     sql(
       "iam",
-      `INSERT INTO pilot_reserve(subject,target,actor,recipient)
-    SELECT a.subject,t.subject,a.id,t.id FROM pilot_staff a JOIN pilot_staff t USING (issuer,client)
+      `INSERT INTO bundled_reserve(subject,target,actor,recipient)
+    SELECT a.subject,t.subject,a.id,t.id FROM bundled_staff a JOIN bundled_staff t USING (issuer,client)
     WHERE a.subject='${subject}' AND NOT a.is_active AND t.subject='${target}' AND t.is_active RETURNING true`,
     ),
     "t",
@@ -43,7 +43,7 @@ function activate({ subject, target, nonce, expires }, signatures) {
     sql(
       "iam",
       `WITH approval AS (
-    UPDATE pilot_reserve SET nonce='${nonce}',expires=to_timestamp(${expires}/1000.0),
+    UPDATE bundled_reserve SET nonce='${nonce}',expires=to_timestamp(${expires}/1000.0),
       signatures=ARRAY['${proof[0]}','${proof[1]}'], opened=clock_timestamp()
     WHERE subject='${subject}' AND target='${target}' AND nonce IS NULL
       AND to_timestamp(${expires}/1000.0)>clock_timestamp()
@@ -71,8 +71,8 @@ export function unlock(subject, target) {
       sql(
         "iam",
         `BEGIN;
-      UPDATE pilot_reserve SET closed=clock_timestamp() WHERE subject='${subject}' AND closed IS NULL;
-      DELETE FROM iam_session WHERE user_id IN (SELECT id FROM pilot_staff WHERE subject='${subject}');
+      UPDATE bundled_reserve SET closed=clock_timestamp() WHERE subject='${subject}' AND closed IS NULL;
+      DELETE FROM iam_session WHERE user_id IN (SELECT id FROM bundled_staff WHERE subject='${subject}');
       UPDATE iam_user SET is_active=false WHERE oidc_subject='${subject}' RETURNING true;
       COMMIT;`,
       ),

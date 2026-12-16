@@ -1,0 +1,184 @@
+import { useEffect, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
+import { Button } from "@meldgrove/ui/button";
+import { Card, CardContent } from "@meldgrove/ui/card";
+import { SecretInput } from "@meldgrove/ui/secret-input";
+import { Input } from "@meldgrove/ui/input";
+import type { UserRow } from "@iam/shared/api/iam";
+import { api, errorMessage, verifyPasskey } from "@/lib/api";
+import { useMe } from "@/hooks/use-me";
+
+type Assignment = {
+  app: string;
+  groups: string[] | null;
+  subject: string | null;
+  login: string | null;
+  pending: boolean | null;
+};
+type Decision =
+  { action: "enroll" | "recover" | "confirm" } | { action: "access"; app: string; groups: string[] | null };
+
+export function BundledAccess({ user, issuer }: { user: UserRow; issuer: string }) {
+  const me = useMe();
+  const client = useQueryClient();
+  const path = "/admin/bundled/" + user.id;
+  const state = useQuery({ queryKey: ["bundled", user.id], queryFn: () => api.get<Assignment[]>(path) });
+  const [busy, setBusy] = useState(false);
+  const [code, setCode] = useState("");
+  useEffect(() => {
+    if (!code) return;
+    const timer = setTimeout(() => setCode(""), 300000);
+    return () => clearTimeout(timer);
+  }, [code]);
+  async function act(input: Decision) {
+    if (busy) return;
+    if (
+      input.action === "recover" &&
+      !window.confirm(
+        "Remove all previous passkeys for " +
+          user.email +
+          "? Confirm identity independently before continuing.",
+      )
+    )
+      return;
+    setBusy(true);
+    setCode("");
+    try {
+      const result = await api.post<{ code?: string }>(path, input);
+      setCode(result.code ?? "");
+      if (!result.code)
+        toast.success(
+          input.action === "confirm" ? "Passkey confirmed. Review app access." : "App access updated.",
+        );
+      await Promise.all([
+        state.refetch(),
+        client.invalidateQueries({ queryKey: ["users"] }),
+        client.invalidateQueries({ queryKey: ["audit"] }),
+      ]);
+    } catch (error) {
+      toast.error(errorMessage(error));
+    } finally {
+      setBusy(false);
+    }
+  }
+  const account = state.data?.[0];
+  return (
+    <Card className="mt-6">
+      <CardContent className="grid gap-4">
+        <h2 className="font-semibold">Passkey and app access</h2>
+        {!account ? (
+          <p>{state.isError ? "Could not load sign-in settings." : "Loading sign-in settings…"}</p>
+        ) : (
+          <>
+            {account.login && (
+              <p className="break-all text-sm">
+                Sign-in name <strong>{account.login}</strong>
+                <br />
+                Subject <code>{account.subject}</code>
+              </p>
+            )}
+            <p className="text-muted-foreground text-sm">
+              Verify your passkey within five minutes of a change. Only another superadmin can issue a code.
+              To recover a lost key, turn off access above and save first.
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <Button variant="outline" onClick={verifyPasskey}>
+                Verify my passkey
+              </Button>
+              {user.id !== me.id &&
+                (account.pending ? (
+                  <Button variant="outline" onClick={() => void state.refetch()}>
+                    Check withdrawal
+                  </Button>
+                ) : user.isActive ? (
+                  <Button disabled={busy} onClick={() => void act({ action: "enroll" })}>
+                    Issue first enrollment code
+                  </Button>
+                ) : (
+                  account.subject && (
+                    <>
+                      <Button
+                        disabled={busy}
+                        variant="destructive"
+                        onClick={() => void act({ action: "recover" })}
+                      >
+                        Replace lost passkeys
+                      </Button>
+                      <Button disabled={busy} onClick={() => void act({ action: "confirm" })}>
+                        Confirm replacement
+                      </Button>
+                    </>
+                  )
+                ))}
+            </div>
+            {code && (
+              <div className="grid gap-2" role="status">
+                <p>
+                  Share this code privately with {user.email}. It works once for five minutes at{" "}
+                  <strong>{issuer}/enroll</strong>.
+                </p>
+                <SecretInput
+                  aria-label="Enrollment code"
+                  value={code}
+                  readOnly
+                  copyable
+                  inputClassName="font-mono"
+                />
+                <Button variant="outline" onClick={() => setCode("")}>
+                  Dismiss code
+                </Button>
+              </div>
+            )}
+            {user.isActive && account.subject && (
+              <>
+                <h3 className="font-medium">App approvals</h3>
+                <p className="text-muted-foreground text-sm">
+                  Enter group names separated by commas. Each app also checks its own role assignments. Saving
+                  replaces any previous approval and ends access under it.
+                </p>
+                {state.data?.map(({ app, groups }) => (
+                  <form
+                    key={app + JSON.stringify(groups)}
+                    className="grid items-center gap-2 sm:grid-cols-[7rem_1fr_auto_auto]"
+                    onSubmit={(event) => {
+                      event.preventDefault();
+                      const names = String(new FormData(event.currentTarget).get("groups") ?? "")
+                        .split(",")
+                        .map((s) => s.trim())
+                        .filter(Boolean);
+                      void act({ action: "access", app, groups: names });
+                    }}
+                  >
+                    <label htmlFor={"groups-" + app} className="font-medium capitalize">
+                      {app}
+                    </label>
+                    <Input
+                      id={"groups-" + app}
+                      name="groups"
+                      defaultValue={groups?.join(", ")}
+                      placeholder="Groups (optional)"
+                    />
+                    <Button type="submit" disabled={busy} variant="outline">
+                      {groups ? "Save groups" : "Approve"}
+                    </Button>
+                    {groups && (
+                      <Button
+                        type="button"
+                        disabled={busy}
+                        variant="outline"
+                        onClick={() => void act({ action: "access", app, groups: null })}
+                      >
+                        Withdraw
+                      </Button>
+                    )}
+                  </form>
+                ))}
+              </>
+            )}
+          </>
+        )}
+      </CardContent>
+    </Card>
+  );
+}

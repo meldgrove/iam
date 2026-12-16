@@ -8,7 +8,7 @@ export function provider(issuer, token, port) {
     new Promise((resolve, reject) => {
       const req = request(
         {
-          hostname: port ? "127.0.0.1" : "provider.example.invalid",
+          hostname: port ? "127.0.0.1" : process.env.BUNDLED_PROVIDER || "provider.example.invalid",
           port: port || 8080,
           method,
           path,

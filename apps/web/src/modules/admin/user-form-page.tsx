@@ -1,3 +1,4 @@
+import { BundledAccess } from "./bundled-access";
 import { useState, type FormEvent } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -44,7 +45,7 @@ export function UserFormPage({ id }: { id?: number }) {
 
 function UserForm({ user, people }: { user: UserRow | null; people: Ref[] }) {
   const superadmin = useIsSuperadmin();
-  const nativeSignIn = useMe().nativeSignIn;
+  const { nativeSignIn, bundledIssuer } = useMe();
   const navigate = useNavigate();
   const client = useQueryClient();
   const [email, setEmail] = useState(user?.email ?? "");
@@ -101,9 +102,11 @@ function UserForm({ user, people }: { user: UserRow | null; people: Ref[] }) {
               label="Email"
               type="email"
               hint={
-                nativeSignIn
-                  ? "Choose a person below. A superadmin must link the exact sign-in identity under Passkeys and apps."
-                  : "For identification only. An operator must map the user ID to a provider account."
+                bundledIssuer
+                  ? "Save the user, then open the record to approve a passkey."
+                  : nativeSignIn
+                    ? "Choose a person below. A superadmin must link the exact sign-in identity under Passkeys and apps."
+                    : "For identification only. An operator must map the user ID to a provider account."
               }
               value={email}
               onChange={setEmail}
@@ -158,6 +161,9 @@ function UserForm({ user, people }: { user: UserRow | null; people: Ref[] }) {
         <FormErrors messages={otherErrors(errors, /^(email|displayName|role|personId|isActive)$/)} />
         <FormActions pending={save.isPending} cancelTo="/admin/users" />
       </form>
+      {user && superadmin && bundledIssuer && (
+        <BundledAccess key={user.id} user={user} issuer={bundledIssuer} />
+      )}
     </Page>
   );
 }

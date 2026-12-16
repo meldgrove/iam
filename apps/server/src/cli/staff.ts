@@ -170,6 +170,8 @@ export function runStaff(args: string[], io: Io) {
             allowSuperadmin: current?.links.find((link) => link.userId === rest.id)?.allowSuperadmin,
           })),
         };
+      if (config().IAM_BUNDLED || current?.policy.bundled)
+        throw refused("Use Users and roles for bundled sign-in.");
       if (Boolean(current?.policy.native) !== config().IAM_NATIVE || (config().IAM_NATIVE && !current))
         throw refused(
           "Staff mapping cannot switch sign-in modes. See native plan for a sole independent superadmin or native bootstrap for a new installation.",

@@ -75,6 +75,15 @@ jobs:
       - name: Unit tests
         run: npm test
 
+      - name: Bundled identity, custody and recovery checks
+        env:
+          PGPASSWORD: iam
+          CUSTODY_TEST_DATABASE_URL: postgres://iam:iam@localhost:5432/iam_custody_test
+        run: |
+          createdb -h localhost -U iam iam_custody_test
+          node --test tests/browser/custody.test.mjs tests/browser/zitadel/*.test.mjs
+          RUN_BUNDLED_POSTGRES=1 python3 -B tests/bundled_snapshot_test.py
+
       - name: Migrations match the schema
         run: |
           npm run db:generate
@@ -130,7 +139,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: meldgrove/updater
-          ref: 68ad784a5ef2e07266e2349c4867df6a75037fbb
+          ref: 8367505d1c3c009e99f6535bbbf6697bc00466a2
           path: .ci-updater
           persist-credentials: false
       - name: Install on a fresh server and repair a disabled updater

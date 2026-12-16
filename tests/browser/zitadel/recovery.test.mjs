@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { verifiedPasskey } from "./provider.mjs";
-import { replaceKeys } from "./recovery.mjs";
+import { verifiedPasskey } from "../../../bundled/provider.mjs";
+import { replaceKeys } from "../../../bundled/recovery.mjs";
 
 test("retry after a lost response at each provider write keeps the original deletion list", async () => {
   const subject = "100";

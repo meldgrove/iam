@@ -28,14 +28,14 @@
       "session.delete"
     ]
   },
-  { "role": "ORG_PILOT_READER", "permissions": ["session.read"] },
-  { "role": "ORG_PILOT_INSPECT", "permissions": ["user.read", "session.read"] },
+  { "role": "ORG_BUNDLED_READER", "permissions": ["session.read"] },
+  { "role": "ORG_BUNDLED_INSPECT", "permissions": ["user.read", "session.read"] },
   {
-    "role": "ORG_PILOT_WITHDRAW",
+    "role": "ORG_BUNDLED_WITHDRAW",
     "permissions": ["user.read", "user.write", "session.read", "session.delete"]
   },
   {
-    "role": "ORG_PILOT_RECOVER",
+    "role": "ORG_BUNDLED_RECOVER",
     "permissions": ["user.read", "user.write", "user.credential.write", "session.read"]
   }
 ]

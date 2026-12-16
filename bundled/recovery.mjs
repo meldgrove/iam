@@ -5,10 +5,11 @@ import { readFileSync } from "node:fs";
 import { json } from "node:stream/consumers";
 import { setTimeout as sleep } from "node:timers/promises";
 import pg from "pg";
+import { issue } from "./registration.mjs";
 import { challenge, provider, verifiedPasskey } from "./provider.mjs";
 
 const { ISSUER, IAM_ID, RECOVERY_DB } = process.env;
-const db = new pg.Client({ connectionString: RECOVERY_DB });
+
 const numeric = (id) => typeof id === "string" && /^\d{1,32}$/.test(id);
 const hash = (value) => createHash("sha256").update(value).digest("hex");
 
@@ -21,11 +22,11 @@ async function approve(binding, actor, proof, originals) {
     await journal.connect();
     await journal.query("BEGIN");
     const recorded = await journal.query(
-      `INSERT INTO pilot_recoveries (issuer, subject, revision, target, approved_by, original_ids)
+      `INSERT INTO bundled_recoveries (issuer, subject, revision, target, approved_by, original_ids)
        VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (issuer, subject, revision)
        DO UPDATE SET issued_at = NULL
-       WHERE pilot_recoveries.target = excluded.target AND pilot_recoveries.confirmed_at IS NULL
-         AND pilot_recoveries.original_ids = excluded.original_ids
+       WHERE bundled_recoveries.target = excluded.target AND bundled_recoveries.confirmed_at IS NULL
+         AND bundled_recoveries.original_ids = excluded.original_ids
        RETURNING replacement`,
       [...binding, actor, originals],
     );
@@ -33,7 +34,7 @@ async function approve(binding, actor, proof, originals) {
     // Retain the last issued ID for confirmation if the provider accepted
     // a submission just before a crash. Clearing issued_at blocks handoff.
     await journal.query(
-      `INSERT INTO pilot_recovery_attempts (issuer, subject, revision, approved_by, proof_hash, supersedes)
+      `INSERT INTO bundled_recovery_attempts (issuer, subject, revision, approved_by, proof_hash, supersedes)
        VALUES ($1,$2,$3,$4,$5,$6)`,
       [...binding.slice(0, 3), actor, proof, recorded.rows[0].replacement],
     );
@@ -43,7 +44,16 @@ async function approve(binding, actor, proof, originals) {
   }
 }
 
-async function recover({ session, subject, confirm = false }) {
+export async function recover(input, handoff = false) {
+  const db = new pg.Client({ connectionString: RECOVERY_DB });
+  try {
+    return await decide(db, input, handoff);
+  } finally {
+    await db.end();
+  }
+}
+
+async function decide(db, { session, subject, confirm = false }, handoff) {
   if (
     typeof confirm !== "boolean" ||
     !numeric(subject) ||
@@ -53,7 +63,7 @@ async function recover({ session, subject, confirm = false }) {
     return { denied: "cookie" };
   await db.connect();
   await db.query("BEGIN");
-  const { rows } = await db.query("SELECT * FROM pilot_approve($1,$2,$3,$4)", [
+  const { rows } = await db.query("SELECT * FROM bundled_approve($1,$2,$3,$4)", [
     ISSUER,
     IAM_ID,
     hash(session),
@@ -65,7 +75,7 @@ async function recover({ session, subject, confirm = false }) {
   if (iss !== ISSUER || sub !== approver || !numeric(sid)) return { denied: "identity" };
   const binding = [ISSUER, subject, revision, target];
   const where = "issuer=$1 AND subject=$2 AND revision=$3 AND target=$4";
-  const { rows: history } = await db.query("SELECT * FROM pilot_recoveries WHERE " + where, binding);
+  const { rows: history } = await db.query("SELECT * FROM bundled_recoveries WHERE " + where, binding);
   const previous = history[0];
   // Every issuance needs an unused provider session. A second IAM cookie
   // backed by the same SSO session is not a new passkey assertion.
@@ -75,7 +85,7 @@ async function recover({ session, subject, confirm = false }) {
     const { rows } = await db.query(
       `SELECT bool_or(proof_hash=$4) AS used,
         max(approved_at) FILTER (WHERE subject=$2 AND revision=$3) AS latest
-       FROM pilot_recovery_attempts WHERE issuer=$1`,
+       FROM bundled_recovery_attempts WHERE issuer=$1`,
       [ISSUER, subject, revision, proof],
     );
     if (previous?.confirmed_at || rows[0].used) return { denied: "consumed" };
@@ -96,20 +106,21 @@ async function recover({ session, subject, confirm = false }) {
   if (decision.denied) return decision;
   if (confirm) {
     await db.query(
-      `UPDATE pilot_recoveries SET confirmed_at=clock_timestamp(), confirmed_by=$5
+      `UPDATE bundled_recoveries SET confirmed_at=clock_timestamp(), confirmed_by=$5
        WHERE ${where} AND confirmed_at IS NULL`,
       [...binding, actor],
     );
   } else {
     const issued = await db.query(
-      `UPDATE pilot_recoveries SET replacement=$5, issued_at=clock_timestamp()
+      `UPDATE bundled_recoveries SET replacement=$5, issued_at=clock_timestamp()
        WHERE ${where} AND confirmed_at IS NULL`,
       [...binding, decision.passkeyId],
     );
     if (issued.rowCount !== 1) throw new Error("Recovery changed");
   }
+  const result = handoff && !confirm ? { code: await issue(db, subject, decision) } : decision;
   await db.query("COMMIT");
-  return decision;
+  return result;
 }
 
 export async function replaceKeys({ api, issuer, subject, previous, confirm, record }) {
@@ -186,7 +197,5 @@ if (import.meta.main) {
   } catch (error) {
     console.error("Recovery failed", error.code ?? error.name);
     process.exitCode = 1;
-  } finally {
-    await db.end();
   }
 }

@@ -10,3 +10,4 @@ tests/browser
 tests/upgrade
 docs/screenshots
 *.log
+**/__pycache__

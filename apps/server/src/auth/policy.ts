@@ -27,6 +27,8 @@ export function configured(policy: StaffPolicy) {
   const settings = config();
   return (
     Boolean(policy.native) === settings.IAM_NATIVE &&
+    policy.bundled === (settings.IAM_BUNDLED ? settings.APP_URL : undefined) &&
+    (!policy.bundled || (policy.mode === "local" && policy.maxAgeSeconds <= 900)) &&
     (!policy.native || policy.mode === "local") &&
     settings.oidcEnabled &&
     !!settings.OIDC_CLIENT_SECRET &&
