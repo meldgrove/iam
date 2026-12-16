@@ -18,22 +18,26 @@ const settings = {
 const evidence = { dump: "fixture", key: "key", sourceAdminId: "42" };
 const url = process.env.CUSTODY_TEST_DATABASE_URL;
 
+async function prepare(db) {
+  // Run separately from custody.test.mjs in its disposable database.
+  // Roll back the migrations, role creation and all test data together.
+  await db.query(
+    "BEGIN; CREATE SCHEMA drizzle; CREATE TABLE drizzle.__drizzle_migrations(created_at bigint,hash text)",
+  );
+  const migrations = new URL("../../../apps/server/drizzle/", import.meta.url);
+  for (const name of readdirSync(migrations)
+    .sort()
+    .filter((file) => file.endsWith(".sql")))
+    await db.query(readFileSync(new URL(name, migrations), "utf8"));
+}
+
 for (const mode of ["local", "groups"]) {
   test("transfer external IAM staff in " + mode + " mode", { skip: !url }, async () => {
     assert.match(new URL(url).pathname, /^\/[a-z_]+_custody_test$/);
     const db = new pg.Client({ connectionString: url });
     await db.connect();
     try {
-      // Run separately from custody.test.mjs in its disposable database.
-      // Roll back the migrations, role creation and all test data together.
-      await db.query(
-        "BEGIN; CREATE SCHEMA drizzle; CREATE TABLE drizzle.__drizzle_migrations(created_at bigint,hash text)",
-      );
-      const migrations = new URL("../../../apps/server/drizzle/", import.meta.url);
-      for (const name of readdirSync(migrations)
-        .sort()
-        .filter((file) => file.endsWith(".sql")))
-        await db.query(readFileSync(new URL(name, migrations), "utf8"));
+      await prepare(db);
       await db.query(`INSERT INTO iam_person(id,first_name,last_name,personal_email,username,job_title,
           person_type,status,source_id,notes,created_at,updated_at,onboarding_paused)
         VALUES(7,'A','Person','','staff','','employee','active','','',now(),now(),false);
@@ -84,6 +88,7 @@ for (const mode of ["local", "groups"]) {
       await assert.rejects(review({ ...evidence, sourceAdminId: "43" }));
       await assert.rejects(inspect(db, { ...settings, admin: "other@example.invalid" }, evidence));
       await assert.rejects(inspect(db, { ...settings, backupAdmin: "member@example.invalid" }, evidence));
+      await assert.rejects(inspect(db, { ...settings, retainNativeIssuer: true }, evidence));
       const plan = await review();
       assert.equal(plan.from.userId, "42");
       assert.equal(plan.staff.length, 4);
@@ -143,3 +148,73 @@ for (const mode of ["local", "groups"]) {
     }
   });
 }
+
+test(
+  "retaining a login origin is exclusive to a reviewed standalone native issuer",
+  { skip: !url },
+  async () => {
+    assert.match(new URL(url).pathname, /^\/[a-z_]+_custody_test$/);
+    const db = new pg.Client({ connectionString: url });
+    await db.connect();
+    try {
+      await prepare(db);
+      const policy = {
+        issuer: settings.issuer,
+        clientId: "iam",
+        native: true,
+        mode: "local",
+        directory: null,
+      };
+      const source = { ...evidence, sourceAdminId: null };
+      const retained = { ...settings, retainNativeIssuer: true };
+      const old = "091ab9fd-8e15-4835-8849-28fd06a2aa2a";
+      await db.query(`INSERT INTO iam_user(id,display_name,email,is_active,role,role_source,oidc_subject,created_at)
+      VALUES (42,'Admin','admin@example.invalid',true,'superadmin','local','${old}',now());
+      INSERT INTO native_identity(sub,bootstrap_user_id,privileged) VALUES ('${old}',42,true);
+      INSERT INTO native_credential(id,sub,data) VALUES ('passkey','${old}','{}');
+      INSERT INTO native_binding VALUES('iam','${old}','previous')`);
+      await db.query("INSERT INTO iam_staff_revision(policy,links) VALUES ($1,$2)", [
+        policy,
+        JSON.stringify([{ userId: 42, subject: old, role: "superadmin" }]),
+      ]);
+      // An earlier transfer from an external provider on a different host is safe.
+      await db.query("INSERT INTO iam_staff_revision(active,policy,links) VALUES (false,$1,$2)", [
+        { issuer: "https://old.example.invalid/realm", clientId: "iam", mode: "local" },
+        JSON.stringify([{ userId: 42, subject: "old-admin", role: "superadmin" }]),
+      ]);
+      const review = (input = retained) => inspect(db, input, source);
+      await assert.rejects(review(settings));
+      await assert.rejects(review({ ...retained, issuer: "https://new.example.invalid" }));
+      await assert.rejects(review({ ...retained, origins: { iam: settings.issuer } }));
+      const plan = await review();
+      assert.equal(plan.to.retainNativeIssuer, true);
+      assert.equal(plan.from.policy.issuer, plan.to.issuer);
+      const distinct = await review({ ...settings, issuer: "https://new.example.invalid" });
+      assert.notEqual(plan.checksum, distinct.checksum);
+      for (const sql of [
+        "INSERT INTO iam_staff_revision(active,policy,links) SELECT false,policy,links FROM iam_staff_revision WHERE active",
+        `UPDATE iam_staff_revision SET policy=jsonb_set(policy,'{clientId}','"123"'); UPDATE native_binding SET client='123'`,
+        `UPDATE iam_staff_revision SET links=jsonb_set(links,'{0,subject}','"901"');
+       UPDATE native_identity SET sub='901'; UPDATE native_credential SET sub='901';
+       UPDATE iam_user SET oidc_subject='901'; UPDATE native_binding SET sub='901'`,
+        "INSERT INTO native_client(id,enabled,secret,registration) VALUES ('extra',false,'test','{}')",
+        "INSERT INTO native_delivery(id,endpoint,payload) VALUES ('pending','pending','pending')",
+        "UPDATE native_identity SET code_hash='pending'",
+        "UPDATE native_binding SET client='other'",
+      ]) {
+        await db.query("SAVEPOINT negative");
+        await db.query(sql);
+        await assert.rejects(review(), { code: "ERR_ASSERTION" });
+        await db.query("ROLLBACK TO negative");
+      }
+      await db.query(
+        "UPDATE iam_staff_revision SET policy=policy-'native'; DELETE FROM native_binding; DELETE FROM native_credential; DELETE FROM native_identity",
+      );
+      await assert.rejects(inspect(db, retained, evidence));
+      await assert.rejects(inspect(db, settings, evidence));
+    } finally {
+      await db.query("ROLLBACK");
+      await db.end();
+    }
+  },
+);

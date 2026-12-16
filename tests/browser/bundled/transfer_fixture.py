@@ -12,6 +12,8 @@ TOKEN = "gAAAAABrAJa6pI4HhAwARTORpj2qDCeiJfkLWwvk4TvqQVmSfE_eXH7mDS32UYcLEAwedyb
 
 
 def rehearsal(path, cfg):
+    old_issuer = cfg["issuer"] if cfg.get("retainNativeIssuer") else "https://old.example.invalid"
+    subject = "091ab9fd-8e15-4835-8849-28fd06a2aa2a"
     source = path / "source"
     settings = path / "config.json"
     dump = path / "source.dump"
@@ -28,14 +30,14 @@ def rehearsal(path, cfg):
         cli("exec", "-T", "postgres", "psql", "-Xq", "-U", "iam", "-v", "ON_ERROR_STOP=1",
             data=f"""
             INSERT INTO iam_user(id,email,display_name,role,is_active,role_source,oidc_subject,created_at,last_login)
-              VALUES (42,'admin@example.invalid','Original','superadmin',true,'local','old-sub',now(),now());
+              VALUES (42,'admin@example.invalid','Original','superadmin',true,'local','{subject}',now(),now());
             INSERT INTO iam_staff_revision(policy,links) VALUES
-              ('{{"issuer":"https://old.example.invalid","mode":"local","native":true,
+              ('{{"issuer":"{old_issuer}","mode":"local","native":true,
                 "clientId":"iam","maxAgeSeconds":900,"directory":null}}',
-               '[{{"subject":"old-sub","userId":42,"role":"superadmin"}}]');
-            INSERT INTO native_identity(sub,bootstrap_user_id,privileged) VALUES ('old-sub',42,true);
-            INSERT INTO native_credential(id,sub,data) VALUES ('old-key','old-sub','{{}}');
-            INSERT INTO native_binding(client,sub,revision) VALUES ('iam','old-sub','previous');
+               '[{{"subject":"{subject}","userId":42,"role":"superadmin"}}]');
+            INSERT INTO native_identity(sub,bootstrap_user_id,privileged) VALUES ('{subject}',42,true);
+            INSERT INTO native_credential(id,sub,data) VALUES ('b2xkLWtleQ','{subject}','{{}}');
+            INSERT INTO native_binding(client,sub,revision) VALUES ('iam','{subject}','previous');
             INSERT INTO native_artifact(model,id,payload,expires_at) VALUES ('Session','old','old',now());
             INSERT INTO iam_session(id,user_id,created_at,expires_at,id_token)
               VALUES ('old',42,now(),now()+interval '1 hour','old');
@@ -61,12 +63,13 @@ def rehearsal(path, cfg):
         result = transfer(plan, *args)
         assert result["from"]["userId"] == "42" and result["counts"]["encrypted"] == 1
         assert result["counts"]["bindings"] == 1
+        assert result["from"]["policy"]["issuer"] == old_issuer and result["to"] == cfg
         assert not (plan / ".env").exists()
         install.compose(plan, "up", "-d", "--wait", "postgres", staging=True)
         for sql in [
             "UPDATE native_binding SET client='other'",
             "UPDATE native_binding SET client='iam', sub='other'",
-            "UPDATE native_binding SET sub='old-sub'; UPDATE native_identity SET privileged=false",
+            f"UPDATE native_binding SET sub='{subject}'; UPDATE native_identity SET privileged=false",
             "UPDATE native_identity SET privileged=true; UPDATE iam_staff_revision SET links='[]'",
         ]:
             install.compose(plan, "exec", "-T", "postgres", "psql", "-Xq", "-U", "iam",

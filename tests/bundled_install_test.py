@@ -33,6 +33,17 @@ class InstallTest(unittest.TestCase):
             with self.subTest(sites=sites), self.assertRaises(ValueError):
                 install.validate(dict(configuration(), origins=sites))
 
+    def test_retain_native_issuer_requires_explicit_transfer(self):
+        base = dict(configuration(), backupAdmin="reserve@example.invalid")
+        self.assertEqual(install.validate(base, transfer=True), base)
+        retained = dict(base, retainNativeIssuer=True)
+        self.assertEqual(install.validate(retained, transfer=True), retained)
+        with self.assertRaises(ValueError):
+            install.validate(dict(configuration(), retainNativeIssuer=True))
+        for value in (False, None, "true", 1):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                install.validate(dict(base, retainNativeIssuer=value), transfer=True)
+
     def test_guide(self):
         base = [ISSUER, IAM, "hub crm", HUB, CRM, "admin@example.invalid", "", ""]
         for domain in ("login.example.invalid", "other.example.invalid"):

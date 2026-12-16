@@ -16,7 +16,10 @@ records. A failed or missing check keeps rollout on hold.
    roaming security key with user verification. Use independent devices
    and disable passkey sync for the lost-device test. Dismiss one prompt
    and retry in the same page. Confirm that enrollment by itself grants
-   no session. Reject expired and reused codes.
+   no session. Reject expired and reused codes. For a retained native
+   hostname, test the old key alone, then enroll a new one with the old
+   credential still on the device. Only the new key may sign in. Verify
+   cached clients refresh discovery and reject the retired signing keys.
 3. Sign in to Hub and CRM in the same browser. Check the exact subject
    and assigned role, team and record ownership. An app-only member must
    not open IAM records. Check a user without approval is denied.
