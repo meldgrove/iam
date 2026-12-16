@@ -72,6 +72,7 @@ resolver 127.0.0.11 valid=1s ipv6=off;
 ssl_certificate /ca.crt;
 ssl_certificate_key /key.pem;
 proxy_set_header Host $http_host;
+proxy_set_header X-Real-IP $remote_addr;
 proxy_set_header X-Forwarded-Host $http_host;
 proxy_set_header X-Forwarded-Proto https;
 proxy_buffer_size 32k;
@@ -80,7 +81,12 @@ proxy_buffers 8 32k;
     for host in names:
         app = host.split(".")[0]
         address = {"iam": "web:8000", "login": "edge:8080"}.get(app, app + ":3000")
-        proxy += f"server {{ listen 443 ssl; server_name {host}; location / {{set $app {address}; proxy_pass 'http://$app';}} }}\n"
+        # Exercise the freshness deadline with logout delivery unavailable.
+        proxy += (
+            f"server {{ listen 443 ssl; server_name {host}; "
+            "location = /api/auth/backchannel-logout { return 503; } "
+            f"location / {{set $app {address}; proxy_pass 'http://$app';}} }}\n"
+        )
     install.write(path / "tls.conf", proxy)
     ca = f"{path}/ca.crt:/ca.crt:ro"
     services = {

@@ -121,7 +121,8 @@ REVOKE ALL ON FUNCTION bundled_refresh_runtime FROM PUBLIC;
 SELECT bundled_refresh_runtime();
 GRANT SELECT ON bundled_clients, bundled_staff, bundled_access, bundled_revocations TO bundled_runtime;
 GRANT SELECT (actor,recipient,subject,target,opened,closed,expires) ON bundled_reserve TO bundled_runtime;
-GRANT SELECT, INSERT ON bundled_accounts, bundled_assignments TO bundled_runtime;
+GRANT SELECT, INSERT(user_id,subject,login), UPDATE(iam_access) ON bundled_accounts TO bundled_runtime;
+GRANT SELECT, INSERT ON bundled_assignments TO bundled_runtime;
 GRANT DELETE ON bundled_assignments TO bundled_runtime;
 GRANT DELETE, SELECT(user_id,subject,email) ON bundled_provisions TO bundled_runtime;
 

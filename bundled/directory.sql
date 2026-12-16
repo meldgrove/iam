@@ -8,7 +8,8 @@ CREATE TABLE bundled_clients (
 CREATE TABLE bundled_accounts (
   subject text PRIMARY KEY CHECK (subject ~ '^[0-9]{1,32}$'),
   login text NOT NULL UNIQUE,
-  user_id bigint NOT NULL UNIQUE REFERENCES iam_user(id) ON DELETE CASCADE
+  user_id bigint NOT NULL UNIQUE REFERENCES iam_user(id) ON DELETE CASCADE,
+  iam_access boolean NOT NULL DEFAULT false
 );
 -- A lost reply from the credential service must not provision the same
 -- person twice. Keep the provider ID until IAM commits the binding.
@@ -40,7 +41,7 @@ CREATE TABLE bundled_codes (
 GRANT INSERT, UPDATE, SELECT ON bundled_codes TO bundled_recovery;
 
 CREATE FUNCTION bundled_step(old_hash text, next_hash text)
-RETURNS TABLE (subject_id text, key_id text, creation jsonb)
+RETURNS TABLE (subject_id text, key_id text, creation jsonb, remaining integer)
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
 DECLARE item bundled_codes;
 BEGIN
@@ -56,7 +57,8 @@ BEGIN
     UPDATE bundled_codes SET code=NULL,ticket=next_hash
       WHERE code=old_hash AND expires>clock_timestamp() RETURNING * INTO item;
   END IF;
-  IF FOUND THEN RETURN QUERY SELECT item.subject,item.passkey,item.options; END IF;
+  IF FOUND THEN RETURN QUERY SELECT item.subject,item.passkey,item.options,
+    greatest(0, floor(extract(epoch FROM item.expires-clock_timestamp())*1000)::integer); END IF;
 END $$;
 REVOKE ALL ON FUNCTION bundled_step FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION bundled_step TO bundled_enroll;

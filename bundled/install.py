@@ -55,6 +55,7 @@ def write(path, data):
 
 def save(path, values):
     tmp = path.with_suffix(".new")
+    tmp.unlink(missing_ok=True)
     text = ""
     for key, value in values.items():
         if any(c in str(value) for c in "'\r\n"):
@@ -89,13 +90,14 @@ def compose(state, *args, data=None, capture=False, staging=False):
     ).stdout
 
 
-def operation(state, action, staging=False):
+def operation(state, action, staging=False, next_expiry=None):
     return compose(
         state,
         "run",
         "--rm",
         "-T",
         "--no-deps",
+        *(["-e", f"EXPIRY={next_expiry}"] if next_expiry else []),
         "identity-setup",
         "node",
         "bundled/setup.mjs",
@@ -266,6 +268,9 @@ def main():
         or not re.fullmatch("iam-[a-f0-9]{16}", values["COMPOSE_PROJECT_NAME"])
     ):
         raise ValueError("Settings belong to a different installation")
+    rotation = state / "rotation.pending"
+    if rotation.exists() and args.action != "rotate":
+        raise ValueError("Finish the interrupted rotation before restarting")
     pending = state / "sessions.pending"
     if pending.exists():
         generation = pending.read_text()
@@ -296,10 +301,14 @@ def main():
         print("Subject", result["subject"])
         print("Single-use code, expires in five minutes", result["code"])
     else:
+        if not rotation.exists():
+            write(rotation, "rotate")
         compose(state, "stop", *SERVICES)
+        compose(state, "up", "-d", "--wait", "provider")
         values["TOKEN_EXPIRY"] = expiry()
+        operation(state, "rotate", next_expiry=values["TOKEN_EXPIRY"])
         save(env, values)
-        operation(state, "rotate")
+        rotation.unlink()
         compose(state, "up", "-d", "--force-recreate", "--no-deps", *SERVICES)
         print("Rotated service credentials. Next expiry", values["TOKEN_EXPIRY"])
 

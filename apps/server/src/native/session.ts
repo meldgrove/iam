@@ -1,6 +1,6 @@
 import type { Context } from "hono";
 import { createRemoteJWKSet, decodeJwt, jwtVerify } from "jose";
-import { eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, lt } from "drizzle-orm";
 import { z } from "zod";
 import { bundledClaims, bundledSession } from "../auth/bundled";
 import { currentSession } from "../auth/session";
@@ -123,6 +123,10 @@ export async function backchannel(c: Context) {
       return c.body(null, 400);
     // A replay must not destroy sessions opened after an earlier notification.
     await atomic(async () => {
+      if (settings.IAM_BUNDLED)
+        await q()
+          .delete(nativeArtifacts)
+          .where(and(eq(nativeArtifacts.model, "LogoutReplay"), lt(nativeArtifacts.expiresAt, new Date())));
       const [accepted] = await q()
         .insert(nativeArtifacts)
         .values({

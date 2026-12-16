@@ -5,6 +5,7 @@ import { Button } from "@meldgrove/ui/button";
 import { Card, CardContent } from "@meldgrove/ui/card";
 import { SecretInput } from "@meldgrove/ui/secret-input";
 import { Input } from "@meldgrove/ui/input";
+import { ROLE_LABELS } from "@iam/shared/labels";
 import type { UserRow } from "@iam/shared/api/iam";
 import { api, errorMessage, verifyPasskey } from "@/lib/api";
 import { useMe } from "@/hooks/use-me";
@@ -18,6 +19,7 @@ type Assignment = {
   recovery: string | null;
 };
 type Decision =
+  | { action: "iam"; allow: boolean; role: UserRow["role"] }
   | { action: "cancel"; revision: string }
   | { action: "enroll" | "recover" | "confirm" }
   | { action: "access"; app: string; groups: string[] | null };
@@ -119,11 +121,11 @@ export function BundledAccess({ user, issuer }: { user: UserRow; issuer: string 
                       >
                         Replace lost passkeys
                       </Button>
+                      <Button disabled={busy} onClick={() => void act({ action: "confirm" })}>
+                        Confirm replacement
+                      </Button>
                       {account.recovery && (
                         <>
-                          <Button disabled={busy} onClick={() => void act({ action: "confirm" })}>
-                            Confirm replacement
-                          </Button>
                           <Button
                             disabled={busy}
                             variant="outline"
@@ -160,6 +162,22 @@ export function BundledAccess({ user, issuer }: { user: UserRow; issuer: string 
             )}
             {user.isActive && account.subject && (
               <>
+                <h3 className="font-medium">IAM access</h3>
+                <p className="text-muted-foreground text-sm">
+                  {user.iamAccess ? "Approved as " + ROLE_LABELS[user.role] + "." : "No access to IAM."} Even
+                  viewers can read people, workflows and identity requests. Other apps have separate
+                  approvals.
+                </p>
+                {user.id !== me.id && (
+                  <Button
+                    className="w-fit"
+                    variant="outline"
+                    disabled={busy}
+                    onClick={() => void act({ action: "iam", allow: !user.iamAccess, role: user.role })}
+                  >
+                    {user.iamAccess ? "Withdraw IAM access" : "Approve IAM as " + ROLE_LABELS[user.role]}
+                  </Button>
+                )}
                 <h3 className="font-medium">App approvals</h3>
                 <p className="text-muted-foreground text-sm">
                   Enter group names separated by commas. Each app also checks its own role assignments. Saving

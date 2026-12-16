@@ -139,7 +139,7 @@ export async function custody(db, options) {
   const { rows } = await db.query(
     `SELECT u.id, s.subject, u.is_active, coalesce(w.revision,0) AS withdrawal
       FROM bundled_staff s JOIN iam_user u ON s.id=u.id
-      JOIN bundled_accounts b ON b.user_id=u.id AND b.subject=s.subject
+      JOIN bundled_accounts b ON b.user_id=u.id AND b.subject=s.subject AND b.iam_access
       LEFT JOIN bundled_revocations w ON w.issuer=s.issuer AND w.subject=s.subject
       WHERE s.issuer=$1 AND s.client=$2 AND s.subject IN ($3,$4) AND u.role='superadmin'
       AND NOT coalesce(w.pending,false)

@@ -57,7 +57,7 @@ createServer(async (req, res) => {
     if (!start) return res.writeHead(204).end();
     res
       .writeHead(200, { "content-type": "application/json" })
-      .end(JSON.stringify({ ticket, options: item.creation }));
+      .end(JSON.stringify({ ticket, options: item.creation, remaining: item.remaining }));
   } catch {
     await db?.query("ROLLBACK").catch(() => {});
     deny();

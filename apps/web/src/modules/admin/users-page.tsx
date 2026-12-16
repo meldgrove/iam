@@ -25,7 +25,7 @@ export function UsersPage() {
         title="Users and roles"
         description={
           (bundledIssuer
-            ? "Open a user to manage passkeys and app approvals."
+            ? "New users have no IAM access until a superadmin approves it. Open a user to manage passkeys and app approvals."
             : nativeSignIn
               ? "Choose the same person for the IAM user and the passkey. A superadmin reviews the link under Passkeys and apps."
               : "An operator must map each user ID to a provider account before sign-in.") +
@@ -71,7 +71,9 @@ export function UsersPage() {
                         <div className="text-xs">User ID {user.id}</div>
                       </TableCell>
                       <TableCell>{user.displayName || "—"}</TableCell>
-                      <TableCell>{ROLE_LABELS[user.role]}</TableCell>
+                      <TableCell>
+                        {user.iamAccess === false ? "No IAM access" : ROLE_LABELS[user.role]}
+                      </TableCell>
                       <TableCell className="text-sm">{ROLE_SOURCE_LABELS[user.roleSource]}</TableCell>
                       <TableCell>
                         {user.person ? (

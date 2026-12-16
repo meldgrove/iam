@@ -15,9 +15,10 @@ stays disabled. Its role and identity remain fixed and it cannot be deleted.
 
 1. In **Users and roles**, create a dedicated active local superadmin.
    Enroll one passkey using the normal enrollment page. Keep it offline
-   and separate from the signing keys. Until the operator arms it, this
+   and separate from the signing keys. Approve IAM access as superadmin
+   for both accounts. Until the operator arms the reserve, this
    account has full IAM superadmin rights. Keep that interval short.
-   Never give the account app access. Note the sign-in name and the
+   Never approve the reserve for any other app. Note the sign-in name and the
    numeric ZITADEL subjects for both superadmins. Check the recipient's
    IAM user ID in the address of the edit page.
 2. Each custodian generates an Ed25519 key on a separate offline computer

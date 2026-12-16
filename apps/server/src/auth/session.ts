@@ -10,7 +10,7 @@ import { encrypt } from "../core/crypto";
 import { activeNativeSession, nativeHint } from "../native/session";
 import { bundledClaims, bundledSession } from "./bundled";
 import { AppError } from "../http/errors";
-import { activePolicy, devLoginEnabled } from "./policy";
+import { activePolicy, devLoginEnabled, iamAccess } from "./policy";
 
 /**
  * Browser sessions. The cookie holds a random token; the database keeps its
@@ -61,7 +61,7 @@ export async function startSession(
     const [active] = await tx
       .select({ id: users.id })
       .from(users)
-      .where(and(eq(users.id, user.id), eq(users.isActive, true)))
+      .where(and(eq(users.id, user.id), eq(users.isActive, true), iamAccess()))
       // Not "share": two sign-ins of one user would both hold it, then
       // deadlock on last_login. This one waits for the other, and for a
       // deactivation, before writing its session.
@@ -103,7 +103,14 @@ export async function currentSession(c: Context): Promise<{ user: User; idToken:
     .select({ user: users, idToken: sessions.idToken, revision: sessions.staffRevision })
     .from(sessions)
     .innerJoin(users, eq(users.id, sessions.userId))
-    .where(and(eq(sessions.id, hash(token)), gt(sessions.expiresAt, new Date()), eq(users.isActive, true)));
+    .where(
+      and(
+        eq(sessions.id, hash(token)),
+        gt(sessions.expiresAt, new Date()),
+        eq(users.isActive, true),
+        iamAccess(),
+      ),
+    );
   if (!row) return null;
   if (config().IAM_NATIVE) {
     row.idToken = nativeHint(row.idToken);

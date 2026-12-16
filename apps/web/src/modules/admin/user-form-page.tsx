@@ -132,7 +132,7 @@ function UserForm({ user, people }: { user: UserRow | null; people: Ref[] }) {
             ) : (
               <SelectField
                 id="role"
-                label="Role"
+                label={bundledIssuer ? "Role if approved for IAM" : "Role"}
                 value={role}
                 onChange={(value) => setRole(value as Role)}
                 options={ROLE_OPTIONS.filter((option) => superadmin || option.value !== "superadmin")}

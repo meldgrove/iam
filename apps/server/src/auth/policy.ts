@@ -1,8 +1,16 @@
 import { createHash } from "node:crypto";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { config } from "../config";
-import { staffRevisions, type StaffPolicy, type User } from "../db/schema";
+import { users, staffRevisions, type StaffPolicy, type User } from "../db/schema";
 import { q } from "../db/tx";
+
+// An identity used by another app has no IAM data access by default.
+// Reuse this predicate for login, live sessions and switcher decisions.
+export function iamAccess() {
+  if (!config().IAM_BUNDLED) return undefined;
+  return sql<boolean>`EXISTS (SELECT FROM bundled_accounts b
+    WHERE b.user_id=${users.id} AND b.subject=${users.oidcSubject} AND b.iam_access)`;
+}
 
 // Directory rules are configured by the operator. A change requires another
 // review. Losing the provider or its group configuration cannot enable local roles.

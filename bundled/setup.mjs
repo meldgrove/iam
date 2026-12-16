@@ -116,11 +116,10 @@ async function setup(db) {
         policy,
         JSON.stringify([{ userId: Number(user.id), role: "superadmin", subject }]),
       ]);
-      await db.query("INSERT INTO bundled_accounts (subject,login,user_id) VALUES ($1,$2,$3)", [
-        subject,
-        login,
-        user.id,
-      ]);
+      await db.query(
+        "INSERT INTO bundled_accounts (subject,login,user_id,iam_access) VALUES ($1,$2,$3,true)",
+        [subject, login, user.id],
+      );
       await db.query(
         `INSERT INTO iam_auditevent (actor_label,action,summary,target_type,target_id,details,created_at)
      VALUES ('operator','bundled.bootstrap','Created the first passkey administrator','user',$1,'{}',now())`,

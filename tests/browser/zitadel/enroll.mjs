@@ -76,7 +76,7 @@ createServer(async (req, res) => {
         pending = { ticket, grant };
       });
       res.setHeader("content-type", "application/json");
-      return res.end(JSON.stringify({ ticket, options: grant.options }));
+      return res.end(JSON.stringify({ ticket, options: grant.options, remaining: grant.until - Date.now() }));
     }
     if (req.url !== "/enroll/finish" || !pending || body.ticket !== pending.ticket) return deny();
     const { grant } = pending;

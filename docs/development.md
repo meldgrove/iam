@@ -126,8 +126,11 @@ local image references. Run `node tests/browser/bundled/run.mjs`.
 The test uses the [bundled installation](bundled.md) with a fresh
 Compose project, isolated DNS, temporary TLS and seven empty databases.
 It drives first enrollment, an administrator's user page, a superseded
-ticket, six-app access, withdrawal, ordinary recovery and a two-signature
-emergency recovery. Chromium uses virtual passkeys. Only its test
+ticket, a dismissed passkey prompt and separate IAM approval. All five
+other apps must work while IAM records stay private. The fixture blocks
+logout notifications to test withdrawal independently. It also tests
+retry after an interrupted confirmation and emergency recovery with two
+signatures. Chromium uses virtual passkeys. Only its test
 context ignores the temporary certificate. App containers trust the
 temporary CA explicitly. The test removes its stack at the end.
 

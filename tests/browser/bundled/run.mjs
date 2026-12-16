@@ -79,19 +79,30 @@ async function device(person) {
   cdp.on("WebAuthn.credentialAsserted", () => assertions++);
   return { person, page, req: ctx.request, assertions: () => assertions };
 }
-async function enroll({ page, req }, code) {
+async function enroll({ page, req }, code, retry = false) {
   const url = issuer + "/enroll";
   assert.ok((await page.goto(url)).ok());
   const attempt = (origin) => req.post(url + "/start", { headers: { origin }, data: { code } });
   assert.equal((await attempt(iam)).status(), 403);
+  if (retry)
+    await page.evaluate(() => {
+      const create = navigator.credentials.create.bind(navigator.credentials);
+      navigator.credentials.create = () => {
+        navigator.credentials.create = create;
+        throw new globalThis.DOMException("Dismissed", "NotAllowedError");
+      };
+    });
   await page.locator("input").fill(code);
   await page.locator("button").click();
+  if (retry) {
+    await page.getByRole("button", { name: "Try again" }).click();
+  }
   await page.getByText("Passkey created.", { exact: false }).waitFor();
   assert.equal(page.url(), url);
   assert.equal((await attempt(issuer)).status(), 403);
   assert.equal((await req.get(iam + "/api/v1/me")).status(), 401);
 }
-async function signIn(d) {
+async function signIn(d, allowed = true) {
   const { page, person } = d;
   const before = d.assertions();
   await page.goto(iam + "/oidc/authenticate/?next=/api/v1/me");
@@ -100,6 +111,13 @@ async function signIn(d) {
   await page.waitForLoadState("networkidle");
   await input.fill(person.login);
   await page.getByTestId("submit-button").click();
+  if (!allowed) {
+    await page.waitForURL(iam + "/login?error=denied");
+    assert.ok(d.assertions() > before);
+    await api(d, "me", null, 401);
+    await api(d, "people", null, 401);
+    return;
+  }
   await page.waitForURL(iam + "/api/v1/me");
   assert.ok(d.assertions() > before);
   const profile = await (await d.req.get(iam + "/api/v1/me")).json();
@@ -150,6 +168,8 @@ async function emergency(operator, admin, adminId) {
       ],
       body,
     );
+  assert.throws(() => custody("arm"));
+  await api(operator, reservePath, { action: "iam", allow: true, role: "superadmin" });
   custody("arm");
   const request = custody("request") + "\n";
   const signatures = keys.map((key) => sign(null, Buffer.from(request), key).toString("base64") + "\n");
@@ -264,8 +284,7 @@ async function test() {
   });
   assert.equal(stale.status(), 403);
   await enroll(person, issued.code);
-  assert.equal(await signIn(person), id);
-  await api(person, path, { action: "recover" }, 403);
+  await signIn(person, false);
   await api(operator, path, { action: "enroll" }, 409);
   console.log("Enrollment, reissue and administrator authorization verified.");
   const groups = {
@@ -283,7 +302,28 @@ async function test() {
   const services = { compose, origin, admin, member, operator, device: person };
   await setup(services);
   await exercise(services);
-  console.log("Single sign-on verified in all six applications.");
+  await api(person, "people", null, 401);
+  await api(operator, path, { action: "iam", allow: true, role: "admin" }, 409);
+  await operator.page.goto(iam + "/admin/users/" + id);
+  await operator.page.getByRole("button", { name: "Approve IAM as Viewer" }).click();
+  await operator.page.getByRole("button", { name: "Withdraw IAM access" }).waitFor();
+  async function iamSso() {
+    const before = person.assertions();
+    await person.page.goto(iam + "/oidc/authenticate/?next=/api/v1/me");
+    await person.page.waitForURL(iam + "/api/v1/me");
+    assert.equal((await api(person, "me")).id, id);
+    assert.equal(person.assertions(), before);
+  }
+  await iamSso();
+  await api(person, "people");
+  await api(person, path, { action: "recover" }, 403);
+  await api(operator, path, { action: "iam", allow: false, role: "viewer" });
+  await api(person, "people", null, 401);
+  await api(operator, path, { action: "iam", allow: true, role: "viewer" });
+  await iamSso();
+  console.log("Five apps worked without IAM read access. Explicit approval, withdrawal and SSO verified.");
+  for (const app of Object.keys(groups))
+    assert.equal((await person.req.post(origin(app) + "/api/auth/backchannel-logout")).status(), 503);
   await api(operator, "users/" + id, { ...details, isActive: false }, 200, "PUT");
   await api(person, "me", null, 401);
   await withdrawn(services);
@@ -323,8 +363,21 @@ async function test() {
   const replacement = await device(member);
   const handoff = await api(operator, path, { action: "recover" });
   await api(operator, path, { action: "recover" }, 409);
-  await enroll(replacement, handoff.code);
-  await api(operator, path, { action: "confirm" });
+  await enroll(replacement, handoff.code, true);
+  // Interrupt IAM activation after the provider has confirmed the new key.
+  sql(`CREATE FUNCTION refuse_activation() RETURNS trigger LANGUAGE plpgsql AS
+    $$ BEGIN RAISE EXCEPTION 'Interrupted activation'; END $$;
+    CREATE TRIGGER refuse_activation BEFORE UPDATE OF is_active ON iam_user
+    FOR EACH ROW WHEN (NEW.is_active AND NOT OLD.is_active) EXECUTE FUNCTION refuse_activation();`);
+  await api(operator, path, { action: "confirm" }, 500);
+  sql("DROP TRIGGER refuse_activation ON iam_user; DROP FUNCTION refuse_activation();");
+  assert.equal((await api(operator, path))[0].recovery, null);
+  await operator.page.goto(iam + "/admin/users/" + id);
+  const confirmed = operator.page.waitForResponse(
+    (r) => r.url() === iam + "/api/v1/" + path && r.request().method() === "POST",
+  );
+  await operator.page.getByRole("button", { name: "Confirm replacement" }).click();
+  assert.equal((await confirmed).status(), 200);
   assert.equal(await signIn(replacement), id);
   assert.ok((await api(operator, path)).every((entry) => entry.groups === null));
   await api(person, "me", null, 401);

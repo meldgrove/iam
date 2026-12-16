@@ -8,7 +8,7 @@ import { identifier, identityService, passkey } from "../auth/bundled";
 import { cookieName } from "../auth/session";
 import { activePolicy } from "../auth/policy";
 import { config } from "../config";
-import { users, staffRevisions } from "../db/schema";
+import { users, staffRevisions, sessions, ROLES } from "../db/schema";
 import { atomic, q } from "../db/tx";
 import { record } from "../engine/audit";
 import type { AppEnv } from "../http/env";
@@ -78,6 +78,7 @@ bundledStatus.post("/:kind", bodyLimit({ maxSize: 4096 }), async (c) => {
 export const bundledAdmin = new Hono<AppEnv>();
 const app = z.enum(["crm", "helpdesk", "event", "backup", "hub"]);
 const input = z.discriminatedUnion("action", [
+  z.object({ action: z.literal("iam"), allow: z.boolean(), role: z.enum(ROLES) }),
   z.object({ action: z.enum(["enroll", "recover", "confirm"]) }),
   z.object({ action: z.literal("cancel"), revision: z.string().regex(/^[1-9]\d{0,18}$/) }),
   z.object({
@@ -134,6 +135,24 @@ bundledAdmin.post("/:id", async (c) => {
   const [user] = await q().select().from(users).where(eq(users.id, id));
   if (!user) throw notFound();
   const subject = user.oidcSubject;
+  if (op.action === "iam") {
+    if (!subject || actor.id === id) throw refused();
+    await atomic(async () => {
+      const [target] = await q().select().from(users).where(eq(users.id, id)).for("update");
+      if (!target?.isActive || target.oidcSubject !== subject || target.role !== op.role) throw refused();
+      const changed = await q().execute(sql`UPDATE bundled_accounts SET iam_access=${op.allow}
+        WHERE user_id=${id} AND subject=${subject}
+        AND NOT EXISTS (SELECT FROM bundled_reserve WHERE actor=${id} OR (recipient=${id} AND closed IS NULL))`);
+      if (changed.rowCount !== 1) throw refused();
+      if (!op.allow) await q().delete(sessions).where(eq(sessions.userId, id));
+      await record("bundled.iam", op.allow ? "Approved IAM access" : "Withdrew IAM access", {
+        actor,
+        target: { type: "user", id },
+        details: { role: op.role, allow: op.allow },
+      });
+    });
+    return c.json({ saved: true });
+  }
   if (op.action === "access") {
     if (!subject || !user.isActive) throw refused();
     await atomic(async () => {

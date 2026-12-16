@@ -510,6 +510,7 @@ def run(operation, state, vault):
         private(state / ".lock")
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         require(not (state / "sessions.pending").exists())
+        require(not (state / "rotation.pending").exists())
         pending = state / "snapshot.pending"
         values = settings(state)
         names = databases(values)

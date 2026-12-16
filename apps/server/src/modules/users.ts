@@ -3,7 +3,7 @@ import { and, asc, eq, ne } from "drizzle-orm";
 import { userInputSchema, type UserRow } from "@iam/shared/api/iam";
 import { ROLE_LABELS } from "@iam/shared/labels";
 import { config } from "../config";
-import { protectedSuperadmin } from "../auth/policy";
+import { iamAccess, protectedSuperadmin } from "../auth/policy";
 import { nativeIdentities, people, sessions, users, type User } from "../db/schema";
 import { atomic, q } from "../db/tx";
 import type { AppEnv } from "../http/env";
@@ -17,13 +17,15 @@ import { iso } from "./rows";
 const router = new Hono<AppEnv>();
 
 async function rows(where?: ReturnType<typeof eq>): Promise<UserRow[]> {
+  const access = iamAccess();
   const list = await q()
-    .select({ user: users, person: people })
+    .select({ user: users, person: people, ...(access && { iamAccess: access }) })
     .from(users)
     .leftJoin(people, eq(people.id, users.personId))
     .where(where)
     .orderBy(asc(users.email));
-  return list.map(({ user, person }) => ({
+  return list.map(({ user, person, iamAccess }) => ({
+    ...(access && { iamAccess: iamAccess === true }),
     id: user.id,
     email: user.email,
     displayName: user.displayName,

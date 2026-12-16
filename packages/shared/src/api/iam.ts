@@ -485,6 +485,7 @@ export const manualGroupSchema = z.object({ name: z.string().trim().min(1, "Ente
 // -- users and settings ----------------------------------------------------------------
 
 export type UserRow = {
+  iamAccess?: boolean;
   id: number;
   email: string;
   displayName: string;

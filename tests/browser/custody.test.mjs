@@ -94,7 +94,7 @@ test("arming, a single approved recovery and enforced expiry on PostgreSQL", { s
     }
     const { issuer, app, client, subject, target } = parameters;
     await db.query(`INSERT INTO iam_user(id,oidc_subject,role) VALUES(1,'101','superadmin'),(2,'202','superadmin'),(3,'303','superadmin');
-      INSERT INTO bundled_accounts VALUES ('101','a',1),('202','b',2),('303','c',3);
+      INSERT INTO bundled_accounts VALUES ('101','a',1,true),('202','b',2,true),('303','c',3,true);
       INSERT INTO iam_session(user_id) VALUES(1),(2);
       INSERT INTO bundled_clients VALUES ('event','987',repeat('a',64));`);
     await db.query("INSERT INTO iam_staff_revision(policy,links) VALUES ($1,$2)", [

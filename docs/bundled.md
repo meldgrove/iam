@@ -65,7 +65,8 @@ installation manually.
 Terminate TLS on the host. Route IAM to the loopback web port and the
 issuer to the loopback login port. Preserve the expected host, set the
 forwarded protocol to HTTPS and discard client-supplied forwarding
-headers. Expose only those two listeners. Never route around the
+headers. Overwrite `X-Real-IP` with the connecting client's address
+for enrollment rate limits. Expose only those two listeners. Never route around the
 issuer proxy to Login V2, the console or the provider API. Disable
 caching and request logging of query strings, cookies, authorization
 headers and bodies. Use a private terminal for the first enrollment.
@@ -75,7 +76,9 @@ headers and bodies. Use a private terminal for the first enrollment.
 ```
 
 Open `https://login.example.invalid/enroll` on the administrator's
-device and enter the code. It works once for five minutes. Repeating
+device and enter the code. It works once for five minutes. After a
+dismissed passkey prompt, choose **Try again** on the same page before
+that deadline. Closing or reloading the page loses the ticket. Repeating
 `first` replaces an outstanding code and stops working after enrollment.
 Sign in separately at IAM with the printed sign-in name and passkey.
 Keep the numeric subject for app role assignments. No password,
@@ -94,10 +97,15 @@ mailbox or provider console is needed.
    enrollment. Enrollment alone grants no session. If the first account
    link fails after provisioning, wait five minutes before retrying with
    the same user and email. IAM reuses the saved provider identity.
-3. Enroll a second independent superadmin before onboarding staff.
+3. IAM access is off by default except for the first administrator.
+   The saved role alone grants no IAM access. Even a viewer can read
+   people, identity requests and workflows. For IAM staff only, check
+   the role and choose **Approve IAM as** for that role. **Withdraw IAM
+   access** ends their IAM sessions and leaves the other apps unchanged.
+4. Enroll and approve a second independent superadmin before onboarding staff.
    Prepare [emergency custody](bundled-custody.md) and a separate
    [restore witness](bundled-restore.md).
-4. In **App approvals**, set any required groups and choose **Approve**.
+5. In **App approvals**, set any required groups and choose **Approve**.
    An empty group list is still approval. **Withdraw** removes it.
    Replacing a grant invalidates sessions bound to its old revision.
 
@@ -126,7 +134,8 @@ credentials have a separate lifecycle.
 
 ## Withdraw or recover access
 
-Disable the IAM user and save. This clears app approvals and queues
+Disable the IAM user and save. This stops IAM access, clears approvals
+for the other five apps and queues
 provider deactivation and session removal. Monitor pending withdrawals.
 A disconnected provider can delay completion. Keep the account
 disabled until the queue drains.
@@ -134,8 +143,9 @@ disabled until the queue drains.
 For a lost passkey, a **different** superadmin verifies the person,
 uses **Verify my passkey**, then **Replace lost passkeys**. Send the
 new code privately. After enrollment, choose **Confirm replacement**.
-IAM verifies the new key before reactivation. Review app approvals
-again. If interrupted, try confirmation first. If enrollment did not
+IAM verifies the new key before reactivation. This restores IAM access
+only if it was previously approved, with the saved role. Review that
+role before confirming. Approve access to the other apps again. If interrupted, try confirmation first. If enrollment did not
 complete, use a fresh passkey sign-in before retrying recovery. Stop
 on an unexpected key or subject and investigate without editing the
 database. Never substitute an email match or a password reset.
@@ -156,7 +166,12 @@ passkey sign-in by the approving superadmin.
 Use `start` to resume the same installation. Schedule `rotate` during
 a maintenance window **before** the five service tokens expire after
 90 days. Monitor the reported expiry and verify sign-in after rotation.
-Rotation temporarily stops sign-in services. It leaves client secrets,
+Rotation temporarily stops sign-in services. If interrupted, rerun
+`rotate` before restarting or taking a snapshot. It reconciles the
+interrupted token with the saved credential and rotates all five again.
+The installer records the new expiry only after success. Investigate
+any unexpected extra tokens before continuing. Never delete the pending
+marker or change a token file manually. Rotation leaves client secrets,
 status tokens and the master key unchanged. Keep those under separate
 operator control. Alert on unhealthy services, failed logins, pending
 withdrawals, repeated status errors and credential expiry.
