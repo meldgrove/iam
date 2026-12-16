@@ -137,6 +137,15 @@ digests and empty IAM sessions and challenges. It spends the approval before
 clearing the installer block. Further attempts to restore or activate the
 same generation fail.
 
+If activation stops after the witness spends the approval but before
+the installer clears `snapshot.pending`, both restart and replay stay
+blocked. Keep traffic and writes stopped. Have the witness operator
+confirm the spent generation and compare its proof with the manifest
+digest. Check both database identities and secured state under
+independent review.
+There is no automatic continuation in that state. Never remove a
+marker or issue another approval to force a restart.
+
 ## Restart checks
 
 Keep public traffic blocked. Run `./meldgrove bundled iam start /srv/iam/state`

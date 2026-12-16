@@ -9,7 +9,7 @@ import { digest, initial, provision } from "./registration.mjs";
 const { ISSUER, IAM_ID, RECOVERY_DB, MEMBERS } = process.env;
 const api = provider(ISSUER, readFileSync("/recovery.pat", "utf8"));
 
-async function enroll({ session, userId, subject }) {
+async function enroll({ session, userId, subject }, resume = false) {
   const db = new pg.Client({ connectionString: RECOVERY_DB });
   try {
     await db.connect();
@@ -44,6 +44,7 @@ async function enroll({ session, userId, subject }) {
       if (saved && (saved.email !== target.email || saved.busy)) return { denied: "pending" };
       if (saved) account = { subject: saved.subject, login: saved.login };
       else {
+        if (resume) return { denied: "pending" };
         account = await provision(api, MEMBERS, target.email, target.display_name);
         await db.query("INSERT INTO bundled_provisions(user_id,subject,login,email) VALUES ($1,$2,$3,$4)", [
           userId,
@@ -51,6 +52,10 @@ async function enroll({ session, userId, subject }) {
           account.login,
           target.email,
         ]);
+        // Keep the subject even if challenge creation fails. Reacquire the
+        // locks and check both users again before issuing anything.
+        await db.query("COMMIT");
+        return enroll({ session, userId, subject }, true);
       }
     }
     const code = await initial(db, api, ISSUER, account.subject);

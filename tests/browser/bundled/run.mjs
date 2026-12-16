@@ -241,6 +241,15 @@ async function test() {
   };
   const { id } = await api(operator, "users", details, 201);
   const path = "admin/bundled/" + id;
+  // Interrupt initial enrollment before the credential service can save a code.
+  sql(`CREATE FUNCTION refuse_code() RETURNS trigger LANGUAGE plpgsql AS
+    $$ BEGIN RAISE EXCEPTION 'Interrupted challenge'; END $$;
+    CREATE TRIGGER refuse_code BEFORE INSERT ON bundled_codes FOR EACH ROW EXECUTE FUNCTION refuse_code();`);
+  await api(operator, path, { action: "enroll" }, 409);
+  sql("DROP TRIGGER refuse_code ON bundled_codes; DROP FUNCTION refuse_code();");
+  const provisioned = sql("SELECT subject FROM bundled_provisions");
+  assert.match(provisioned, /^\d+$/);
+  assert.equal(sql("SELECT count(*) FROM bundled_codes"), "0");
   // Lose the IAM commit after successful provisioning. Retry must use the
   // same provider identity and never release the unbound challenge.
   sql(`CREATE FUNCTION refuse_link() RETURNS trigger LANGUAGE plpgsql AS
@@ -249,7 +258,7 @@ async function test() {
   await api(operator, path, { action: "enroll" }, 500);
   sql("DROP TRIGGER refuse_link ON bundled_accounts; DROP FUNCTION refuse_link();");
   const pending = sql("SELECT subject FROM bundled_provisions");
-  assert.match(pending, /^\d+$/);
+  assert.equal(pending, provisioned);
   await api(operator, path, { action: "enroll" }, 409);
   sql(
     "UPDATE bundled_codes SET expires=clock_timestamp() WHERE subject IN (SELECT subject FROM bundled_provisions)",

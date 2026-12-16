@@ -97,11 +97,16 @@ mailbox or provider console is needed.
    enrollment. Enrollment alone grants no session. If the first account
    link fails after provisioning, wait five minutes before retrying with
    the same user and email. IAM reuses the saved provider identity.
+   Changing the email while a link is pending blocks enrollment.
+   Verify the original address independently before restoring it. If
+   it was wrong, keep the account disabled and investigate the mismatch.
 3. IAM access is off by default except for the first administrator.
    The saved role alone grants no IAM access. Even a viewer can read
    people, identity requests and workflows. For IAM staff only, check
    the role and choose **Approve IAM as** for that role. **Withdraw IAM
    access** ends their IAM sessions and leaves the other apps unchanged.
+   Changing an approved user's role keeps that approval, ends the
+   current IAM sessions and applies the new role at the next sign-in.
 4. Enroll and approve a second independent superadmin before onboarding staff.
    Prepare [emergency custody](bundled-custody.md) and a separate
    [restore witness](bundled-restore.md).
