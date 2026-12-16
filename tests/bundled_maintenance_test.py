@@ -113,6 +113,12 @@ class MaintenanceTest(unittest.TestCase):
         data = encrypted.read_bytes()
         self.assertNotIn((self.state / "keys/master.key").read_bytes(), data)
         result = subprocess.run(decrypt, input=data, capture_output=True, check=True)
+        restored = self.root / "restore"
+        restored.mkdir()
+        subprocess.run(["tar", "-xpf", "-"], cwd=restored, input=result.stdout, umask=0o022, check=True)
+        for directory in ("state", "snapshot", "state/keys", "state/keys/login", "state/enroll", "state/status"):
+            snap.private(restored / directory, directory=True)
+        self.assertEqual(snap.binding(restored / "state", self.values), snap.binding(self.state, self.values))
         with tarfile.open(fileobj=io.BytesIO(result.stdout)) as tar:
             self.assertNotIn("state/witness.key", tar.getnames())
             for path in ops.private_files(self.state):

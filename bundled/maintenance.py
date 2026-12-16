@@ -185,7 +185,10 @@ def archive(state, vault, destination, cert):
         with subprocess.Popen(encryption(cert), stdin=subprocess.PIPE, stdout=output) as proc:
             with proc.stdin, tarfile.open(fileobj=proc.stdin, mode="w|") as backup:
                 # Keep empty directories and permissions. Never archive live sockets.
-                for folder in ("custodians", "clients", "registration", "reader", "control", "withdraw"):
+                backup.add(state, "state", recursive=False)
+                backup.add(vault, "snapshot", recursive=False)
+                for folder in ("keys", "keys/login", "enroll", "status", "custodians",
+                               "clients", "registration", "reader", "control", "withdraw"):
                     path = state / folder
                     if path.exists():
                         require(path.is_dir() and path.resolve() == path)

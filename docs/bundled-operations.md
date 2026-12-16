@@ -170,8 +170,9 @@ still-sealed generation, with the original writers permanently isolated.
    ```
 
 2. Inspect the paths, then extract `sealed.tar` as the installation
-   user under the original private parent. Preserve modes with
-   `tar -xpf sealed.tar`. Check that `state` is 0700 and both
+   user under the original private parent. Set `umask 077` here too.
+   Preserve modes with `tar -xpf sealed.tar`. Check that `state`,
+   `snapshot` and `state/keys/login` are 0700 and both
    `state/control` and `state/reader` are 0711 so the web container can
    reach their sockets. Restore the exact checkout, user IDs, image pins
    from the archived `.env` and original paths. Keep the witness
