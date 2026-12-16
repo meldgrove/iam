@@ -35,6 +35,7 @@ def rehearsal(path, cfg):
                '[{{"subject":"old-sub","userId":42,"role":"superadmin"}}]');
             INSERT INTO native_identity(sub,bootstrap_user_id,privileged) VALUES ('old-sub',42,true);
             INSERT INTO native_credential(id,sub,data) VALUES ('old-key','old-sub','{{}}');
+            INSERT INTO native_binding(client,sub,revision) VALUES ('iam','old-sub','previous');
             INSERT INTO native_artifact(model,id,payload,expires_at) VALUES ('Session','old','old',now());
             INSERT INTO iam_session(id,user_id,created_at,expires_at,id_token)
               VALUES ('old',42,now(),now()+interval '1 hour','old');
@@ -59,10 +60,13 @@ def rehearsal(path, cfg):
     try:
         result = transfer(plan, *args)
         assert result["from"]["userId"] == "42" and result["counts"]["encrypted"] == 1
+        assert result["counts"]["bindings"] == 1
         assert not (plan / ".env").exists()
         install.compose(plan, "up", "-d", "--wait", "postgres", staging=True)
         for sql in [
-            "UPDATE native_identity SET privileged=false",
+            "UPDATE native_binding SET client='other'",
+            "UPDATE native_binding SET client='iam', sub='other'",
+            "UPDATE native_binding SET sub='old-sub'; UPDATE native_identity SET privileged=false",
             "UPDATE native_identity SET privileged=true; UPDATE iam_staff_revision SET links='[]'",
         ]:
             install.compose(plan, "exec", "-T", "postgres", "psql", "-Xq", "-U", "iam",
