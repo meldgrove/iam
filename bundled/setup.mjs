@@ -7,6 +7,7 @@ import { drainSessions, provider } from "./provider.mjs";
 import { harden } from "./policy.mjs";
 import { digest, provision, initial } from "./registration.mjs";
 import { inspect, replace } from "./transfer.mjs";
+import { add, createClient, credentialsFile, redirects, reserve } from "./clients.mjs";
 import { rotate } from "./rotate.mjs";
 
 const { ISSUER: issuer, APP_URL, EXPIRY } = process.env;
@@ -27,31 +28,22 @@ async function ready(fn) {
   throw new Error("Identity service not ready");
 }
 
-const redirects = {
-  iam: ["/oidc/callback/", "/login/"],
-  hub: ["/api/auth/callback/oidc", "/sign-in"],
-  crm: ["/api/auth/callback/oidc", "/login"],
-  event: ["/auth/callback", "/"],
-  helpdesk: ["/api/auth/callback/oidc", "/sign-in"],
-  backup: ["/api/auth/callback/oidc", "/sign-in"],
-};
-
 async function setup(db, action) {
   const settings = JSON.parse(read("installation.json"));
   const { admin, origins } = settings;
   assert.equal(APP_URL, origins.iam);
   assert.equal(issuer, settings.issuer);
   await db.query("BEGIN");
+  const apps = Object.keys(origins);
+  assert.ok(apps.includes("iam") && apps.every((app) => Object.hasOwn(redirects, app)));
   let plan;
   if (action === "setup") {
-    assert.deepEqual(Object.keys(origins).sort(), Object.keys(redirects).sort());
     await db.query("LOCK TABLE iam_user,iam_staff_revision IN EXCLUSIVE MODE");
     for (const table of ["iam_user", "iam_staff_revision", "iam_session", "native_identity"]) {
       const { rowCount } = await db.query("SELECT FROM " + table + " LIMIT 1");
       assert.equal(rowCount, 0);
     }
   } else {
-    assert.deepEqual(Object.keys(origins).sort(), ["hub", "iam"]);
     const evidence = JSON.parse(read("transfer.json"));
     plan = await inspect(db, settings, evidence);
     if (action === "review") {
@@ -91,27 +83,14 @@ async function setup(db, action) {
   assert.ok(organizationId && organizationId !== org);
   await harden({ api, organizationId, issuer });
   const { id: project } = await api("POST", "/management/v1/projects", { name: "Meldgrove" });
-  for (const [app, [callback, after]] of Object.entries(redirects)) {
+  for (const app of Object.keys(redirects)) {
     const origin = origins[app];
-    if (!origin) continue;
-    const { clientId, clientSecret } = await api(
-      "POST",
-      "/management/v1/projects/" + project + "/apps/oidc",
-      {
-        name: app.toUpperCase(),
-        redirectUris: [origin + callback],
-        postLogoutRedirectUris: [origin + after],
-        backChannelLogoutUri: origin + "/api/auth/backchannel-logout",
-        idTokenUserinfoAssertion: true,
-        responseTypes: ["OIDC_RESPONSE_TYPE_CODE"],
-        grantTypes: ["OIDC_GRANT_TYPE_AUTHORIZATION_CODE"],
-        appType: "OIDC_APP_TYPE_WEB",
-        authMethodType: app === "hub" ? "OIDC_AUTH_METHOD_TYPE_BASIC" : "OIDC_AUTH_METHOD_TYPE_POST",
-      },
-    );
-    assert.match(clientId, /^\d{1,32}$/);
-    assert.match(clientSecret, /^[A-Za-z0-9._~-]{24,}$/);
-    const credentials = { OIDC_CLIENT_ID: clientId, OIDC_CLIENT_SECRET: clientSecret };
+    if (!origin) {
+      await reserve({ api, org, app, issuer, save, ready, expiry: EXPIRY, project });
+      continue;
+    }
+    const credentials = await createClient(api, project, app, origin);
+    const clientId = credentials.OIDC_CLIENT_ID;
     if (app === "iam") {
       save("iam.json", JSON.stringify({ ...credentials, MEMBERS: organizationId }));
       const { subject, login } = await provision(api, organizationId, admin, "Administrator");
@@ -155,22 +134,7 @@ async function setup(db, action) {
         clientId,
         digest(token),
       ]);
-      const settings = {
-        APP_URL: origin,
-        OIDC_ISSUER: issuer,
-        ...credentials,
-        IAM_BUNDLED: 1,
-        IAM_ORIGIN: APP_URL,
-        IAM_ZITADEL_TOKEN: token,
-        ...(app === "hub" ? { DIRECTORY: "local", OIDC_PKCE: 1 } : { IAM_NATIVE: 1 }),
-        ...(app === "helpdesk" ? { DIRECTORY: "oidc" } : {}),
-      };
-      save(
-        "clients/" + app + ".env",
-        Object.entries(settings)
-          .map(([k, v]) => k + "=" + v + "\n")
-          .join(""),
-      );
+      save("clients/" + app + ".env", credentialsFile(app, origin, credentials, token, issuer, APP_URL));
     }
   }
   const { result } = await api("POST", "/v2/users/pats/search", {
@@ -229,6 +193,7 @@ try {
   else {
     await db.connect();
     if (["setup", "transfer", "review"].includes(action)) await setup(db, action);
+    else if (action === "add") await add({ db, dir, issuer, iam: APP_URL, ready, read });
     else if (action === "close-sessions") await closeSessions(db);
     else if (action === "first") await first(db);
     else throw new Error("Unknown operation");

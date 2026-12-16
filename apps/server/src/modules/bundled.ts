@@ -119,8 +119,10 @@ bundledAdmin.get("/:id", async (c) => {
   if (!config().IAM_BUNDLED) throw notFound();
   const id = idParam(c);
   const { rows } = await q()
-    .execute(sql`SELECT c.app, a.groups,b.login,b.subject, w.pending, h.revision::text AS recovery
- FROM bundled_clients c LEFT JOIN bundled_accounts b ON b.user_id=${id}
+    .execute(sql`SELECT c.app, a.groups,b.login,b.subject, w.pending, h.revision::text AS recovery,
+ NOT EXISTS(SELECT FROM iam_user u JOIN iam_staff_revision r ON r.active
+   WHERE u.id=b.user_id AND u.last_login>=r.created_at) AS onboarding
+ FROM (VALUES(1)) AS base(n) LEFT JOIN bundled_clients c ON true LEFT JOIN bundled_accounts b ON b.user_id=${id}
  LEFT JOIN bundled_assignments a ON a.app=c.app AND a.subject=b.subject
  LEFT JOIN bundled_revocations w ON w.subject=b.subject
  LEFT JOIN bundled_open_recoveries h ON h.subject=b.subject ORDER BY c.app`);
@@ -166,6 +168,8 @@ bundledAdmin.post("/:id", async (c) => {
       await lockBundledEditor(actor, id);
       const [target] = await q().select().from(users).where(eq(users.id, id));
       if (!target?.isActive || target.oidcSubject !== subject) throw refused();
+      const registered = await q().execute(sql`SELECT FROM bundled_clients WHERE app=${op.app}`);
+      if (!registered.rowCount) throw refused();
       await q().execute(sql`DELETE FROM bundled_assignments WHERE subject=${subject} AND app=${op.app}`);
       if (op.groups)
         await q().execute(

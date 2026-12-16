@@ -18,7 +18,7 @@ CREATE VIEW bundled_staff AS
   FROM iam_staff_revision r
   CROSS JOIN LATERAL jsonb_array_elements(r.links) AS link
   JOIN iam_user u ON u.id = (link->>'userId')::bigint AND u.oidc_subject = link->>'subject'
-  WHERE r.active AND r.policy->>'mode' = 'local' AND NOT (r.policy ? 'native')
+  WHERE r.active AND r.policy ? 'bundled' AND r.policy->>'mode' = 'local' AND NOT (r.policy ? 'native')
     AND u.role_source = 'local';
 
 -- Keep the previous approved bindings independent of the user and revision

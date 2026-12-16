@@ -5,19 +5,32 @@ passkeys and issues OpenID Connect tokens. IAM approves each numeric
 subject for specific apps. The apps still enforce their own staff roles.
 Existing installations keep their current issuer and sign-in method.
 
-**Release status.** Use isolated validation systems until compatible
-releases of all six apps are available, physical authenticators have
-passed the checks below and an independent human security review has
-cleared the integration. The regular guided installer still uses an
-external provider. Never switch modes by editing a running installation.
+**Release status.** Use isolated validation systems until the selected
+apps have compatible releases and the [physical passkey tests and independent
+human review](bundled-validation.md) pass. Ordinary upgrades keep the
+current provider. Never edit a populated installation to change issuer.
+
+## Choose a starting point
+
+- For a new installation, [prepare IAM](#prepare-a-fresh-installation),
+  [enroll the first administrator](#first-enrollment) and
+  [connect Hub and CRM](#connect-hub-and-crm). IAM also works alone.
+- For existing accounts, work only on isolated restores. Start with
+  [external IAM](bundled-migration.md) or the limited native IAM case
+  below. If IAM is new, install it first. Then transfer
+  [Hub](https://github.com/meldgrove/hub/blob/main/docs/identity-and-access.md#transfer-a-keycloak-hub)
+  and [CRM](https://github.com/meldgrove/crm/blob/main/docs/staff-identity.md#transfer-an-external-crm)
+  independently, using the same verified subject for each person.
+  Check the source restrictions in each guide before freezing writes.
+  Leave unsupported installations on the current provider.
 
 ## Transfer native IAM and Keycloak Hub
 
 This separate command works on **isolated copies only**. It supports a
 native IAM with one active, independent local superadmin, a registered
 passkey, no pending enrollment and no other identities or native clients.
-Managed people and connections can remain. Hub must have a pinned
-Keycloak directory. A normal upgrade and the fresh installer below
+Managed people and connections can remain. This example uses a pinned
+Keycloak directory in Hub. A normal upgrade and the fresh installer below
 never transfer accounts.
 
 1. Rehearse privately with disposable origins, passkeys and data. For
@@ -26,8 +39,8 @@ never transfer accounts.
    files, keys and databases for rollback. Use a matching trusted checkout
    and Docker host as below. Keep staged routes private and block outgoing
    integrations. Allow the required DNS, TLS and callback traffic.
-2. Use the settings example below with **only** `iam` and `hub` in
-   `origins`. Keep both app origins at cutover. Choose a new permanent
+2. Use the settings example below. Keep `iam` and `hub` at their original
+   origins. Include `crm` only if connecting it too. Choose a new permanent
    HTTPS issuer on a separate hostname. Set `admin` to the verified
    current administrator's address. Add a top-level
    `"backupAdmin": "backup@example.invalid"` for a separate account.
@@ -91,7 +104,8 @@ Python 3.10 or later. Treat Docker access like root access. Use a
 separate private parent directory for state. The installer creates its
 own project and volumes. Never reuse a previous state directory.
 
-Configure DNS for seven distinct permanent HTTPS names on port 443
+Configure DNS for distinct permanent HTTPS names on port 443
+for IAM, the issuer and each selected app
 **before installing**. ZITADEL checks callback addresses during client
 registration. If an app name does not resolve to an allowed public
 address, setup can stop before it publishes either listener. The issuer
@@ -100,9 +114,19 @@ trusted certificates. Allow ZITADEL to reach each app's public
 `/api/auth/backchannel-logout` over HTTPS. Keep its outbound address
 restrictions in place. Maintain accurate clocks on all hosts.
 
-Create a private JSON file such as `/srv/iam/settings.json`. Replace
-every example value and set `version` to the exact compatible IAM
-container tag. It has no default.
+For guided setup run the following command from the matching release.
+Enter the permanent sign-in domain and IAM domain, then enter `hub crm`
+for both apps, individual app names separated by spaces or a blank line
+for IAM alone. Confirm the issuer independently. No other app domains
+are needed.
+
+```sh
+./meldgrove install iam --bundled /srv/iam/state
+```
+
+For file-based setup, create a private JSON file such as
+`/srv/iam/settings.json`. Replace every example value. Set `version` to
+the exact compatible IAM container tag. It has no default.
 
 ```json
 {
@@ -114,10 +138,7 @@ container tag. It has no default.
   "origins": {
     "iam": "https://iam.example.invalid",
     "hub": "https://hub.example.invalid",
-    "crm": "https://crm.example.invalid",
-    "event": "https://event.example.invalid",
-    "helpdesk": "https://helpdesk.example.invalid",
-    "backup": "https://backup.example.invalid"
+    "crm": "https://crm.example.invalid"
   }
 }
 ```
@@ -126,9 +147,10 @@ container tag. It has no default.
 ./meldgrove bundled iam install /srv/iam/state /srv/iam/settings.json
 ```
 
-The installer creates two databases, registers six clients, disables
-the bootstrap human and revokes the setup token before publishing the
-listeners. If setup fails, isolate that project. Keep its state private,
+Both paths require `iam`. Any subset of `hub`, `crm`, `event`, `helpdesk`
+and `backup` can join. The installer creates two databases, registers
+the selected clients, disables the bootstrap human and revokes the
+setup token before publishing the listeners. If setup fails, isolate that project. Keep its state private,
 including any remaining bootstrap credentials. Do not start a partial
 installation manually.
 
@@ -159,7 +181,7 @@ mailbox or provider console is needed.
 ## Add staff and approve apps
 
 1. Under **Administration → Users and roles**, save a new active local
-   user, reopen the record and choose **Verify my passkey** as needed.
+   user. The saved record opens for enrollment. Choose **Verify my passkey** as needed.
    The approving superadmin needs a fresh IAM session and a verified
    passkey assertion, each less than five minutes old.
 2. Choose **Issue first enrollment code**. Verify the person's identity
@@ -186,18 +208,42 @@ mailbox or provider console is needed.
    An empty group list is still approval. **Withdraw** removes it.
    Replacing a grant invalidates sessions bound to its old revision.
 
-The fresh installer generates a private `state/clients/<app>.env` for each
-of Hub, CRM, Event, Helpdesk and Backup. Transfer only the matching
-file to that app's operator. Merge those settings into the fresh app's
-own configuration for all processes. Keep independent database and
-encryption secrets. Never copy IAM's state directory or share a client
-secret or status token between apps. Start each compatible app and
-complete its own staff setup.
+## Connect Hub and CRM
+
+For each selected app the installer writes `state/clients/<app>.env`.
+Transfer only the matching file to that app's operator. Use its settings
+for all processes. Keep independent database and encryption secrets.
+Never copy IAM's state directory or share a client secret or status
+token between apps.
+
+On fresh systems, the guided installer imports these files. In the
+matching checkout on each app host, use only its own command. Keep
+the handoff file at mode 0600. Confirm the app, IAM and sign-in domains
+against independent records. Choose separate free ports on shared hosts.
+
+```sh
+sudo ./meldgrove install hub --bundled /private/hub.env
+sudo ./meldgrove install crm --bundled /private/crm.env
+```
+
+Configure HTTPS. In IAM, approve each app for the verified first
+superadmin. Confirm protected recovery. Attempt Hub sign-in once to
+record the subject without a role. Leave CRM empty. In each app's
+checkout, run its command, enter the verified numeric subject and check
+the issuer and destination before confirming the application domain.
+Sign in again and verify the role.
+
+```sh
+sudo ./meldgrove first-admin hub
+sudo ./meldgrove first-admin crm
+```
 
 - Hub uses the local directory and PKCE. Approve the exact subject in
   IAM, sign in once and review the local role in Hub.
 - CRM and Helpdesk use their native staff mapping. Configure the
-  expected group names in each app. Helpdesk uses its OIDC directory.
+  expected group names in each app. Guided CRM uses `crm-viewers`,
+  `crm-staff` and `crm-managers` for viewer, member and manager.
+  Helpdesk uses its OIDC directory.
 - Event accepts explicit staff subjects and optional organizer groups.
 - Backup requires its own reviewed staff mapping for administrator
   access. Backup agents have separate credentials.
@@ -209,10 +255,30 @@ logout notifications and recheck access independently. Allow at most
 sessions are capped at 12 hours from authentication. Machine
 credentials have a separate lifecycle.
 
+### Connect another app later
+
+For a previously omitted app, prepare DNS and TLS first. From the
+original IAM checkout, register the permanent domain once.
+
+```sh
+./meldgrove bundled iam add /srv/iam/state crm https://crm.example.invalid
+```
+
+Setup reserves an empty project per omitted app. Only the offline setup
+command can use its dedicated registration credential. It can manage
+applications in that project. No redirect is reserved. The command
+retires the credential before granting access to the new client and
+writes its private handoff file. Adding Hub restarts IAM web for the
+switcher. Complete the app setup above and take a new backup.
+An interruption leaves registration pending. Correct any DNS or service
+failure and repeat the **same command**. Never delete the marker, change
+the domain during recovery or use this command to replace an app.
+Earlier installations without reserved projects cannot add apps this way.
+
 ## Withdraw or recover access
 
 Disable the IAM user and save. This stops IAM access, clears approvals
-for the other five apps and queues
+for the connected apps and queues
 provider deactivation and session removal. Monitor pending withdrawals.
 A disconnected provider can delay completion. Keep the account
 disabled until the queue drains.
@@ -242,12 +308,14 @@ passkey sign-in by the approving superadmin.
 ./meldgrove bundled iam rotate /srv/iam/state
 ```
 
-Use `start` to resume the same installation. Schedule `rotate` during
-a maintenance window **before** the five service tokens expire after
-90 days. Monitor the reported expiry and verify sign-in after rotation.
+Use `start` to resume the same installation. Set up [scheduled encrypted
+backups, rotation and compatible signed patch updates](bundled-operations.md).
+For manual operation schedule `rotate` during a maintenance window
+**before** the service and unused registration tokens expire after 90 days.
+Monitor the reported expiry and verify sign-in after rotation.
 Rotation temporarily stops sign-in services. If interrupted, rerun
 `rotate` before restarting or taking a snapshot. It reconciles the
-interrupted token with the saved credential and rotates all five again.
+interrupted token with the saved credential and rotates the full set.
 The installer records the new expiry only after success. Investigate
 any unexpected extra tokens before continuing. Never delete the pending
 marker or change a token file manually. Rotation leaves client secrets,
@@ -276,7 +344,7 @@ volumes and provider management interface private.
 - Have two separate custodians rehearse emergency recovery. Verify
   expiry, refusal of duplicate signatures and closure. Rehearse a
   restore against an independently administered witness.
-- Verify all six apps with the intended DNS, proxy, certificates and
+- Verify the selected apps with the intended DNS, proxy, certificates and
   release images. Check browser, personal API and AI access after
   withdrawal with logout delivery interrupted.
 - Obtain an independent human security review of enrollment, approval,

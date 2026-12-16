@@ -19,18 +19,32 @@ ORIGIN = re.compile(r"https[:]//(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]
 SERVICES = ("signin", "enrollment", "control", "gate", "reader", "revoker", "edge")
 
 
+def valid_origin(url):
+    return (
+        ORIGIN.fullmatch(url) and not url.endswith(".localhost")
+        and len(url[8:]) <= 253 and all(len(part) <= 63 for part in url[8:].split("."))
+    )
+
+
+def client_names(origins):
+    return ",".join(sorted(set(origins) - {"iam"}))
+
+
 def configuration(source, *, transfer=False):
-    data = json.loads(source.read_text())
+    return validate(json.loads(source.read_text()), transfer=transfer)
+
+
+def validate(data, *, transfer=False):
     fields = {"admin", "origins", "issuer", "version", "webPort", "loginPort"}
     if transfer:
         fields.add("backupAdmin")
     if set(data) != fields:
         raise ValueError("Check installation fields")
-    if set(data["origins"]) != ({"iam", "hub"} if transfer else set(APPS)):
+    if not isinstance(data["origins"], dict) or not {"iam"} <= set(data["origins"]) <= set(APPS):
         raise ValueError("Check app origins")
     urls = [data["issuer"], *data["origins"].values()]
     if len(set(urls)) != len(urls) or not all(
-        ORIGIN.fullmatch(x) and not x.endswith(".localhost") for x in urls
+        valid_origin(x) for x in urls
     ):
         raise ValueError("Use distinct canonical HTTPS origins on port 443")
     for name in ("admin", "backupAdmin") if transfer else ("admin",):
@@ -42,7 +56,7 @@ def configuration(source, *, transfer=False):
     if transfer and data["admin"] == data["backupAdmin"]:
         raise ValueError("Choose two separate administrators")
     if (
-        not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,100}", data["version"])
+        not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,100}(?:@sha256:[0-9a-f]{64})?", data["version"])
         or data["version"] == "latest"
     ):
         raise ValueError("Pin the IAM release")
@@ -125,6 +139,7 @@ def prepare(state, cfg, *, source_key=None):
     for name in (
         "keys/login",
         "clients",
+        "registration",
         "enroll",
         "status",
         "control",
@@ -167,7 +182,8 @@ def prepare(state, cfg, *, source_key=None):
         APP_URL=cfg["origins"]["iam"],
         OIDC_ISSUER=cfg["issuer"],
         IAM_VERSION=cfg["version"],
-        HUB_ORIGIN=cfg["origins"]["hub"],
+        HUB_ORIGIN=cfg["origins"].get("hub", ""),
+        BUNDLED_APPS=client_names(cfg["origins"]),
         LOGIN_HOST=cfg["issuer"][8:],
         IAM_PORT=cfg["webPort"],
         IAM_LOGIN_PORT=cfg["loginPort"],
@@ -175,7 +191,7 @@ def prepare(state, cfg, *, source_key=None):
         ENCRYPTION_KEY=base64.urlsafe_b64encode(secrets.token_bytes(32)).decode(),
     )
     if source_key is not None:
-        values.update(ENCRYPTION_KEY=source_key, READ_ONLY=1, BUNDLED_HUB_ONLY=1)
+        values.update(ENCRYPTION_KEY=source_key, READ_ONLY=1)
     save(
         state / ".bootstrap",
         dict(
@@ -192,7 +208,11 @@ def prepare(state, cfg, *, source_key=None):
 
 
 def install(state, source):
-    values = prepare(state, configuration(source))
+    install_config(state, configuration(source))
+
+
+def install_config(state, cfg):
+    values = prepare(state, cfg)
     compose(state, "up", "-d", "--wait", "postgres", "identity-db", staging=True)
     compose(state, "run", "--rm", "--no-deps", "-T", "migrate", staging=True)
     finish(state, values)
@@ -242,21 +262,112 @@ def start(state, *, worker=True):
     compose(state, "up", "-d", "--wait", "provider", *SERVICES, "web", *(["worker"] if worker else []))
 
 
+def rotate(state, values):
+    env = state / ".env"
+    rotation = state / "rotation.pending"
+    if not rotation.exists():
+        write(rotation, "rotate")
+    compose(state, "stop", *SERVICES)
+    compose(state, "up", "-d", "--wait", "provider")
+    values["TOKEN_EXPIRY"] = expiry()
+    operation(state, "rotate", next_expiry=values["TOKEN_EXPIRY"])
+    save(env, values)
+    rotation.unlink()
+    compose(state, "up", "-d", "--force-recreate", "--no-deps", *SERVICES)
+    print("Rotated service credentials. Next expiry", values["TOKEN_EXPIRY"])
+
+
+def add_app(state, values, app, origin):
+    # A retry may only finish the exact registration that was interrupted.
+    cfg_file = state / "installation.json"
+    cfg = configuration(cfg_file, transfer="backupAdmin" in json.loads(cfg_file.read_text()))
+    origins = cfg["origins"]
+    if (app not in APPS[1:] or not valid_origin(origin)
+            or cfg["issuer"] != values["OIDC_ISSUER"] or origins["iam"] != values["APP_URL"]
+            or origin == cfg["issuer"] or any(v == origin for k,v in origins.items() if k != app)):
+        raise ValueError("Check application and distinct HTTPS origin")
+    marker = state / "app.pending"
+    request = json.dumps(dict(app=app, origin=origin))
+    before = client_names({k: v for k,v in origins.items() if k != app})
+    after = client_names(dict(origins, **{app: origin}))
+    if marker.exists():
+        if (marker.read_text() != request or origins.get(app, origin) != origin
+                or values.get("BUNDLED_APPS") not in (before, after)):
+            raise ValueError("Finish the same app registration first")
+    else:
+        if (app in origins or values.get("BUNDLED_APPS") != before
+                or not (state / "registration" / (app + ".pat")).is_file()
+                or (state / "clients" / (app + ".env")).exists()):
+            raise ValueError("App already configured or no registration available")
+        write(marker, request)
+    operation(state, "add")
+    origins[app] = origin
+    tmp = state / "installation.new"
+    tmp.unlink(missing_ok=True)
+    write(tmp, json.dumps(cfg))
+    tmp.replace(cfg_file)
+    values.update(BUNDLED_APPS=after, HUB_ORIGIN=origins.get("hub", ""))
+    save(state / ".env", values)
+    if app == "hub":
+        # Pick up the switcher origin without starting a stopped transfer worker.
+        compose(state, "up", "-d", "--wait", "--no-deps", "web")
+    marker.unlink()
+    for suffix in (".credentials", ".json"):
+        (state / "registration" / (app + suffix)).unlink(missing_ok=True)
+    print("Registered", app, "at", origin, "using", state / "clients" / (app + ".env"))
+
+
+def guide(version):
+    if not sys.stdin.isatty() or not sys.stdout.isatty():
+        raise ValueError("Use a private terminal")
+    print("New installation. Set up DNS for the apps and a permanent sign-in host first.")
+    def origin(label):
+        host = input(label + " domain > ").strip().lower().removeprefix("https://")
+        if not valid_origin("https://" + host):
+            raise ValueError("Use a domain without a path or port")
+        return "https://" + host
+
+    issuer = origin("Passkey sign-in")
+    origins = {"iam": origin("IAM")}
+    selected = input("Apps to connect (hub crm helpdesk event backup, blank for IAM alone) > ").split()
+    if len(set(selected)) != len(selected) or not set(selected) <= set(APPS[1:]):
+        raise ValueError("Choose each supported app at most once")
+    for app in selected:
+        origins[app] = origin(app.upper())
+    admin = input("First superadmin email > ").strip().lower()
+    cfg = validate(dict(origins=origins, issuer=issuer, admin=admin, version=version,
+                        webPort=int(input("IAM loopback port [8000] > ") or 8000),
+                        loginPort=int(input("Sign-in loopback port [8001] > ") or 8001)))
+    print("First administrator", admin, "on", origins["iam"])
+    for name in selected:
+        print(name, origins[name])
+    if input("Confirm the permanent sign-in domain > ") != issuer[8:]:
+        raise ValueError("Sign-in origin not confirmed")
+    return cfg
+
+
 def main():
     os.umask(0o077)
     cli = argparse.ArgumentParser(description=__doc__)
-    cli.add_argument("action", choices=("install", "start", "first", "rotate"))
+    cli.add_argument("action", choices=("install", "start", "first", "rotate", "add", "guide"))
     cli.add_argument("state", type=Path)
-    cli.add_argument("config", type=Path, nargs="?")
+    cli.add_argument("config", nargs="?")
+    cli.add_argument("origin", nargs="?")
     args = cli.parse_args()
+    if args.action == "add":
+        if not args.config or not args.origin or str(args.config) not in APPS[1:]:
+            cli.error("Supply app and HTTPS origin")
+    elif args.origin or (args.config is not None) != (args.action in ("install", "guide")):
+        cli.error("Only install takes a configuration file")
     if args.state.is_symlink() or args.state.absolute() != args.state.resolve():
         raise ValueError("Choose a direct installation path")
     state = args.state.resolve()
-    if args.action == "install":
-        if not args.config:
-            cli.error("Supply the installation JSON")
-        install(state, args.config)
-        print("Installed. Set up HTTPS, then run first from a private terminal.")
+    if args.action in ("install", "guide"):
+        cfg = guide(args.config) if args.action == "guide" else configuration(Path(args.config))
+        install_config(state, cfg)
+        print("Configure HTTPS for IAM and login on loopback ports", cfg["webPort"], "and", cfg["loginPort"])
+        print("Run ./meldgrove bundled iam first", state, "in a private terminal.")
+        print("Private app settings:", state / "clients")
         return
     if (
         state.stat().st_mode & 0o077
@@ -266,6 +377,8 @@ def main():
         raise ValueError("Use an existing private installation directory")
     lock = (state / ".lock").open("a")
     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    if (state / "update.pending").exists():
+        raise ValueError("Finish the interrupted update first")
     if (state / "snapshot.pending").exists():
         raise ValueError("Restore or retire the pending snapshot before restarting")
     env = state / ".env"
@@ -288,6 +401,8 @@ def main():
         or not re.fullmatch("iam-[a-f0-9]{16}", values["COMPOSE_PROJECT_NAME"])
     ):
         raise ValueError("Settings belong to a different installation")
+    if (state / "app.pending").exists() and args.action != "add":
+        raise ValueError("Complete the pending app registration first")
     rotation = state / "rotation.pending"
     if rotation.exists() and args.action != "rotate":
         raise ValueError("Finish the interrupted rotation before restarting")
@@ -311,7 +426,9 @@ def main():
         compose(state, "up", "-d", "--wait", "postgres", "provider")
         operation(state, "close-sessions")
         pending.unlink()
-    if args.action == "start":
+    if args.action == "add":
+        add_app(state, values, str(args.config), args.origin)
+    elif args.action == "start":
         start(state)
     elif args.action == "first":
         if not sys.stdout.isatty():
@@ -321,16 +438,7 @@ def main():
         print("Subject", result["subject"])
         print("Single-use code, expires in five minutes", result["code"])
     else:
-        if not rotation.exists():
-            write(rotation, "rotate")
-        compose(state, "stop", *SERVICES)
-        compose(state, "up", "-d", "--wait", "provider")
-        values["TOKEN_EXPIRY"] = expiry()
-        operation(state, "rotate", next_expiry=values["TOKEN_EXPIRY"])
-        save(env, values)
-        rotation.unlink()
-        compose(state, "up", "-d", "--force-recreate", "--no-deps", *SERVICES)
-        print("Rotated service credentials. Next expiry", values["TOKEN_EXPIRY"])
+        rotate(state, values)
 
 
 if __name__ == "__main__":

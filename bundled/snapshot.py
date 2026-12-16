@@ -217,6 +217,12 @@ def binding(state, values):
     # ZITADEL may create this one token as 0644 inside a 0700 directory.
     private(state / "keys/login", directory=True)
     tokens = [digest(read(state / name, readable=name == "keys/login/login.pat")) for name in FILES]
+    if "BUNDLED_APPS" in values:
+        tokens.append(digest(read(state / "installation.json")))
+        for folder in ("registration", "clients"):
+            private(state / folder, directory=True)
+            for path in sorted((state / folder).iterdir()):
+                tokens.append([folder, path.name, digest(read(path))])
     custodians = state / "custodians"
     private(custodians, directory=True)
     public = [custodians / "1.pem", custodians / "2.pem"]
@@ -303,7 +309,7 @@ SELECT encode(sha256(convert_to(jsonb_build_array(
 WHERE EXISTS (SELECT FROM iam_staff_revision WHERE active AND policy->>'issuer'='{issuer}'
                   AND policy->>'bundled'='{app}' AND policy->>'clientId'='{client}')
   AND EXISTS (SELECT FROM bundled_staff WHERE is_active)
-  AND (SELECT array_agg(app ORDER BY app) FROM bundled_clients) = {clients}
+  AND ARRAY(SELECT app FROM bundled_clients ORDER BY app) = {clients}
   AND NOT EXISTS (SELECT FROM bundled_reserve
                   WHERE closed IS NULL AND (opened IS NOT NULL OR deadline > clock_timestamp()))
   AND NOT EXISTS (SELECT FROM bundled_revocations WHERE pending)
@@ -323,11 +329,14 @@ HAVING count(*) > 0 AND EXISTS (SELECT FROM projections.instance_domains WHERE d
 
 
 def fingerprints(state, values, names):
+    legacy = "hub" if values.get("BUNDLED_HUB_ONLY") == "1" else "backup,crm,event,helpdesk,hub"
+    configured = values.get("BUNDLED_APPS", legacy)
+    clients = configured.split(",") if configured else []
+    require(clients == sorted(set(clients)) and set(clients) <= {"hub","crm","event","helpdesk","backup"})
     queries = {
         "iam": AUTHORIZATION.format(
             issuer=values["OIDC_ISSUER"], app=values["APP_URL"], client=values["OIDC_CLIENT_ID"],
-            clients="ARRAY['hub']" if values.get("BUNDLED_HUB_ONLY") == "1"
-            else "ARRAY['backup','crm','event','helpdesk','hub']",
+            clients="ARRAY[" + ",".join("'" + app + "'" for app in clients) + "]::text[]",
         ),
         "provider": EVENTS.format(domain=values["OIDC_ISSUER"][8:]),
     }
@@ -453,7 +462,7 @@ def verify_restored(state, generation, names):
     )
 
 
-def use(state, vault, values, names, pending, operation):
+def use(state, vault, values, names, pending, operation, *, prepare=None):
     private(vault, directory=True)
     require({item.name for item in vault.iterdir()} == {*STORES, "manifest"})
     generation = read(pending).decode()
@@ -481,6 +490,8 @@ def use(state, vault, values, names, pending, operation):
                 query = f"SELECT NOT EXISTS (SELECT FROM pg_database WHERE datname='{db}');"
                 require(sql(state, store, "template1", query) == "t")
             remote(state, operation, generation, digest(raw))
+            if prepare:
+                prepare(state, values)
             restore(state, generation, copies, restored)
             names = restored
         if operation != "resume":
@@ -513,6 +524,8 @@ def run(operation, state, vault):
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         require(not (state / "sessions.pending").exists())
         require(not (state / "rotation.pending").exists())
+        require(not (state / "app.pending").exists())
+        require(not (state / "update.pending").exists())
         pending = state / "snapshot.pending"
         values = settings(state)
         names = databases(values)

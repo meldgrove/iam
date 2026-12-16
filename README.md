@@ -31,8 +31,9 @@ them should have, and the onboarding and offboarding that follow from it.
   or an [external OpenID Connect provider](docs/authentication.md) such as Keycloak.
   Choose roles from provider groups or explicit local assignments.
 
-For a fresh, isolated evaluation, see [bundled ZITADEL](docs/bundled.md)
-and its release requirements.
+For shared sign-in with Hub and CRM, see [bundled ZITADEL](docs/bundled.md),
+its offline transfer procedures and release requirements. Use isolated
+validation systems until the release checks pass.
 
 ## Install on Linux
 
