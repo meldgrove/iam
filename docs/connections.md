@@ -172,6 +172,10 @@ own client (docs/authentication.md).
   no work email.
 - If Keycloak already has the user (HTTP 409), the app links it and enables it
   again, unless its email differs from the work email.
+- An account found by its email is taken over even if Keycloak marks that email
+  as not verified, as accounts made by an admin often are. So nobody may be able
+  to claim a future colleague's address: keep **User registration** off in the
+  realm, and don't let people change their email without confirming the new one.
 - A failed setup email or temporary password only adds a note to the job; the
   user exists. The note says where to send the email by hand.
 - Existing users keep their first and last name in sync. Username and email are

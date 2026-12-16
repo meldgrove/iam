@@ -51,10 +51,7 @@ export function saveClient(actor: User, input: ClientInput, id?: string) {
         )
       )
         throw conflict("Register a new client to change callback addresses.");
-      await q()
-        .update(nativeClients)
-        .set({ registration: input, revision: randomUUID() })
-        .where(eq(nativeClients.id, id));
+      await q().update(nativeClients).set({ registration: input }).where(eq(nativeClients.id, id));
       issued = { id };
     } else {
       const clientId = randomUUID();
@@ -81,7 +78,7 @@ export function disableClient(actor: User, id: string) {
   return atomic(async () => {
     const [row] = await q()
       .update(nativeClients)
-      .set({ enabled: false, revision: randomUUID() })
+      .set({ enabled: false })
       .where(and(eq(nativeClients.id, id), eq(nativeClients.enabled, true)))
       .returning({ id: nativeClients.id });
     if (!row) throw notFound();

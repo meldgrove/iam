@@ -1013,6 +1013,7 @@ export const nativeClients = pgTable("native_client", {
   enabled: boolean("enabled").notNull().default(true),
   secret: text("secret").notNull(),
   registration: jsonb("registration").$type<ClientInput>().notNull(),
+  /** Not used any more (native/directory.ts: a person's rights in the app decide). Kept for a rollback. */
   revision: uuid("revision").notNull().defaultRandom(),
 });
 
