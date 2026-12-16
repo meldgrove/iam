@@ -193,7 +193,8 @@ try {
   else {
     await db.connect();
     if (["setup", "transfer", "review"].includes(action)) await setup(db, action);
-    else if (action === "add") await add({ db, dir, issuer, iam: APP_URL, ready, read });
+    else if (action === "add" || action === "cancel-add")
+      await add({ db, dir, issuer, iam: APP_URL, ready, read, cancel: action === "cancel-add" });
     else if (action === "close-sessions") await closeSessions(db);
     else if (action === "first") await first(db);
     else throw new Error("Unknown operation");

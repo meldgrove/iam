@@ -47,7 +47,10 @@ python3 bundled/transfer.py /srv/iam/review /srv/iam/settings.json /srv/iam/iam.
 Check the private output against an independent inventory. Verify the
 source subject and superadmin ID, all staff IDs, subjects, roles, active
 states, person links, selected apps, destinations and dump digest.
-The last group-derived roles become local roles. Only the selected
+The last group-derived roles become local roles. For a provider role,
+`directory_expired: true` marks a missing or expired grant. Recheck
+each role with the owner before approving IAM access. If a grant
+expires between review and apply, repeat the review. Only the selected
 superadmin starts with IAM approval. After review, repeat with a second
 new state directory and the returned checksum.
 

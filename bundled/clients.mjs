@@ -39,6 +39,16 @@ export async function reserve({ api, org, app, issuer, save, ready, expiry, proj
   save("registration/" + app + ".pat", token);
 }
 
+async function unpublishedClient(api, base) {
+  const { result = [], details } = await api("POST", base + "/_search", {});
+  assert.ok(
+    Array.isArray(result) && result.length <= 1 && Number(details.totalResult ?? 0) === result.length,
+  );
+  if (!result.length) return undefined;
+  assert.ok(number.test(result[0].id));
+  return result[0];
+}
+
 export async function createClient(api, project, app, origin, resume = false) {
   const [callback, after] = redirects[app];
   const base = projects + "/" + project + "/apps";
@@ -55,16 +65,11 @@ export async function createClient(api, project, app, origin, resume = false) {
   };
   // Only an unpublished slot with the same pending request may recover
   // a lost create response. Never replace an active app's client secret.
-  let existing;
-  if (resume) {
-    const { result = [], details } = await api("POST", base + "/_search", {});
-    assert.ok(result.length <= 1 && Number(details.totalResult ?? 0) === result.length);
-    existing = result[0];
-  }
+  const existing = resume ? await unpublishedClient(api, base) : undefined;
   let clientId, clientSecret;
   if (existing) {
     const { id, name, oidcConfig: oidc } = existing;
-    assert.ok(number.test(id) && name === config.name);
+    assert.equal(name, config.name);
     // The v1 protobuf JSON response omits zero-valued WEB and BASIC enums.
     const actual = { appType: "OIDC_APP_TYPE_WEB", authMethodType: "OIDC_AUTH_METHOD_TYPE_BASIC", ...oidc };
     for (const key of Object.keys(config).filter((k) => k !== "name"))
@@ -97,7 +102,10 @@ export function credentialsFile(app, origin, credentials, token, issuer, iam) {
     .join("");
 }
 
-export async function add({ db, dir, issuer, iam, ready, read }) {
+export async function add({ db, dir, issuer, iam, ready, read, cancel }) {
+  // A setup container can outlive its launcher. Finish the previous operation
+  // before deciding whether its project is still empty.
+  await db.query("SELECT pg_advisory_lock(hashtextextended('bundled.register',0))");
   const { app, origin } = JSON.parse(read("app.pending"));
   assert.ok(
     app !== "iam" &&
@@ -114,6 +122,13 @@ export async function add({ db, dir, issuer, iam, ready, read }) {
   const {
     rows: [current],
   } = await db.query("SELECT client,digest FROM bundled_clients WHERE app=$1", [app]);
+  if (cancel) {
+    assert.ok(!current && !existsSync(client) && !existsSync(saved) && !existsSync(saved + ".new"));
+    const api = provider(issuer, read(file + ".pat"));
+    assert.equal(await unpublishedClient(api, projects + "/" + slot + "/apps"), undefined);
+    unlinkSync(dir + "/app.pending");
+    return;
+  }
   if (!existsSync(saved)) {
     assert.ok(!current && !existsSync(client));
     const api = provider(issuer, read(file + ".pat"));

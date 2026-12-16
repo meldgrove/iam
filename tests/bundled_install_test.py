@@ -45,7 +45,32 @@ class InstallTest(unittest.TestCase):
                 else:
                     self.assertEqual(install.guide("1.0.0"), configuration(hub=HUB, crm=CRM))
 
-    def test_recover_same_add_only(self):
+    def test_cancel_only_for_an_existing_request(self):
+        with (patch("sys.stdin.isatty", return_value=True),
+              patch("sys.stdout.isatty", return_value=True),
+              patch("builtins.input", return_value="cancel")):
+            with self.assertRaises(ValueError):
+                install.registration_choice("crm", CRM, IAM, False)
+            self.assertEqual(install.registration_choice("crm", CRM, IAM, True), "cancel")
+
+    def test_typo_does_not_lock_state(self):
+        with tempfile.TemporaryDirectory() as folder:
+            state = Path(folder).resolve() / "state"
+            values = install.prepare(state, configuration())
+            install.write(state / "registration/crm.pat", "fixture")
+            with (patch("sys.stdin.isatty", return_value=True),
+                  patch("sys.stdout.isatty", return_value=True),
+                  patch("builtins.input", return_value="crm.example.invalid"),
+                  patch.object(install, "operation") as operation):
+                with self.assertRaises(ValueError):
+                    install.add_app(state, values, "crm", "https://crn.example.invalid")
+                self.assertFalse((state / "app.pending").exists())
+                operation.assert_not_called()
+
+    @patch("sys.stdin.isatty", return_value=True)
+    @patch("sys.stdout.isatty", return_value=True)
+    @patch("builtins.input", return_value="crm.example.invalid")
+    def test_recover_same_add_only(self, *_):
         with tempfile.TemporaryDirectory() as folder:
             state = Path(folder).resolve() / "state"
             values = install.prepare(state, configuration())
@@ -63,6 +88,13 @@ class InstallTest(unittest.TestCase):
                 install.add_app(state, values, "crm", CRM)
                 operation.assert_called_once_with(state, "add")
                 self.assertEqual(values["BUNDLED_APPS"], "crm")
+                self.assertFalse((state / "app.pending").exists())
+                # A crash during cleanup must not require the deleted staging files.
+                install.write(state / "clients/crm.env", "already published")
+                (state / "registration/crm.pat").unlink()
+                install.write(state / "app.pending", json.dumps(dict(app="crm", origin=CRM)))
+                install.add_app(state, values, "crm", CRM)
+                operation.assert_called_once_with(state, "add")
                 self.assertFalse((state / "app.pending").exists())
                 with self.assertRaises(ValueError):
                     install.add_app(state, values, "crm", CRM)

@@ -8,6 +8,7 @@ import secrets
 import socket
 import subprocess
 import sys
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "bundled"))
@@ -141,6 +142,13 @@ proxy_buffers 8 32k;
         assert not (state / "keys/operator.pat").exists()
         values = {k:v[1:-1] for k,v in (line.split("=",1) for line in (state / ".env").read_text().splitlines())}
         install.save = save
+        # Before any client exists the operator can cancel a misspelled domain.
+        bad = "https://crn.example.invalid"
+        install.write(state / "app.pending", json.dumps(dict(app="crm", origin=bad)))
+        with patch.object(install, "registration_choice", return_value="cancel"):
+            install.add_app(state, values, "crm", bad)
+        assert not (state / "app.pending").exists()
+        assert (state / "registration/crm.pat").is_file()
         # Simulate a lost provider response. No client secret has been saved yet.
         install.write(state / "app.pending", json.dumps(dict(app="crm", origin="https://crm.example.invalid")))
         compose(state, "run", "--rm", "-T", "--no-deps", "identity-setup", "node",
@@ -152,8 +160,17 @@ proxy_buffers 8 32k;
             const api = provider(process.env.ISSUER, read("pat"));
             await createClient(api, JSON.parse(read("json")).slot, "crm", "https://crm.example.invalid");
         """)
-        install.add_app(state, values, "crm", "https://crm.example.invalid")
-        assert not (state / "registration/crm.pat").exists()
+        with patch.object(install, "registration_choice", return_value="cancel"):
+            try:
+                install.add_app(state, values, "crm", "https://crm.example.invalid")
+            except subprocess.CalledProcessError:
+                assert (state / "app.pending").is_file()
+            else:
+                raise AssertionError("Abandoned a project with an existing client")
+        with patch.object(install, "registration_choice", return_value="add"):
+            install.add_app(state, values, "crm", "https://crm.example.invalid")
+        assert list((state / "registration").glob("crm.*")) == []
+        assert not (state / "app.pending").exists()
         assert values["BUNDLED_APPS"] == "crm,hub"
         assert {file.name for file in (state / "clients").iterdir()} == {"hub.env","crm.env"}
         try:

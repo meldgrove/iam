@@ -73,16 +73,20 @@ def write(path, data):
         os.fsync(stream.fileno())
 
 
-def save(path, values):
+def replace_file(path, data):
     tmp = path.with_suffix(".new")
     tmp.unlink(missing_ok=True)
+    write(tmp, data)
+    tmp.replace(path)
+
+
+def save(path, values):
     text = ""
     for key, value in values.items():
         if any(c in str(value) for c in "'\r\n"):
             raise ValueError("Invalid setting")
         text += f"{key}='{value}'\n"
-    write(tmp, text)
-    tmp.replace(path)
+    replace_file(path, text)
 
 
 def expiry():
@@ -277,6 +281,20 @@ def rotate(state, values):
     print("Rotated service credentials. Next expiry", values["TOKEN_EXPIRY"])
 
 
+def registration_choice(app, origin, iam, pending):
+    if not sys.stdin.isatty() or not sys.stdout.isatty():
+        raise ValueError("Confirm the application in a private terminal")
+    print("Register", app, "at", origin, "with IAM at", iam)
+    if pending:
+        print("Type cancel to abandon this request only if the provider project is empty.")
+    answer = input("Verify the owner and type the permanent app domain > ")
+    if pending and answer == "cancel":
+        return "cancel"
+    if answer != origin[8:]:
+        raise ValueError("Application domain did not match")
+    return "add"
+
+
 def add_app(state, values, app, origin):
     # A retry may only finish the exact registration that was interrupted.
     cfg_file = state / "installation.json"
@@ -290,7 +308,8 @@ def add_app(state, values, app, origin):
     request = json.dumps(dict(app=app, origin=origin))
     before = client_names({k: v for k,v in origins.items() if k != app})
     after = client_names(dict(origins, **{app: origin}))
-    if marker.exists():
+    pending = marker.exists()
+    if pending:
         if (marker.read_text() != request or origins.get(app, origin) != origin
                 or values.get("BUNDLED_APPS") not in (before, after)):
             raise ValueError("Finish the same app registration first")
@@ -299,21 +318,32 @@ def add_app(state, values, app, origin):
                 or not (state / "registration" / (app + ".pat")).is_file()
                 or (state / "clients" / (app + ".env")).exists()):
             raise ValueError("App already configured or no registration available")
-        write(marker, request)
-    operation(state, "add")
+    choice = registration_choice(app, origin, origins["iam"], pending)
+    if choice == "cancel":
+        if app in origins or values.get("BUNDLED_APPS") != before:
+            raise ValueError("Registration already published")
+        operation(state, "cancel-add")
+        print("Cancelled the empty registration for", app)
+        return
+    if not pending:
+        replace_file(marker, request)
+    # Both settings files are committed only after the private handoff exists.
+    # A retry during cleanup no longer needs the staged secret or slot.
+    if app in origins and values.get("BUNDLED_APPS") == after:
+        if not (state / "clients" / (app + ".env")).is_file():
+            raise ValueError("Missing published client")
+    else:
+        operation(state, "add")
     origins[app] = origin
-    tmp = state / "installation.new"
-    tmp.unlink(missing_ok=True)
-    write(tmp, json.dumps(cfg))
-    tmp.replace(cfg_file)
+    replace_file(cfg_file, json.dumps(cfg))
     values.update(BUNDLED_APPS=after, HUB_ORIGIN=origins.get("hub", ""))
     save(state / ".env", values)
     if app == "hub":
         # Pick up the switcher origin without starting a stopped transfer worker.
         compose(state, "up", "-d", "--wait", "--no-deps", "web")
-    marker.unlink()
     for suffix in (".credentials", ".json"):
         (state / "registration" / (app + suffix)).unlink(missing_ok=True)
+    marker.unlink()
     print("Registered", app, "at", origin, "using", state / "clients" / (app + ".env"))
 
 

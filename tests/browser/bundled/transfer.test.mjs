@@ -50,7 +50,8 @@ for (const mode of ["local", "groups"]) {
       const groups = mode === "groups";
       if (groups)
         await db.query(`UPDATE iam_user SET role_source='provider',
-        directory_expires_at = now() + interval '10 minutes' WHERE oidc_subject IS NOT NULL`);
+        directory_expires_at = CASE WHEN id=43 THEN now() ELSE now() + interval '10 minutes' END
+        WHERE oidc_subject IS NOT NULL`);
       const links = [
         {
           userId: 42,
@@ -83,6 +84,7 @@ for (const mode of ["local", "groups"]) {
       const plan = await review();
       assert.equal(plan.from.userId, "42");
       assert.equal(plan.staff.length, 4);
+      assert.equal(plan.staff.find((u) => u.id === "43").directory_expired, groups ? true : null);
       for (const sql of [
         "UPDATE iam_user SET is_active=false WHERE id=42",
         "UPDATE iam_user SET person_id=NULL WHERE id=43; UPDATE iam_user SET person_id=7 WHERE id=42",

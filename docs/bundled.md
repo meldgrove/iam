@@ -115,6 +115,8 @@ trusted certificates. Allow ZITADEL to reach each app's public
 restrictions in place. Maintain accurate clocks on all hosts.
 
 For guided setup run the following command from the matching release.
+Keep `--bundled` immediately after `install iam` and the state path as a
+separate argument. Put an optional `--version VERSION` last.
 Enter the permanent sign-in domain and IAM domain, then enter `hub crm`
 for both apps, individual app names separated by spaces or a blank line
 for IAM alone. Confirm the issuer independently. No other app domains
@@ -258,7 +260,9 @@ credentials have a separate lifecycle.
 ### Connect another app later
 
 For a previously omitted app, prepare DNS and TLS first. From the
-original IAM checkout, register the permanent domain once.
+original IAM checkout, register the permanent domain once in a private
+terminal. Check the IAM address and app, verify ownership independently
+and type the exact app domain. A mismatch leaves the state unchanged.
 
 ```sh
 ./meldgrove bundled iam add /srv/iam/state crm https://crm.example.invalid
@@ -270,9 +274,15 @@ applications in that project. No redirect is reserved. The command
 retires the credential before granting access to the new client and
 writes its private handoff file. Adding Hub restarts IAM web for the
 switcher. Complete the app setup above and take a new backup.
-An interruption leaves registration pending. Correct any DNS or service
-failure and repeat the **same command**. Never delete the marker, change
-the domain during recovery or use this command to replace an app.
+
+An interruption leaves registration pending. This pauses maintenance.
+Repeat the **same command** with the original address. Enter the domain
+to finish, or type `cancel` to abandon a mistake. Cancellation requires
+a successful check that the reserved project is empty, with no saved
+credentials, handoff or IAM client. It keeps the reservation available
+for a new command. If the check fails, restore service connectivity
+and retry. Once a client exists, only completion at the confirmed address
+is supported. Never remove the marker or change the address by hand.
 Earlier installations without reserved projects cannot add apps this way.
 
 ## Withdraw or recover access
