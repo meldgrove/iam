@@ -76,6 +76,9 @@ for (const mode of ["local", "groups"]) {
         const file = readFileSync(new URL("../../../bundled/" + name + ".sql", import.meta.url), "utf8");
         await db.query(file.replace(/:'[a-z]+'/g, () => "'" + randomBytes(32).toString("hex") + "'"));
       }
+      // Old OIDC links must never be treated as bundled identities, even before cutover.
+      assert.equal((await db.query("SELECT FROM bundled_staff")).rowCount, 0);
+      assert.equal((await db.query("SELECT FROM bundled_bindings")).rowCount, 0);
       const review = (input = evidence) => inspect(db, settings, input);
       await assert.rejects(review({ ...evidence, sourceAdminId: null }));
       await assert.rejects(review({ ...evidence, sourceAdminId: "43" }));
