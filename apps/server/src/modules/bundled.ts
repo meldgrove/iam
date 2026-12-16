@@ -5,6 +5,7 @@ import { bodyLimit } from "hono/body-limit";
 import { getCookie } from "hono/cookie";
 import { z } from "zod";
 import { identifier, identityService, passkey } from "../auth/bundled";
+import { cookieName } from "../auth/session";
 import { activePolicy } from "../auth/policy";
 import { config } from "../config";
 import { users, staffRevisions } from "../db/schema";
@@ -78,6 +79,7 @@ export const bundledAdmin = new Hono<AppEnv>();
 const app = z.enum(["crm", "helpdesk", "event", "backup", "hub"]);
 const input = z.discriminatedUnion("action", [
   z.object({ action: z.enum(["enroll", "recover", "confirm"]) }),
+  z.object({ action: z.literal("cancel"), revision: z.string().regex(/^[1-9]\d{0,18}$/) }),
   z.object({
     action: z.literal("access"),
     app,
@@ -115,10 +117,12 @@ bundledAdmin.get("/:id", async (c) => {
   requireRole(c, "superadmin");
   if (!config().IAM_BUNDLED) throw notFound();
   const id = idParam(c);
-  const { rows } = await q().execute(sql`SELECT c.app, a.groups,b.login,b.subject, w.pending
+  const { rows } = await q()
+    .execute(sql`SELECT c.app, a.groups,b.login,b.subject, w.pending, h.revision::text AS recovery
  FROM bundled_clients c LEFT JOIN bundled_accounts b ON b.user_id=${id}
  LEFT JOIN bundled_assignments a ON a.app=c.app AND a.subject=b.subject
- LEFT JOIN bundled_revocations w ON w.subject=b.subject ORDER BY c.app`);
+ LEFT JOIN bundled_revocations w ON w.subject=b.subject
+ LEFT JOIN bundled_open_recoveries h ON h.subject=b.subject ORDER BY c.app`);
   return c.json(rows);
 });
 
@@ -150,10 +154,32 @@ bundledAdmin.post("/:id", async (c) => {
   }
   if (id === actor.id || (op.action === "enroll" ? !user.isActive : user.isActive || !subject))
     throw refused();
-  const session = getCookie(c, "__Host-iam_session");
+  const session = getCookie(c, cookieName("iam_session"));
+  if (!session) throw refused();
+  if (op.action === "cancel") {
+    const hash = createHash("sha256").update(session).digest("hex");
+    await atomic(async () => {
+      const { oidcIssuer, OIDC_CLIENT_ID } = config();
+      const { rows } = await q().execute(sql`SELECT bundled_cancel(
+        ${oidcIssuer}, ${OIDC_CLIENT_ID}, ${hash}, ${subject}, ${actor.id}, ${id}, ${op.revision}
+      ) AS cancelled`);
+      if (rows[0]?.cancelled !== true) throw refused();
+      await record("bundled.cancel", "Cancelled passkey recovery and queued withdrawal", {
+        actor,
+        target: { type: "user", id },
+      });
+    });
+    return c.json({ cancelled: true });
+  }
   const result = response.parse(
     await identityService("/control/actions", { action: op.action, session, userId: id, subject }).catch(
-      () => ({ denied: "service" }),
+      () => {
+        throw new AppError(
+          503,
+          "identity_unavailable",
+          "Could not verify the result. Check the account before retrying with a fresh passkey sign-in.",
+        );
+      },
     ),
   );
   if (result.denied || (op.action === "confirm" ? !result.confirmed : !result.code)) throw refused();
@@ -175,6 +201,9 @@ bundledAdmin.post("/:id", async (c) => {
     if (!subject) {
       const { subject: sub, login } = result;
       if (!sub || !login) throw refused();
+      const consumed = await q().execute(sql`DELETE FROM bundled_provisions
+        WHERE user_id=${id} AND subject=${sub} AND email=${target.email}`);
+      if (consumed.rowCount !== 1) throw refused();
       await q().update(users).set({ oidcSubject: sub }).where(eq(users.id, id));
       await q()
         .update(staffRevisions)

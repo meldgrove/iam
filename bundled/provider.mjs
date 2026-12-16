@@ -68,3 +68,16 @@ export async function verifiedPasskey(api, sid, subject, lifetime, after) {
     (!after || verifiedAt > after.getTime())
   );
 }
+
+export async function drainSessions(api, subject) {
+  // Drain a page per round, including incomplete logins. A lost response
+  // is safe to retry because the next round starts with a fresh read.
+  const result = await api("POST", "/v2/sessions/search", {
+    queries: [{ userIdQuery: { id: subject } }],
+  });
+  for (const session of result.sessions ?? []) {
+    if (session.factors?.user?.id !== subject || !/^\d+$/.test(session.id)) return false;
+    await api("DELETE", "/v2/sessions/" + session.id);
+  }
+  return !result.sessions?.length && Number(result.details.totalResult ?? 0) === 0;
+}

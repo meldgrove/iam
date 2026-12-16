@@ -175,11 +175,21 @@ async function emergency(operator, admin, adminId) {
   assert.equal(await signIn(replacement), adminId);
   console.log("Emergency recovery with two signatures, restricted session and retirement verified.");
 }
+const sql = (query) =>
+  compose(
+    ["exec", "-T", "postgres", "psql", "-XqAt", "-U", "iam", "-d", "iam", "-v", "ON_ERROR_STOP=1"],
+    query,
+  );
 async function test() {
-  const privileges = compose(
-    ["exec", "-T", "postgres", "psql", "-XAt", "-U", "iam", "-d", "iam", "-v", "ON_ERROR_STOP=1"],
+  sql("CREATE TABLE iam_migration_probe (id bigserial); CREATE TABLE bundled_probe(id bigserial);");
+  compose(["run", "--rm", "--no-deps", "-T", "migrate"]);
+  const privileges = sql(
     `
-    SELECT NOT rolsuper AND NOT rolcreaterole AND NOT rolcreatedb
+    SELECT has_table_privilege(rolname,'iam_migration_probe','INSERT')
+      AND has_sequence_privilege(rolname,'iam_migration_probe_id_seq','USAGE')
+      AND NOT has_table_privilege(rolname,'bundled_probe','SELECT')
+      AND NOT has_sequence_privilege(rolname,'bundled_probe_id_seq','USAGE')
+      AND NOT rolsuper AND NOT rolcreaterole AND NOT rolcreatedb
       AND NOT has_schema_privilege(rolname,'public','CREATE')
       AND NOT has_table_privilege(rolname,'bundled_codes','SELECT')
       AND NOT has_table_privilege(rolname,'bundled_recoveries','UPDATE')
@@ -189,6 +199,8 @@ async function test() {
   `,
   );
   assert.equal(privileges, "t");
+  sql("DROP TABLE iam_migration_probe, bundled_probe;");
+  console.log("Migration granted only the new IAM table and sequence.");
   const first = () =>
     JSON.parse(
       compose(["run", "--rm", "-T", "--no-deps", "identity-setup", "node", "bundled/setup.mjs", "first"]),
@@ -209,12 +221,27 @@ async function test() {
   };
   const { id } = await api(operator, "users", details, 201);
   const path = "admin/bundled/" + id;
+  // Lose the IAM commit after successful provisioning. Retry must use the
+  // same provider identity and never release the unbound challenge.
+  sql(`CREATE FUNCTION refuse_link() RETURNS trigger LANGUAGE plpgsql AS
+    $$ BEGIN RAISE EXCEPTION 'Interrupted link'; END $$;
+    CREATE TRIGGER refuse_link BEFORE INSERT ON bundled_accounts FOR EACH ROW EXECUTE FUNCTION refuse_link();`);
+  await api(operator, path, { action: "enroll" }, 500);
+  sql("DROP TRIGGER refuse_link ON bundled_accounts; DROP FUNCTION refuse_link();");
+  const pending = sql("SELECT subject FROM bundled_provisions");
+  assert.match(pending, /^\d+$/);
+  await api(operator, path, { action: "enroll" }, 409);
+  sql(
+    "UPDATE bundled_codes SET expires=clock_timestamp() WHERE subject IN (SELECT subject FROM bundled_provisions)",
+  );
   await operator.page.goto(iam + "/admin/users/" + id);
   await operator.page.getByRole("button", { name: "Issue first enrollment code" }).click();
   const secret = operator.page.getByLabel("Enrollment code", { exact: true });
   await secret.waitFor();
   const old = await secret.inputValue();
   const [account] = await api(operator, path);
+  assert.equal(account.subject, pending);
+  assert.equal(sql("SELECT count(*) FROM bundled_provisions"), "0");
   const member = { email: details.email, sub: account.subject, login: account.login };
   assert.match(member.sub, /^\d+$/);
   const person = await device(member);
@@ -263,6 +290,36 @@ async function test() {
   console.log("Withdrawal verified including Hub OAuth.");
   for (let i = 0; i < 30 && (await api(operator, path))[0].pending; i++) await delay(1000);
   assert.equal((await api(operator, path))[0].pending, false);
+  const abandoned = await api(operator, path, { action: "recover" });
+  const [{ recovery }] = await api(operator, path);
+  assert.ok(recovery);
+  await api(operator, path, { action: "cancel", revision: "999" }, 409);
+  await operator.page.goto(iam + "/admin/users/" + id);
+  operator.page.once("dialog", (dialog) => dialog.accept());
+  const cancelled = operator.page.waitForResponse(
+    (r) => r.url() === iam + "/api/v1/" + path && r.request().method() === "POST",
+  );
+  await operator.page.getByRole("button", { name: "Cancel recovery" }).click();
+  assert.equal((await cancelled).status(), 200);
+  assert.equal(
+    (
+      await operator.req.post(issuer + "/enroll/start", {
+        headers: { origin: issuer },
+        data: { code: abandoned.code },
+      })
+    ).status(),
+    403,
+  );
+  for (let i = 0; i < 30 && (await api(operator, path))[0].pending; i++) await delay(1000);
+  assert.equal((await api(operator, path))[0].pending, false);
+  assert.equal(sql("SELECT count(*) FROM bundled_open_recoveries"), "0");
+  assert.equal(sql("SELECT count(*) FROM bundled_recoveries WHERE confirmed_at IS NULL"), "1");
+  await api(operator, path, { action: "cancel", revision: recovery }, 409);
+  await api(operator, path, { action: "confirm" }, 409);
+  await api(operator, path, { action: "recover" }, 409);
+  await operator.page.context().clearCookies({ domain: new URL(issuer).hostname });
+  assert.equal(await signIn(operator), adminId);
+  console.log("Cancelled recovery blocked replay and drained the withdrawal queue.");
   const replacement = await device(member);
   const handoff = await api(operator, path, { action: "recover" });
   await api(operator, path, { action: "recover" }, 409);
@@ -273,6 +330,19 @@ async function test() {
   await api(person, "me", null, 401);
   console.log("Confirmed replacement retained the subject and left previous grants withdrawn.");
   await emergency(operator, admin, adminId);
+  await api(replacement, "me");
+  compose([
+    "run",
+    "--rm",
+    "-T",
+    "--no-deps",
+    "identity-setup",
+    "node",
+    "bundled/setup.mjs",
+    "close-sessions",
+  ]);
+  await api(replacement, "me", null, 401);
+  console.log("Restore cleanup ended outstanding provider sessions.");
 }
 try {
   await start();

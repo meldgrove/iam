@@ -1,7 +1,7 @@
 import { createServer } from "node:http";
 import { readFileSync, rmSync } from "node:fs";
 import pg from "pg";
-import { provider } from "./provider.mjs";
+import { drainSessions, provider } from "./provider.mjs";
 
 const { ISSUER, GATE_DB } = process.env;
 const db = new pg.Pool({ connectionString: GATE_DB });
@@ -12,16 +12,7 @@ async function withdraw(subject) {
   const inactive = async () => (await api("GET", path)).user.state === "USER_STATE_INACTIVE";
   if (!(await inactive())) await api("POST", path + "/deactivate", {});
   if (!(await inactive())) return false;
-  // Drain a page per round, including incomplete logins. A lost response
-  // is safe to retry because the next round starts with a fresh read.
-  const result = await api("POST", "/v2/sessions/search", {
-    queries: [{ userIdQuery: { id: subject } }],
-  });
-  for (const session of result.sessions ?? []) {
-    if (session.factors.user.id !== subject || !/^\d+$/.test(session.id)) return false;
-    await api("DELETE", "/v2/sessions/" + session.id);
-  }
-  return !result.sessions?.length && Number(result.details.totalResult ?? 0) === 0;
+  return drainSessions(api, subject);
 }
 
 // The only input is a queue key on a private Unix socket. Nothing supplied

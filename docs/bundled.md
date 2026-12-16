@@ -21,7 +21,10 @@ Python 3.10 or later. Treat Docker access like root access. Use a
 separate private parent directory for state. The installer creates its
 own project and volumes. Never reuse a previous state directory.
 
-Reserve seven distinct permanent HTTPS names on port 443. The issuer
+Configure DNS for seven distinct permanent HTTPS names on port 443
+**before installing**. ZITADEL checks callback addresses during client
+registration. If an app name does not resolve to an allowed public
+address, setup can stop before it publishes either listener. The issuer
 name binds the passkeys. All apps must reach IAM and the issuer with
 trusted certificates. Allow ZITADEL to reach each app's public
 `/api/auth/backchannel-logout` over HTTPS. Keep its outbound address
@@ -88,7 +91,9 @@ mailbox or provider console is needed.
    independently and give them their sign-in name and code privately.
    Use the same enrollment page as above. Never put a code in a URL,
    issue, screenshot or log. A new code invalidates an unfinished
-   enrollment. Enrollment alone grants no session.
+   enrollment. Enrollment alone grants no session. If the first account
+   link fails after provisioning, wait five minutes before retrying with
+   the same user and email. IAM reuses the saved provider identity.
 3. Enroll a second independent superadmin before onboarding staff.
    Prepare [emergency custody](bundled-custody.md) and a separate
    [restore witness](bundled-restore.md).
@@ -134,6 +139,12 @@ again. If interrupted, try confirmation first. If enrollment did not
 complete, use a fresh passkey sign-in before retrying recovery. Stop
 on an unexpected key or subject and investigate without editing the
 database. Never substitute an email match or a password reset.
+
+If the person leaves or abandons enrollment, choose **Cancel recovery**.
+It invalidates the outstanding code, queues deactivation and session
+removal again and keeps the IAM account disabled. Wait until withdrawal
+finishes before taking a snapshot. A later replacement needs a new
+passkey sign-in by the approving superadmin.
 
 ## Operate the installation
 

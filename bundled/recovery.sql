@@ -22,7 +22,8 @@ CREATE TABLE bundled_recoveries (
   approved_by bigint NOT NULL,
   target bigint NOT NULL,
   approved_at timestamptz NOT NULL DEFAULT clock_timestamp(),
-  original_ids text[] NOT NULL CHECK (cardinality(original_ids) > 0),
+  -- A cancelled replacement can leave the disabled subject with no keys.
+  original_ids text[] NOT NULL,
   replacement text,
   issued_at timestamptz,
   confirmed_at timestamptz,
@@ -51,10 +52,10 @@ GRANT UPDATE (replacement, issued_at, confirmed_at, confirmed_by) ON bundled_rec
 
 -- The deferred roster comparison in access.sql also runs on account deletion,
 -- mapping changes and staff revisions. Keep the original inactive binding intact
--- until the recovery command has read back the exact verified replacement.
+-- until the exact replacement is confirmed or withdrawal supersedes the recovery.
 CREATE FUNCTION bundled_guard_binding() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
-  IF EXISTS (SELECT FROM bundled_recoveries
+  IF EXISTS (SELECT FROM bundled_recoveries JOIN bundled_revocations USING (issuer,subject,revision,target)
     WHERE issuer = OLD.issuer AND subject = OLD.subject AND target = OLD.id AND confirmed_at IS NULL)
   THEN RAISE EXCEPTION 'Recovery not confirmed'; END IF;
   IF TG_OP = 'DELETE' THEN RETURN OLD; END IF;

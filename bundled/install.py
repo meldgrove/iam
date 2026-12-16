@@ -266,6 +266,26 @@ def main():
         or not re.fullmatch("iam-[a-f0-9]{16}", values["COMPOSE_PROJECT_NAME"])
     ):
         raise ValueError("Settings belong to a different installation")
+    pending = state / "sessions.pending"
+    if pending.exists():
+        generation = pending.read_text()
+        if (
+            args.action != "start"
+            or not re.fullmatch("[0-9a-f]{32}", generation)
+            or values.get("BUNDLED_IAM_DB") != "mg_iam_" + generation
+            or values.get("BUNDLED_PROVIDER_DB") != "mg_provider_" + generation
+            or values["DATABASE_URL"]
+            != "postgres://iam:"
+            + values["POSTGRES_PASSWORD"]
+            + "@postgres:5432/mg_iam_"
+            + generation
+        ):
+            raise ValueError("Start the activated restore before issuing or rotating credentials")
+        # No public services until ZITADEL has acknowledged every session removal.
+        # Leave the marker in place after any interruption, so start can retry.
+        compose(state, "up", "-d", "--wait", "postgres", "provider")
+        operation(state, "close-sessions")
+        pending.unlink()
     if args.action == "start":
         start(state)
     elif args.action == "first":

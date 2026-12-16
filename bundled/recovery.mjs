@@ -156,7 +156,9 @@ export async function replaceKeys({ api, issuer, subject, previous, confirm, rec
   if (open.sessions?.length || Number(open.details.totalResult ?? 0) !== 0) return { denied: "target" };
   const current = await keys();
   const originals = previous?.original_ids ?? current;
-  if (!originals.length || current.some((id) => !originals.includes(id)) || (active && current.length))
+  // A withdrawn account can have no keys after an abandoned replacement.
+  // An empty deletion list never permits deleting a newly discovered key.
+  if (current.some((id) => !originals.includes(id)) || (active && current.length))
     return { denied: "target" };
 
   await record(originals);

@@ -10,6 +10,14 @@ CREATE TABLE bundled_accounts (
   login text NOT NULL UNIQUE,
   user_id bigint NOT NULL UNIQUE REFERENCES iam_user(id) ON DELETE CASCADE
 );
+-- A lost reply from the credential service must not provision the same
+-- person twice. Keep the provider ID until IAM commits the binding.
+CREATE TABLE bundled_provisions (
+  user_id bigint PRIMARY KEY REFERENCES iam_user(id) ON DELETE CASCADE,
+  subject text UNIQUE NOT NULL, login text NOT NULL, email text NOT NULL
+);
+GRANT INSERT,SELECT ON bundled_provisions TO bundled_recovery;
+
 CREATE TABLE bundled_assignments (
   subject text NOT NULL REFERENCES bundled_accounts(subject) ON DELETE CASCADE,
   app text NOT NULL REFERENCES bundled_clients(app),
@@ -38,7 +46,8 @@ DECLARE item bundled_codes;
 BEGIN
   SELECT * INTO item FROM bundled_codes
     WHERE CASE WHEN next_hash IS NULL THEN ticket=old_hash ELSE code=old_hash END;
-  IF NOT FOUND OR NOT bundled_handoff(
+  IF NOT FOUND OR NOT EXISTS (SELECT FROM bundled_staff WHERE subject=item.subject)
+    OR NOT bundled_handoff(
     (SELECT policy->>'issuer' FROM iam_staff_revision WHERE active),
     item.subject, item.passkey) THEN RETURN; END IF;
   IF next_hash IS NULL THEN

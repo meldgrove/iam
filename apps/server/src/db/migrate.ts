@@ -26,6 +26,14 @@ export async function runMigrations() {
   try {
     await client.query("select pg_advisory_lock(hashtext('iam.migrations'))");
     await migrateWith(client, migrationsFolder());
+    // The first migration precedes bundle setup. On later upgrades grant
+    // only IAM objects, before web and worker start with the runtime role.
+    if (config().IAM_BUNDLED) {
+      const { rows } = await client.query(
+        "SELECT to_regclass('public.bundled_clients') IS NOT NULL AS installed",
+      );
+      if (rows[0].installed) await client.query("SELECT public.bundled_refresh_runtime()");
+    }
   } finally {
     // Ending the session also releases the lock.
     await client.end().catch(() => undefined);

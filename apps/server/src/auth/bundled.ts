@@ -25,7 +25,8 @@ export function identityService(
       (res) => {
         if (res.statusCode !== 200) {
           res.resume();
-          reject(new Error("Identity service refused request"));
+          if (res.statusCode === 409 && socket === "/control/actions") resolve({ denied: "service" });
+          else reject(new Error("Identity service refused request"));
           return;
         }
         json(res).then(resolve, reject);

@@ -9,7 +9,7 @@ import { digest, initial, provision } from "./registration.mjs";
 const { ISSUER, IAM_ID, RECOVERY_DB, MEMBERS } = process.env;
 const api = provider(ISSUER, readFileSync("/recovery.pat", "utf8"));
 
-async function enroll({ session, userId }) {
+async function enroll({ session, userId, subject }) {
   const db = new pg.Client({ connectionString: RECOVERY_DB });
   try {
     await db.connect();
@@ -23,7 +23,7 @@ async function enroll({ session, userId }) {
       digest(session),
       userId,
     ]);
-    if (!target) return { denied: "iam" };
+    if (!target || target.subject !== subject) return { denied: "iam" };
     const { iss, sub, sid } = JSON.parse(Buffer.from(target.claims, "base64url").toString());
     if (
       iss !== ISSUER ||
@@ -32,9 +32,27 @@ async function enroll({ session, userId }) {
       !(await verifiedPasskey(api, sid, sub, 300000))
     )
       return { denied: "passkey" };
-    const account = target.subject
-      ? { subject: target.subject }
-      : await provision(api, MEMBERS, target.email, target.display_name);
+    let account = { subject: target.subject };
+    if (!target.subject) {
+      const {
+        rows: [saved],
+      } = await db.query(
+        `SELECT p.*, EXISTS (SELECT FROM bundled_codes c WHERE c.subject=p.subject AND expires>clock_timestamp()) AS busy
+           FROM bundled_provisions p WHERE user_id=$1`,
+        [userId],
+      );
+      if (saved && (saved.email !== target.email || saved.busy)) return { denied: "pending" };
+      if (saved) account = { subject: saved.subject, login: saved.login };
+      else {
+        account = await provision(api, MEMBERS, target.email, target.display_name);
+        await db.query("INSERT INTO bundled_provisions(user_id,subject,login,email) VALUES ($1,$2,$3,$4)", [
+          userId,
+          account.subject,
+          account.login,
+          target.email,
+        ]);
+      }
+    }
     const code = await initial(db, api, ISSUER, account.subject);
     await db.query("COMMIT");
     return { ...account, code };
@@ -53,7 +71,7 @@ createServer(async (req, res) => {
     if (!["enroll", "recover", "confirm"].includes(action)) return res.writeHead(400).end();
     const result =
       action === "enroll"
-        ? await enroll({ session, userId })
+        ? await enroll({ session, userId, subject })
         : await recover({ session, subject, confirm: action === "confirm" }, true);
     res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(result));
   } catch (e) {

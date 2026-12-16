@@ -8,7 +8,8 @@ passkey. No web route can open it.
 Use this only on a fresh installation with bundled ZITADEL. Keep an
 additional independent superadmin available. A lost signing key, an
 unavailable provider or an expired window can leave the recipient
-disabled. The reserve is single-use.
+disabled. The reserve is single-use. After closure the reserve account
+stays disabled. Its role and identity remain fixed and it cannot be deleted.
 
 ## Prepare the reserve
 

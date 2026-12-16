@@ -102,20 +102,28 @@ GRANT EXECUTE ON FUNCTION bundled_expire_reserves TO bundled_revoker;
 -- Migrations run as the owner. Web and worker may manage IAM data but
 -- cannot change schemas, withdrawal state, approvals or enrollment tickets.
 CREATE ROLE bundled_runtime LOGIN PASSWORD :'runtime';
-DO $$
+CREATE FUNCTION bundled_refresh_runtime() RETURNS void
+LANGUAGE plpgsql SET search_path = pg_catalog, public, pg_temp AS $$
 DECLARE t text;
 BEGIN
-  FOR t IN SELECT tablename FROM pg_tables WHERE schemaname='public' AND
+  FOR t IN SELECT tablename FROM pg_tables WHERE schemaname='public' AND tableowner=current_user AND
     (left(tablename,4)='iam_' OR tablename IN ('switcher_pairs','native_artifact'))
   LOOP
     EXECUTE format('GRANT SELECT, INSERT, UPDATE, DELETE ON public.%I TO bundled_runtime', t);
   END LOOP;
+  FOR t IN SELECT sequencename FROM pg_sequences WHERE schemaname='public'
+    AND sequenceowner=current_user AND left(sequencename,4)='iam_'
+  LOOP
+    EXECUTE format('GRANT USAGE ON SEQUENCE public.%I TO bundled_runtime', t);
+  END LOOP;
 END $$;
-GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO bundled_runtime;
+REVOKE ALL ON FUNCTION bundled_refresh_runtime FROM PUBLIC;
+SELECT bundled_refresh_runtime();
 GRANT SELECT ON bundled_clients, bundled_staff, bundled_access, bundled_revocations TO bundled_runtime;
 GRANT SELECT (actor,recipient,subject,target,opened,closed,expires) ON bundled_reserve TO bundled_runtime;
 GRANT SELECT, INSERT ON bundled_accounts, bundled_assignments TO bundled_runtime;
 GRANT DELETE ON bundled_assignments TO bundled_runtime;
+GRANT DELETE, SELECT(user_id,subject,email) ON bundled_provisions TO bundled_runtime;
 
 -- Only the installed triggers may run these cross-role operations.
 ALTER FUNCTION bundled_change() SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp;
@@ -124,3 +132,34 @@ ALTER FUNCTION bundled_reserve_user() SECURITY DEFINER SET search_path = pg_cata
 ALTER FUNCTION bundled_reserve_session() SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp;
 REVOKE ALL ON FUNCTION bundled_change(), bundled_activation(), bundled_reserve_user(),
   bundled_reserve_session() FROM PUBLIC;
+
+
+-- Keep past approvals as audit evidence. Only the current withdrawal
+-- can block a restore or a change to the staff binding.
+CREATE VIEW bundled_open_recoveries AS
+  SELECT w.issuer,w.subject,w.target,w.revision FROM bundled_revocations w
+    JOIN bundled_recoveries h USING(issuer,subject,revision,target)
+    WHERE h.confirmed_at IS NULL;
+GRANT SELECT ON bundled_open_recoveries TO bundled_runtime;
+
+-- Keep the target disabled. Serialize against both issuance and the final
+-- WebAuthn submission, then invalidate the code and queue deactivation again.
+CREATE FUNCTION bundled_cancel(origin text, client_id text, cookie_hash text, requested text,
+    expected_actor bigint, expected_target bigint, expected_revision bigint)
+RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
+BEGIN
+  IF NOT EXISTS (SELECT FROM bundled_approve(origin,client_id,cookie_hash,requested) a
+    WHERE a.actor=expected_actor AND a.target=expected_target AND a.revision=expected_revision
+    AND NOT EXISTS (SELECT FROM bundled_reserve p WHERE p.actor=a.actor))
+  THEN RETURN false; END IF;
+  UPDATE bundled_revocations w SET revision=w.revision+1, pending=true, attempts=0
+    WHERE w.issuer=origin AND w.subject=requested AND w.target=expected_target
+      AND w.revision=expected_revision AND NOT w.pending
+      AND EXISTS (SELECT FROM bundled_open_recoveries h
+        WHERE h.issuer=w.issuer AND h.subject=w.subject AND h.revision=w.revision);
+  IF NOT FOUND THEN RETURN false; END IF;
+  DELETE FROM bundled_codes WHERE subject=requested;
+  RETURN true;
+END $$;
+REVOKE ALL ON FUNCTION bundled_cancel FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION bundled_cancel TO bundled_runtime;

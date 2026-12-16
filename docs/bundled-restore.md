@@ -71,8 +71,9 @@ Run the commands from the installed release checkout. Keep the original
 project name, image versions and three Compose files. Block public traffic
 at the proxy. Stop external writers, jobs, other app instances and automated
 updates. Keep them stopped until the restart checks pass. Finish pending
-withdrawals and recoveries, close emergency access and finish or let enrollment
-codes expire. Use an encrypted, private backup directory outside the checkout
+withdrawals. Confirm or cancel unfinished recoveries and wait for any
+new withdrawals to finish. Close emergency access and finish enrollment
+or let outstanding codes expire. Use an encrypted, private backup directory outside the checkout
 and installation state. The snapshot path must be new.
 
 ```sh
@@ -138,12 +139,16 @@ same generation fail.
 
 ## Restart checks
 
-Keep public traffic blocked. Run `./bundled/install.py start /srv/iam/state`
-only after a successful `resume` or `activate`. Confirm that all connections
-use the selected databases. Verify provider key access, the latest passkey
-and a known withdrawn account. Check that the old key and withdrawn sessions
-fail. The provider database can contain existing provider sessions. After
-a restore, revoke those sessions through the provider before opening traffic.
+Keep public traffic blocked. Run `./meldgrove bundled iam start /srv/iam/state`
+only after a successful `resume` or `activate`. After activation the launcher
+starts the private provider and clears provider sessions for all linked or
+withdrawn subjects before opening the listeners. An interruption leaves
+`sessions.pending` in place. Correct the fault and retry `start`. Never
+delete the marker. Resuming the originals skips this step.
+
+Confirm that all connections use the selected databases. Verify provider
+key access, the latest passkey and a known withdrawn account. Check that
+the old key and withdrawn sessions fail.
 
 Hub, CRM, Helpdesk, Event and Backup hold separate data and local access
 decisions. Back up their databases, files and secrets separately. Before

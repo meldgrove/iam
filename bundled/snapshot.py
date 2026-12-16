@@ -292,6 +292,7 @@ SELECT encode(sha256(convert_to(jsonb_build_array(
     (SELECT jsonb_agg(r ORDER BY id) FROM iam_staff_revision r WHERE active),
     (SELECT jsonb_agg(c ORDER BY app) FROM bundled_clients c),
     (SELECT jsonb_agg(a ORDER BY subject) FROM bundled_accounts a),
+    (SELECT jsonb_agg(p ORDER BY user_id) FROM bundled_provisions p),
     (SELECT jsonb_agg(a ORDER BY subject, app) FROM bundled_assignments a),
     (SELECT jsonb_agg(b ORDER BY issuer,subject) FROM bundled_bindings b),
     (SELECT jsonb_agg(p ORDER BY subject) FROM bundled_reserve p),
@@ -306,7 +307,7 @@ WHERE EXISTS (SELECT FROM iam_staff_revision WHERE active AND policy->>'issuer'=
   AND NOT EXISTS (SELECT FROM bundled_reserve
                   WHERE closed IS NULL AND (opened IS NOT NULL OR deadline > clock_timestamp()))
   AND NOT EXISTS (SELECT FROM bundled_revocations WHERE pending)
-  AND NOT EXISTS (SELECT FROM bundled_recoveries WHERE confirmed_at IS NULL)
+  AND NOT EXISTS (SELECT FROM bundled_open_recoveries)
   AND NOT EXISTS (SELECT FROM bundled_codes WHERE expires > clock_timestamp());
 """
 
@@ -491,6 +492,9 @@ def use(state, vault, values, names, pending, operation):
             print("Set DATABASE_URL to the same IAM database before activation.")
             return
         remote(state, operation, generation, digest(raw))
+        if operation == "activate":
+            # Never reopen the public listeners with restored SSO sessions.
+            create(state / "sessions.pending", generation.encode())
         pending.unlink()
         sync_directory(state)
         print("Approval spent. Writers remain stopped. Follow the restart checks.")
@@ -505,6 +509,7 @@ def run(operation, state, vault):
     with (state / ".lock").open("a") as lock:
         private(state / ".lock")
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        require(not (state / "sessions.pending").exists())
         pending = state / "snapshot.pending"
         values = settings(state)
         names = databases(values)

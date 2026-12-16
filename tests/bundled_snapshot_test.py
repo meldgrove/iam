@@ -197,12 +197,16 @@ services:
             CREATE TABLE bundled_clients(app int);
             INSERT INTO bundled_clients SELECT generate_series(1,5);
             CREATE TABLE bundled_accounts(subject text);
+            CREATE TABLE bundled_provisions(user_id bigint);
             CREATE TABLE bundled_assignments(subject text,app text);
             CREATE TABLE bundled_bindings(issuer text,subject text);
             CREATE TABLE bundled_reserve(subject text,opened timestamptz,closed timestamptz,deadline timestamptz);
-            CREATE TABLE bundled_revocations(issuer text,subject text,pending boolean);
-            INSERT INTO bundled_revocations VALUES ('x','2',true);
+            CREATE TABLE bundled_revocations(issuer text,subject text,pending boolean,revision int);
+            INSERT INTO bundled_revocations VALUES ('x','2',true,2);
             CREATE TABLE bundled_recoveries(issuer text,subject text,revision int,confirmed_at timestamptz);
+            INSERT INTO bundled_recoveries VALUES ('x','2',1,NULL);
+            CREATE VIEW bundled_open_recoveries AS SELECT * FROM bundled_recoveries
+              JOIN bundled_revocations USING(issuer,subject,revision) WHERE confirmed_at IS NULL;
             CREATE TABLE bundled_recovery_attempts(attempt int);
             CREATE TABLE bundled_codes(expires timestamptz);
             CREATE TABLE iam_session(id text);
@@ -287,9 +291,14 @@ services:
         snap.sql(state, "iam", values["BUNDLED_IAM_DB"], "UPDATE iam_user SET role='superadmin';")
         operate("activate")
         self.assertFalse((state / "snapshot.pending").exists())
-        with self.assertRaises(OSError):
+        self.assertEqual((state / "sessions.pending").read_text(), generation)
+        with self.assertRaises(ValueError):
             operate("activate")
         later = self.root / "next"
+        with self.assertRaises(ValueError):
+            operate("capture", later)
+        # Simulate the launcher completing provider session removal.
+        (state / "sessions.pending").unlink()
         operate("capture", later)
         operate("resume", later)
 

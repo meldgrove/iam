@@ -15,9 +15,12 @@ type Assignment = {
   subject: string | null;
   login: string | null;
   pending: boolean | null;
+  recovery: string | null;
 };
 type Decision =
-  { action: "enroll" | "recover" | "confirm" } | { action: "access"; app: string; groups: string[] | null };
+  | { action: "cancel"; revision: string }
+  | { action: "enroll" | "recover" | "confirm" }
+  | { action: "access"; app: string; groups: string[] | null };
 
 export function BundledAccess({ user, issuer }: { user: UserRow; issuer: string }) {
   const me = useMe();
@@ -42,6 +45,11 @@ export function BundledAccess({ user, issuer }: { user: UserRow; issuer: string 
       )
     )
       return;
+    if (
+      input.action === "cancel" &&
+      !window.confirm("Cancel recovery for " + user.email + "? The account will stay disabled.")
+    )
+      return;
     setBusy(true);
     setCode("");
     try {
@@ -49,7 +57,11 @@ export function BundledAccess({ user, issuer }: { user: UserRow; issuer: string 
       setCode(result.code ?? "");
       if (!result.code)
         toast.success(
-          input.action === "confirm" ? "Passkey confirmed. Review app access." : "App access updated.",
+          input.action === "cancel"
+            ? "Recovery cancelled. The account stays disabled."
+            : input.action === "confirm"
+              ? "Passkey confirmed. Review app access."
+              : "App access updated.",
         );
       await Promise.all([
         state.refetch(),
@@ -92,9 +104,11 @@ export function BundledAccess({ user, issuer }: { user: UserRow; issuer: string 
                     Check withdrawal
                   </Button>
                 ) : user.isActive ? (
-                  <Button disabled={busy} onClick={() => void act({ action: "enroll" })}>
-                    Issue first enrollment code
-                  </Button>
+                  !user.lastLogin && (
+                    <Button disabled={busy} onClick={() => void act({ action: "enroll" })}>
+                      Issue first enrollment code
+                    </Button>
+                  )
                 ) : (
                   account.subject && (
                     <>
@@ -105,9 +119,23 @@ export function BundledAccess({ user, issuer }: { user: UserRow; issuer: string 
                       >
                         Replace lost passkeys
                       </Button>
-                      <Button disabled={busy} onClick={() => void act({ action: "confirm" })}>
-                        Confirm replacement
-                      </Button>
+                      {account.recovery && (
+                        <>
+                          <Button disabled={busy} onClick={() => void act({ action: "confirm" })}>
+                            Confirm replacement
+                          </Button>
+                          <Button
+                            disabled={busy}
+                            variant="outline"
+                            onClick={() => {
+                              if (account.recovery)
+                                void act({ action: "cancel", revision: account.recovery });
+                            }}
+                          >
+                            Cancel recovery
+                          </Button>
+                        </>
+                      )}
                     </>
                   )
                 ))}

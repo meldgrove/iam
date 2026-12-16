@@ -133,7 +133,10 @@ temporary CA explicitly. The test removes its stack at the end.
 
 Run `RUN_BUNDLED_POSTGRES=1 python3 -B tests/bundled_snapshot_test.py -v`
 with Docker to check the restore procedure on fresh databases. The test
-uses a local substitute for the SSH transport.
+uses a local substitute for the SSH transport. Both this test and the
+custody test use small SQL fixtures. The six-app installation test runs
+the actual IAM migrations and checks grants on newly created objects,
+cancellation of a recovery and post-restore provider session cleanup.
 
 ## Disposable ZITADEL pilot
 

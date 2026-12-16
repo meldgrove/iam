@@ -3,7 +3,7 @@ import { randomBytes } from "node:crypto";
 import { readFileSync, writeFileSync, unlinkSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import pg from "pg";
-import { provider } from "./provider.mjs";
+import { drainSessions, provider } from "./provider.mjs";
 import { harden } from "./policy.mjs";
 import { digest, provision, initial } from "./registration.mjs";
 import { rotate } from "./rotate.mjs";
@@ -183,6 +183,20 @@ async function first(db) {
   process.stdout.write(JSON.stringify({ login, subject, code }));
 }
 
+// Only the installer runs this with the public listeners stopped. Include
+// previously unlinked and withdrawn subjects, not only active staff.
+async function closeSessions(db) {
+  const api = provider(issuer, read("revoker.pat"));
+  const { rows } = await db.query(
+    "SELECT subject FROM bundled_accounts UNION SELECT subject FROM bundled_revocations",
+  );
+  assert.ok(rows.length);
+  for (const { subject } of rows) {
+    assert.match(subject, /^\d{1,32}$/);
+    await ready(() => drainSessions(api, subject));
+  }
+}
+
 const db = new pg.Client({ connectionString: process.env.DATABASE_URL });
 try {
   const action = process.argv[2];
@@ -190,6 +204,7 @@ try {
   else {
     await db.connect();
     if (action === "setup") await setup(db);
+    else if (action === "close-sessions") await closeSessions(db);
     else if (action === "first") await first(db);
     else throw new Error("Unknown operation");
   }
