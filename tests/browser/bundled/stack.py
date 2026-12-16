@@ -30,8 +30,8 @@ def port():
         return sock.getsockname()[1]
 
 
-def prepare(path):
-    apps = install.APPS
+def prepare(path, transfer=False):
+    apps = ("iam", "hub") if transfer else install.APPS
     names = [app + ".example.invalid" for app in (*apps, "login")]
     cfg = dict(
         admin="admin@example.invalid",
@@ -41,6 +41,8 @@ def prepare(path):
         webPort=port(),
         loginPort=port(),
     )
+    if transfer:
+        cfg["backupAdmin"] = "backup@example.invalid"
     install.write(path / "config.json", json.dumps(cfg))
     subprocess.run(
         [
@@ -124,16 +126,21 @@ proxy_buffers 8 32k;
 
     install.compose = with_proxy
     state = path / "state"
-    install.install(state, path / "config.json")
+    if transfer:
+        from transfer_fixture import rehearsal
+        rehearsal(path, cfg)
+    else:
+        install.install(state, path / "config.json")
     install.compose = compose
     install.save = save
     return state
 
 
-def clients(state):
+def clients(state, transfer=False):
+    apps = ("hub",) if transfer else install.APPS[1:]
     path = state.parent
     services = {}
-    for app in install.APPS[1:]:
+    for app in apps:
         password = secrets.token_hex(32)
         db = app + "-db.example.invalid"
         services[db] = dict(
@@ -175,15 +182,16 @@ def clients(state):
     install.save(file, values)
     run = lambda *a: install.compose(state, *a)
     run("up", "-d", "--wait", *[x for x in services if x.endswith(".invalid")])
-    for app in install.APPS[1:]:
+    for app in apps:
         run("run", "--rm", "-T", app, "migrate")
-    run("up", "-d", *install.APPS[1:])
+    if not transfer:
+        run("up", "-d", *apps)
 
 
 if __name__ == "__main__":
     os.umask(0o077)
     directory = Path(sys.argv[1])
-    if sys.argv[2] == "prepare":
-        prepare(directory)
+    if sys.argv[2] in ("prepare", "transfer"):
+        prepare(directory, sys.argv[2] == "transfer")
     else:
-        clients(directory / "state")
+        clients(directory / "state", sys.argv[2] == "hub")

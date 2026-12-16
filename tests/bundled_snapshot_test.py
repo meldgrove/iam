@@ -194,8 +194,8 @@ services:
               (1,true,'{"issuer":"https://login.example.invalid","bundled":"https://iam.example.invalid","clientId":"31"}');
             CREATE TABLE bundled_staff(id bigint,subject text,is_active boolean);
             INSERT INTO bundled_staff VALUES (1,'1',true);
-            CREATE TABLE bundled_clients(app int);
-            INSERT INTO bundled_clients SELECT generate_series(1,5);
+            CREATE TABLE bundled_clients(app text);
+            INSERT INTO bundled_clients VALUES ('hub');
             CREATE TABLE bundled_accounts(subject text);
             CREATE TABLE bundled_provisions(user_id bigint);
             CREATE TABLE bundled_assignments(subject text,app text);
@@ -239,6 +239,14 @@ services:
         with self.assertRaises(ValueError):
             operate("capture")
         snap.sql(state, "iam", "iam", "UPDATE bundled_revocations SET pending=false;")
+        names = snap.databases(values)
+        with self.assertRaises(ValueError):
+            snap.fingerprints(state, values, names)
+        hub = dict(values, BUNDLED_HUB_ONLY="1")
+        self.assertIn("iam", snap.fingerprints(state, hub, names))
+        snap.sql(state, "iam", "iam", "INSERT INTO bundled_clients VALUES ('event'),('crm'),('helpdesk'),('backup');")
+        with self.assertRaises(ValueError):
+            snap.fingerprints(state, hub, names)
         old = self.root / "earlier"
         operate("capture", old)
         operate("resume", old)

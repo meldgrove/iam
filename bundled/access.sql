@@ -1,4 +1,4 @@
--- Installed only in the empty identity database after IAM's normal migrations.
+-- Installed on a fresh project after migrations, including a reviewed native restore.
 -- The two logins have no direct access to staff profiles or app sessions.
 CREATE ROLE bundled_reader LOGIN PASSWORD :'reader';
 CREATE ROLE bundled_revoker LOGIN PASSWORD :'revoker';

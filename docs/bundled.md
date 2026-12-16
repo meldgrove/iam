@@ -1,6 +1,6 @@
 # Passkeys with bundled ZITADEL
 
-This opt-in path is for **new installations only**. ZITADEL verifies
+This path is opt-in. ZITADEL verifies
 passkeys and issues OpenID Connect tokens. IAM approves each numeric
 subject for specific apps. The apps still enforce their own staff roles.
 Existing installations keep their current issuer and sign-in method.
@@ -8,9 +8,79 @@ Existing installations keep their current issuer and sign-in method.
 **Release status.** Use isolated validation systems until compatible
 releases of all six apps are available, physical authenticators have
 passed the checks below and an independent human security review has
-cleared the integration. There is no conversion or automatic update
-path for an existing installation. The regular guided installer still
-uses an external provider.
+cleared the integration. The regular guided installer still uses an
+external provider. Never switch modes by editing a running installation.
+
+## Transfer native IAM and Keycloak Hub
+
+This separate command works on **isolated copies only**. It supports a
+native IAM with one active, independent local superadmin, a registered
+passkey, no pending enrollment and no other identities or native clients.
+Managed people and connections can remain. Hub must have a pinned
+Keycloak directory. A normal upgrade and the fresh installer below
+never transfer accounts.
+
+1. Rehearse privately with disposable origins, passkeys and data. For
+   cutover, pause updates, freeze both originals and stop writers before
+   taking final backups. Preserve the source images, configurations,
+   files, keys and databases for rollback. Use a matching trusted checkout
+   and Docker host as below. Keep staged routes private and block outgoing
+   integrations. Allow the required DNS, TLS and callback traffic.
+2. Use the settings example below with **only** `iam` and `hub` in
+   `origins`. Keep both app origins at cutover. Choose a new permanent
+   HTTPS issuer on a separate hostname. Set `admin` to the verified
+   current administrator's address. Add a top-level
+   `"backupAdmin": "backup@example.invalid"` for a separate account.
+   Use unoccupied loopback ports. Use a trusted full IAM `pg_dump -Fc`
+   archive without cluster roles and a file containing only the original
+   `ENCRYPTION_KEY` value. A database restore can execute SQL as owner.
+   Keep all three files private (0600) outside Git under a private parent
+   directory. Use a private terminal.
+
+   ```sh
+   umask 077
+   python3 bundled/transfer.py /srv/iam/review /srv/iam/settings.json /srv/iam/iam.dump /srv/iam/fernet
+   ```
+
+3. Review the original administrator ID, exact
+   subject, issuer, revision, role, connection count, dump digest and
+   destinations against independent records. Email alone cannot verify
+   ownership. The first command restores and migrates a copy, checks
+   decryption and stops its database. It starts no provider. Use the
+   returned checksum only after approval.
+
+   ```sh
+   python3 bundled/transfer.py /srv/iam/state /srv/iam/settings.json /srv/iam/iam.dump /srv/iam/fernet --apply CHECKSUM
+   ```
+
+   Apply repeats the checks with
+   the same inputs in a second new project. It retains the original IAM
+   ID and audit history. It replaces the sign-in link, retires old
+   credentials, sessions and switcher pairings on the copy, and stages
+   the backup without a subject or access. Keep failed and review
+   projects isolated, including their private `.bootstrap` files and
+   volumes. Retire only those projects after verifying their names.
+   Never reuse state or start an interrupted installation.
+4. Apply starts the bundled services and web with `READ_ONLY=1`. Leave
+   the worker stopped. This flag still permits local writes. Follow
+   [first enrollment](#first-enrollment) with the original administrator.
+   Enroll the staged backup with a separately held passkey and explicitly
+   approve IAM as superadmin. Test both. Verify each other person
+   individually. Approve only Hub for Hub-only users. Never assign
+   access by address or group inference.
+5. Use only `state/clients/hub.env` for the
+   [Hub transfer](https://github.com/meldgrove/hub/blob/main/docs/identity-and-access.md#transfer-a-keycloak-hub).
+   Check both superadmins, app IDs, roles, membership, held jobs,
+   history and denied access. The regular `start` command starts the
+   worker too. Use it only after checking job safety and approving
+   cutover. Keep the originals stopped and update backup targets.
+
+Before opening traffic, rollback means isolating the new systems,
+reconciling any withdrawals, expiring stale sessions and restoring the
+original settings, routes and databases together. After writes resume,
+freeze and reconcile both sides before recovery. Never point an old
+issuer at the transferred database. A new transfer needs fresh reviews
+and passkeys.
 
 ## Prepare a fresh installation
 
@@ -61,6 +131,8 @@ the bootstrap human and revokes the setup token before publishing the
 listeners. If setup fails, isolate that project. Keep its state private,
 including any remaining bootstrap credentials. Do not start a partial
 installation manually.
+
+## First enrollment
 
 Terminate TLS on the host. Route IAM to the loopback web port and the
 issuer to the loopback login port. Preserve the expected host, set the
@@ -114,7 +186,7 @@ mailbox or provider console is needed.
    An empty group list is still approval. **Withdraw** removes it.
    Replacing a grant invalidates sessions bound to its old revision.
 
-The installer generates a private `state/clients/<app>.env` for each
+The fresh installer generates a private `state/clients/<app>.env` for each
 of Hub, CRM, Event, Helpdesk and Backup. Transfer only the matching
 file to that app's operator. Merge those settings into the fresh app's
 own configuration for all processes. Keep independent database and
@@ -185,7 +257,7 @@ withdrawals, repeated status errors and credential expiry.
 
 Keep the state directory private and backed up with encryption. Follow
 the [cold restore procedure](bundled-restore.md) before maintenance.
-It covers IAM and ZITADEL together. Coordinate the other five apps'
+It covers IAM and ZITADEL together. Coordinate the connected apps'
 backups and recovery separately. A stale copy can reintroduce revoked
 access. Never restart from unverified or mixed snapshots.
 

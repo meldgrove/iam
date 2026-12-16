@@ -87,7 +87,8 @@ export async function userForClaims(claims: Claims, revision: string) {
       });
       return null;
     }
-    const displayName = nameOf(claims) || user.displayName;
+    // Bundled profiles are maintained in IAM. ZITADEL adds placeholder names.
+    const displayName = active.policy.bundled ? user.displayName : nameOf(claims) || user.displayName;
     const changed = role !== user.role || displayName !== user.displayName;
     if (fromDirectory || changed) {
       await q()
