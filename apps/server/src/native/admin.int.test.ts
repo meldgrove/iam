@@ -314,4 +314,61 @@ describe("native sign-in administration", () => {
     expect(await nativeClient(id)).toBeNull();
     expect(await nativeAccount(sub, id)).toBeNull();
   });
+
+  it("signs people out of an app only when their own rights in it change", async () => {
+    const actor = await makeUser("superadmin");
+    const team = await makeTeam([]);
+    const second = await makeTeam([], "Platform");
+    const other = await makeTeam([], "Sales");
+    const join = (personId: number, teamId: number) => q().insert(personTeams).values({ personId, teamId });
+    const enroll = async (teamId: number, workEmail: string) => {
+      const person = await makePerson({ status: "active", teamId, workEmail });
+      const { sub } = (await post(actor, "/people/" + person.id + "/enroll")).body as Enrollment;
+      return { person, sub };
+    };
+    const one = await enroll(team.id, "one@example.invalid");
+    const two = await enroll(other.id, "two@example.invalid");
+    const rule = (id: number, ...groups: string[]) => ({ source: "team", id, groups });
+    const input = { ...clientInput(team.id), rules: [rule(team.id, "Engineering"), rule(other.id, "Sales")] };
+    const { id } = (await post(actor, "/clients", input)).body as { id: string };
+    const save = async (change: object) =>
+      expect(
+        (await request("PUT", base + "/clients/" + id, { user: actor, body: { ...input, ...change } }))
+          .status,
+      ).toBe(200);
+    const revisions = async () => [
+      (await nativeAccount(one.sub, id))?.revision,
+      (await nativeAccount(two.sub, id))?.revision,
+    ];
+    const [first, sales] = await revisions();
+    expect(first).toBeTruthy();
+    expect(sales).toBeTruthy();
+
+    // Saved without a change, renamed, and one more team with the same group, which the person joins.
+    await save({});
+    await save({ name: "Renamed" });
+    const rules = [...input.rules, rule(second.id, "Engineering")];
+    await save({ rules });
+    await join(one.person.id, second.id);
+    expect(await revisions()).toEqual([first, sales]);
+
+    // Other groups for one team sign out only its people.
+    await save({
+      rules: [rule(team.id, "Support"), rule(other.id, "Sales"), rule(second.id, "Engineering")],
+    });
+    const [changed, untouched] = await revisions();
+    expect(changed).toBeTruthy();
+    expect(changed).not.toBe(first);
+    expect(untouched).toBe(sales);
+
+    // No team left that may sign in: no access, whatever the app remembers.
+    await save({ rules: [rule(other.id, "Sales")] });
+    expect(await revisions()).toEqual([undefined, sales]);
+
+    // The app may no longer receive groups: what it knows about everyone's rights is void.
+    await save({ scopes: ["openid", "profile", "email"], rules: [rule(other.id)] });
+    const [, withoutGroups] = await revisions();
+    expect(withoutGroups).toBeTruthy();
+    expect(withoutGroups).not.toBe(sales);
+  });
 });
