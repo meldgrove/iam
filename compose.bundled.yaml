@@ -1,0 +1,161 @@
+# Added to compose.yaml and compose.postgres.yaml by bundled/install.py.
+# Only the two loopback web listeners are published. TLS ends at the operator's proxy.
+x-service: &service
+  image: ghcr.io/meldgrove/iam:${IAM_VERSION:?}
+  user: "${BUNDLE_UID:?}"
+  restart: unless-stopped
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  read_only: true
+  networks: [identity, directory]
+x-env: &env
+  ISSUER: ${OIDC_ISSUER:?}
+  BUNDLED_PROVIDER: provider
+services:
+  worker:
+    environment: &runtime
+      DATABASE_URL: postgres://bundled_runtime:${RUNTIME:?}@postgres:5432/${BUNDLED_IAM_DB:-iam}
+  web:
+    environment: *runtime
+    volumes:
+      - ${BUNDLE_DIR}/reader:/reader:ro
+      - ${BUNDLE_DIR}/control:/control:ro
+  postgres:
+    networks: [default, directory]
+  identity-db:
+    image: postgres:18.6-alpine@sha256:77f585114c32fbca283dc835b0596f4e52b51b4c6662d7810b2f4084f60a1873
+    restart: unless-stopped
+    networks: [identity]
+    environment:
+      POSTGRES_PASSWORD: ${IDENTITY_PASSWORD:?}
+    volumes: [identity-db:/var/lib/postgresql]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres"]
+      interval: 2s
+      retries: 45
+  provider:
+    image: ghcr.io/zitadel/zitadel:v4.22.0@sha256:03f2e7d52ca60eee277cc8938b2fe65c4d72c19fe86fa9bfc43710e92939d322
+    command: ["${IDENTITY_START:-start}", --masterkeyFile, /keys/master.key]
+    healthcheck:
+      test: ["CMD", "/app/zitadel", "ready"]
+      interval: 5s
+      timeout: 5s
+      retries: 24
+    restart: unless-stopped
+    user: "${BUNDLE_UID:?}"
+    volumes: ["${IDENTITY_KEYS:?}"]
+    networks: [identity, callbacks]
+    depends_on:
+      identity-db: { condition: service_healthy }
+    environment:
+      ZITADEL_PORT: 8080
+      ZITADEL_INTERNALAUTHZ_ROLEPERMISSIONMAPPINGS: ${IDENTITY_ROLES:?}
+      ZITADEL_EXTERNALDOMAIN: ${LOGIN_HOST:?}
+      ZITADEL_EXTERNALPORT: 443
+      ZITADEL_EXTERNALSECURE: true
+      ZITADEL_TLS_ENABLED: false
+      ZITADEL_TELEMETRY_ENABLED: false
+      ZITADEL_DATABASE_POSTGRES_DSN: postgres://postgres:${IDENTITY_PASSWORD}@identity-db:5432/${BUNDLED_PROVIDER_DB:-postgres}?sslmode=disable
+      ZITADEL_FIRSTINSTANCE_PATPATH: /keys/operator.pat
+      ZITADEL_FIRSTINSTANCE_ORG_HUMAN_PASSWORD: ${BOOTSTRAP_PASSWORD:-}
+      ZITADEL_FIRSTINSTANCE_ORG_MACHINE_MACHINE_USERNAME: operator
+      ZITADEL_FIRSTINSTANCE_ORG_MACHINE_MACHINE_NAME: Setup
+      ZITADEL_FIRSTINSTANCE_ORG_MACHINE_PAT_EXPIRATIONDATE: ${TOKEN_EXPIRY:?}
+      ZITADEL_FIRSTINSTANCE_LOGINCLIENTPATPATH: /keys/login/login.pat
+      ZITADEL_FIRSTINSTANCE_ORG_LOGINCLIENT_MACHINE_USERNAME: login-client
+      ZITADEL_FIRSTINSTANCE_ORG_LOGINCLIENT_MACHINE_NAME: Login
+      ZITADEL_FIRSTINSTANCE_ORG_LOGINCLIENT_PAT_EXPIRATIONDATE: ${TOKEN_EXPIRY}
+      ZITADEL_DEFAULTINSTANCE_FEATURES_LOGINV2_REQUIRED: true
+      ZITADEL_DEFAULTINSTANCE_FEATURES_LOGINV2_BASEURI: ${OIDC_ISSUER}/ui/v2/login/
+      ZITADEL_OIDC_DEFAULTLOGINURLV2: ${OIDC_ISSUER}/ui/v2/login/login?authRequest=
+      ZITADEL_OIDC_DEFAULTLOGOUTURLV2: ${OIDC_ISSUER}/ui/v2/login/logout?post_logout_redirect=
+      ZITADEL_DEFAULTINSTANCE_RESTRICTIONS_DISALLOWPUBLICORGREGISTRATION: true
+      ZITADEL_DEFAULTINSTANCE_LOGINPOLICY_ALLOWREGISTER: false
+      ZITADEL_DEFAULTINSTANCE_LOGINPOLICY_HIDEPASSWORDRESET: true
+  signin:
+    image: ghcr.io/zitadel/zitadel-login:v4.22.0@sha256:15f547506223991daf840057ab5e220e528e53576a8ce01f7178902901250d8f
+    user: "${BUNDLE_UID}"
+    restart: unless-stopped
+    networks: [identity]
+    environment:
+      ZITADEL_API_URL: http://provider:8080
+      NEXT_PUBLIC_BASE_PATH: /ui/v2/login
+      ZITADEL_SERVICE_USER_TOKEN_FILE: /login/login.pat
+      ZITADEL_SESSION_COOKIE_SECRET: ${COOKIE_KEY:?}
+      CUSTOM_REQUEST_HEADERS: Host:${LOGIN_HOST},X-Forwarded-Proto:https
+      NEXT_TELEMETRY_DISABLED: "1"
+    volumes: ["${BUNDLE_DIR}/keys/login:/login:ro"]
+  enrollment:
+    <<: *service
+    command: [node, bundled/enroll.mjs]
+    volumes: ["${BUNDLE_DIR}/enroll/submit.pat:/submit.pat:ro"]
+    environment:
+      <<: *env
+      ENROLL_DB: postgres://bundled_enroll:${ENROLL}@postgres:5432/${BUNDLED_IAM_DB:-iam}
+  reader:
+    <<: *service
+    networks: [identity]
+    command: [node, bundled/reader.mjs]
+    volumes:
+      - ${BUNDLE_DIR}/reader:/reader
+      - ${BUNDLE_DIR}/status/sessions.pat:/sessions.pat:ro
+    environment: *env
+  control:
+    <<: *service
+    command: [node, bundled/control.mjs]
+    volumes:
+      - ${BUNDLE_DIR}/control:/control
+      - ${BUNDLE_DIR}/recovery.pat:/recovery.pat:ro
+    environment:
+      <<: *env
+      MEMBERS: ${MEMBERS:?}
+      IAM_ID: ${OIDC_CLIENT_ID:?}
+      RECOVERY_DB: postgres://bundled_recovery:${RECOVERY}@postgres:5432/${BUNDLED_IAM_DB:-iam}
+  gate:
+    <<: *service
+    command: [node, bundled/gate.mjs]
+    volumes:
+      - ${BUNDLE_DIR}/withdraw:/withdraw
+      - ${BUNDLE_DIR}/revoker.pat:/revoke.pat:ro
+    environment:
+      <<: *env
+      GATE_DB: postgres://bundled_gate:${GATE}@postgres:5432/${BUNDLED_IAM_DB:-iam}
+  revoker:
+    <<: *service
+    command: [node, bundled/revoke.mjs]
+    networks: [directory]
+    volumes: ["${BUNDLE_DIR}/withdraw:/withdraw:ro"]
+    environment:
+      <<: *env
+      REVOKER_DB: postgres://bundled_revoker:${REVOKER}@postgres:5432/${BUNDLED_IAM_DB:-iam}
+  identity-setup:
+    <<: *service
+    profiles: [setup]
+    restart: "no"
+    logging: { driver: none }
+    volumes: ["${BUNDLE_DIR}:/state"]
+    environment:
+      <<: *env
+      APP_URL: ${APP_URL}
+      OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:?}
+      MEMBERS: ${MEMBERS:?}
+      EXPIRY: ${TOKEN_EXPIRY}
+      DATABASE_URL: ${DATABASE_URL}
+  edge:
+    image: nginx:1.30.4-alpine@sha256:dc5069ad14f19660b141b21236140b91656bf89bbc3e2417c70ae650cd66104c
+    networks: [identity, default]
+    restart: unless-stopped
+    ports: ["127.0.0.1:${IAM_LOGIN_PORT:?}:8080"]
+    environment:
+      LOGIN_HOST: ${LOGIN_HOST}
+      NGINX_ENVSUBST_FILTER: "^LOGIN_HOST"
+    volumes: ["./bundled/proxy.conf:/etc/nginx/templates/default.conf.template:ro"]
+    depends_on: [signin, enrollment, provider]
+networks:
+  identity:
+    internal: true
+  directory:
+    internal: true
+  callbacks: {}
+volumes:
+  identity-db:

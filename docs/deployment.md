@@ -1,5 +1,8 @@
 # Deployment
 
+For a fresh installation with [bundled ZITADEL](bundled.md), follow its
+separate setup, enrollment and recovery procedure.
+
 One Docker image, `ghcr.io/meldgrove/iam`, runs the app processes.
 For [native passkey sign-in](native-login.md) use the manual setup.
 

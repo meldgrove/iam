@@ -294,7 +294,7 @@ try {
   }
   async function withdrawn() {
     await ready(
-      () => sql("iam", "SELECT pending FROM pilot_revocations WHERE subject='" + member.sub + "'") === "f",
+      () => sql("iam", "SELECT pending FROM bundled_revocations WHERE subject='" + member.sub + "'") === "f",
     );
     assert.equal((await api("GET", path)).user.state, "USER_STATE_INACTIVE");
     assert.equal((await sessions()).length, 0);
@@ -362,17 +362,17 @@ try {
   assert.equal(
     sql(
       "iam",
-      `SELECT original_ids=ARRAY['${key}'] AND EXISTS(SELECT FROM pilot_recovery_attempts WHERE supersedes='${interrupted.passkeyId}') FROM pilot_recoveries`,
+      `SELECT original_ids=ARRAY['${key}'] AND EXISTS(SELECT FROM bundled_recovery_attempts WHERE supersedes='${interrupted.passkeyId}') FROM bundled_recoveries`,
     ),
     "t",
   );
-  assert.equal(sql("iam", "SELECT count(*) FROM pilot_recovery_attempts"), "2");
+  assert.equal(sql("iam", "SELECT count(*) FROM bundled_recovery_attempts"), "2");
   assert.deepEqual(await recover(operator, member.sub, true), { confirmed: newKey });
   console.log(
     "Interrupted handoff required a new passkey assertion. Confirmed the replacement twice safely.",
   );
   assert.deepEqual(await recover(operator, member.sub), { denied: "consumed" });
-  assert.equal(sql("iam", "SELECT count(*) FROM pilot_recoveries"), "1");
+  assert.equal(sql("iam", "SELECT count(*) FROM bundled_recoveries"), "1");
   console.log("Recovery refused while withdrawal was pending and after the approval was consumed.");
   assert.notEqual(newKey, key);
   await ready(async () => (await keys()).includes(newKey));
@@ -422,7 +422,7 @@ try {
     await current(replacement, iam, 401);
     const attempts = () =>
       Number(
-        sql("iam", "SELECT attempts FROM pilot_revocations WHERE pending AND subject='" + member.sub + "'"),
+        sql("iam", "SELECT attempts FROM bundled_revocations WHERE pending AND subject='" + member.sub + "'"),
       );
     await ready(() => attempts() > 0);
     const before = attempts();

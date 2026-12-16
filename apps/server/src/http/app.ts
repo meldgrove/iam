@@ -11,6 +11,7 @@ import { styleSources } from "./csp";
 import { compression } from "./compression";
 import { webApp } from "./static";
 import { config } from "../config";
+import { bundledStatus, bundledAdmin } from "../modules/bundled";
 import nativeAdmin from "../native/admin";
 import { API_MODULES } from "../modules";
 import health from "../modules/health";
@@ -123,6 +124,7 @@ export function createApp() {
 
   app.route("/", signInRoutes());
 
+  app.route("/api/v1/bundled", bundledStatus);
   app.route("/api/v1/hooks/switcher", switcherHooks);
   const api = new Hono<AppEnv>();
   // API responses can carry private content.
@@ -131,6 +133,7 @@ export function createApp() {
     await next();
   });
   api.use("*", bodyLimit({ maxSize: 2 * 1024 * 1024 }), sameOrigin, authenticate);
+  api.route("/admin/bundled", bundledAdmin);
   api.route("/admin/native", nativeAdmin);
   for (const module of API_MODULES) api.route("/", module);
   app.route("/api/v1", api);

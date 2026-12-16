@@ -67,7 +67,7 @@ export async function protectedRecovery({
   assert.equal(
     sql(
       "iam",
-      `SELECT bool_and(s.expires_at<=r.expires) FROM iam_session s CROSS JOIN pilot_reserve r WHERE s.user_id=${reviewerId}`,
+      `SELECT bool_and(s.expires_at<=r.expires) FROM iam_session s CROSS JOIN bundled_reserve r WHERE s.user_id=${reviewerId}`,
     ),
     "t",
   );
@@ -79,7 +79,7 @@ export async function protectedRecovery({
   await current(operator, hub, 401);
   await ready(
     () =>
-      sql("iam", `SELECT pending FROM pilot_revocations WHERE issuer='${issuer}' AND subject='${sub}'`) ===
+      sql("iam", `SELECT pending FROM bundled_revocations WHERE issuer='${issuer}' AND subject='${sub}'`) ===
       "f",
   );
   const providerPath = "/v2/users/" + sub;
@@ -106,7 +106,7 @@ export async function protectedRecovery({
   const replacement = await device(operator.person);
   const key = await enroll(replacement, actor, true);
   assert.equal(
-    sql("iam", "SELECT approved_by FROM pilot_recoveries WHERE target=" + adminId),
+    sql("iam", "SELECT approved_by FROM bundled_recoveries WHERE target=" + adminId),
     String(reviewerId),
   );
   assert.notEqual(key, original[0].id);
@@ -139,7 +139,7 @@ export async function protectedRecovery({
   close();
   await current(actor, iam, 401);
   await ready(
-    () => sql("iam", `SELECT NOT pending FROM pilot_revocations WHERE subject='${reviewer.sub}'`) === "t",
+    () => sql("iam", `SELECT NOT pending FROM bundled_revocations WHERE subject='${reviewer.sub}'`) === "t",
   );
   assert.equal((await sessions(reviewer.sub)).length, 0);
   console.log("Two offline approvals opened a one-use administrator window. The reserve account is closed.");

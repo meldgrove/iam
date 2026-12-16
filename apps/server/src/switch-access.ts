@@ -1,6 +1,6 @@
 import { and, eq, type SQL } from "drizzle-orm";
 import { config } from "./config";
-import { configured } from "./auth/policy";
+import { configured, iamAccess } from "./auth/policy";
 import { ROLES, staffRevisions, users } from "./db/schema";
 import { q } from "./db/tx";
 
@@ -13,7 +13,7 @@ async function reviewed(where: SQL) {
     .select({ user: users, policy: staffRevisions.policy, links: staffRevisions.links })
     .from(users)
     .innerJoin(staffRevisions, eq(staffRevisions.active, true))
-    .where(and(where, eq(users.isActive, true)));
+    .where(and(where, eq(users.isActive, true), iamAccess()));
   if (!row || !configured(row.policy)) return null;
   const { user, policy, links } = row;
   const subject = user.oidcSubject;

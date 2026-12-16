@@ -6,5 +6,6 @@ export type AppEnv = {
     requestId: string;
     /** The signed-in app user; null for anonymous requests. Set by the `authenticate` middleware. */
     user: User | null;
+    reserve?: boolean;
   };
 };

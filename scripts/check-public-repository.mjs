@@ -58,7 +58,21 @@ const PUBLIC_HOSTS = new Set([
   "tsx.hirok.io",
   "eslint.org",
 ]);
-const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "web", "keycloak", "mailpit", "postgres", "updater"]);
+const LOCAL_HOSTS = new Set([
+  "localhost",
+  "127.0.0.1",
+  "web",
+  "keycloak",
+  "mailpit",
+  "postgres",
+  "updater",
+  "identity-db",
+  "iam",
+  "provider",
+  "login.localhost",
+  "enrollment",
+  "signin",
+]);
 const PRIVATE_SUFFIXES = new Set([
   ".db",
   ".sqlite3",
@@ -126,6 +140,7 @@ function check(name) {
     }
     // A dot at the end of a sentence is no part of the host.
     host = host.replace(/^\[|\]$/g, "").replace(/\.+$/, "");
+    if (name === "tests/browser/bundled/stack.py" && host === "$app") continue;
     if (host && host.replace(/\./g, "") && !allowedHost(host))
       errors.push(`${name}: unexpected URL host (${host})`);
   }

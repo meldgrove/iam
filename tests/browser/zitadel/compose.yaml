@@ -78,13 +78,13 @@ services:
     read_only: true
     volumes:
       - ./enroll.mjs:/app/enroll.mjs:ro
-      - ./enroll.html:/enroll.html:ro
-      - ./provider.mjs:/app/provider.mjs:ro
-      - ./page.mjs:/page.mjs:ro
+      - ../../../bundled/enroll.html:/enroll.html:ro
+      - ../../../bundled/provider.mjs:/app/provider.mjs:ro
+      - ../../../bundled/page.mjs:/page.mjs:ro
       - ${RUN}/enroll:/run/enroll
     environment:
       ISSUER: ${ISSUER}
-      ENROLL_DB: postgres://pilot_enroll:${ENROLL}@iam-db.example.invalid:5432/${PILOT_DB}
+      ENROLL_DB: postgres://bundled_enroll:${ENROLL}@iam-db.example.invalid:5432/${PILOT_DB}
   crm-db.example.invalid:
     <<: *database
     environment:
@@ -181,11 +181,11 @@ services:
     user: "${PILOT_USER}"
     volumes:
       - ./access.mjs:/app/access.mjs:ro
-      - ./provider.mjs:/app/provider.mjs:ro
+      - ../../../bundled/provider.mjs:/app/provider.mjs:ro
       - ${RUN}/status:/status:ro
     environment:
       PORT: ${PORT}
-      READER_DB: postgres://pilot_reader:${READER}@iam-db.example.invalid:5432/${PILOT_DB}
+      READER_DB: postgres://bundled_reader:${READER}@iam-db.example.invalid:5432/${PILOT_DB}
       ISSUER: ${ISSUER}
       IAM_ID: ${IAM_ID}
       PILOT_TOKEN: ${PILOT_TOKEN}
@@ -226,11 +226,12 @@ services:
     read_only: true
     logging: { driver: none }
     volumes:
-      - ./recovery.mjs:/app/recovery.mjs:ro
-      - ./provider.mjs:/app/provider.mjs:ro
+      - ../../../bundled/registration.mjs:/app/registration.mjs:ro
+      - ../../../bundled/recovery.mjs:/app/recovery.mjs:ro
+      - ../../../bundled/provider.mjs:/app/provider.mjs:ro
       - ${RUN}/recovery.pat:/recovery.pat:ro
     environment:
-      RECOVERY_DB: postgres://pilot_recovery:${RECOVERY}@iam-db.example.invalid:5432/${PILOT_DB}
+      RECOVERY_DB: postgres://bundled_recovery:${RECOVERY}@iam-db.example.invalid:5432/${PILOT_DB}
       ISSUER: ${ISSUER}
       IAM_ID: ${IAM_ID}
   gate:
@@ -243,12 +244,12 @@ services:
     read_only: true
     restart: on-failure
     volumes:
-      - ./gate.mjs:/app/gate.mjs:ro
-      - ./provider.mjs:/app/provider.mjs:ro
+      - ../../../bundled/gate.mjs:/app/gate.mjs:ro
+      - ../../../bundled/provider.mjs:/app/provider.mjs:ro
       - ${RUN}/revoker.pat:/revoke.pat:ro
       - ${RUN}/withdraw:/withdraw
     environment:
-      GATE_DB: postgres://pilot_gate:${GATE}@iam-db.example.invalid:5432/${PILOT_DB}
+      GATE_DB: postgres://bundled_gate:${GATE}@iam-db.example.invalid:5432/${PILOT_DB}
       ISSUER: ${ISSUER}
   revoker:
     networks: [directory]
@@ -260,10 +261,10 @@ services:
     read_only: true
     restart: on-failure
     volumes:
-      - ./revoke.mjs:/app/revoke.mjs:ro
+      - ../../../bundled/revoke.mjs:/app/revoke.mjs:ro
       - ${RUN}/withdraw:/withdraw:ro
     environment:
-      REVOKER_DB: postgres://pilot_revoker:${REVOKER}@iam-db.example.invalid:5432/${PILOT_DB}
+      REVOKER_DB: postgres://bundled_revoker:${REVOKER}@iam-db.example.invalid:5432/${PILOT_DB}
       ISSUER: ${ISSUER}
   iam:
     networks: [default, directory]

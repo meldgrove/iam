@@ -1,4 +1,5 @@
-import { rotate } from "./rotate.mjs";
+import commits from "../bundled/commits.json" with { type: "json" };
+import { rotate } from "../../../bundled/rotate.mjs";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
@@ -15,8 +16,8 @@ import {
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { setTimeout as sleep } from "node:timers/promises";
-import { harden, verifyPolicy } from "./policy.mjs";
-import { challenge, provider } from "./provider.mjs";
+import { harden, verifyPolicy } from "../../../bundled/policy.mjs";
+import { challenge, provider } from "../../../bundled/provider.mjs";
 
 const hex = (n = 32) => randomBytes(n).toString("hex");
 const listener = createServer();
@@ -28,13 +29,6 @@ export const issuer = `https://login.localhost:${port}`;
 export const iam = `https://iam.localhost:${port}`;
 export const hub = `https://hub.localhost:${port}`;
 
-const commits = {
-  hub: "b22857fdc395cd73e97339edf89a54219386835c",
-  crm: "2b33e4afd22524ab0ecc8fb9f4a13ad27ccae126",
-  event: "9f37958391a23ce08cb443a031c1e9b41aac2a7e",
-  helpdesk: "ebb25e27536e39360edf2cc5759655214d610ade",
-  backup: "94fa291414c9b66f1d68866e7923f9ca8494a4c0",
-};
 export const clients = ["crm", "event", "helpdesk", "backup"];
 export const origin = (app) => "https://" + app + ".localhost:" + port;
 process.umask(0o077);
@@ -60,7 +54,9 @@ const env = {
   RECOVERY: hex(),
   GATE: hex(),
   ENROLL: hex(),
-  PILOT_ROLES: JSON.stringify(JSON.parse(readFileSync(new URL("./roles.json", import.meta.url), "utf8"))),
+  PILOT_ROLES: JSON.stringify(
+    JSON.parse(readFileSync(new URL("../../../bundled/roles.json", import.meta.url), "utf8")),
+  ),
   REVOKER: hex(),
   PILOT_TOKEN: hex(),
   RUN: run,
@@ -344,7 +340,7 @@ export async function start() {
       username,
       machine: { name: "Pilot " + username },
     });
-    if (role) admins.push({ userId: id, roles: ["ORG_PILOT_" + role] });
+    if (role) admins.push({ userId: id, roles: ["ORG_BUNDLED_" + role] });
     const { token } = await api("POST", "/v2/users/" + id + "/pats", { expirationDate: env.EXPIRY });
     if (file) writeFileSync(run + "/" + file, token, { mode: 0o600 });
     return token;
@@ -393,7 +389,7 @@ export async function start() {
       "\n\\set gate " +
       env.GATE +
       "\n" +
-      readFileSync(new URL("./access.sql", import.meta.url), "utf8"),
+      readFileSync(new URL("../../../bundled/access.sql", import.meta.url), "utf8"),
   );
 
   sql(
@@ -403,7 +399,7 @@ export async function start() {
       "\n\\set enroll " +
       env.ENROLL +
       "\n" +
-      readFileSync(new URL("./recovery.sql", import.meta.url), "utf8"),
+      readFileSync(new URL("../../../bundled/recovery.sql", import.meta.url), "utf8"),
   );
   const listeners = ["iam", "hub", ...clients].map((app) => {
     const password = hex();

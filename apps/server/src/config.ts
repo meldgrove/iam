@@ -85,6 +85,7 @@ const schema = z
     TZ: withDefault(z.string(), "UTC"),
     /** Sign-in: any OpenID Connect provider (OIDC_ISSUER), or Keycloak by base URL and realm. */
     IAM_NATIVE: strictFlag,
+    IAM_BUNDLED: strictFlag,
     NATIVE_BRAND: withDefault(z.string().trim().min(1).max(80), "Meldgrove"),
     NATIVE_SIGNING_KEYS: optional(z.string()),
     NATIVE_SECRET: optional(z.string().min(32)),
@@ -289,6 +290,45 @@ export function config(): Config {
   const oidcProviderKind = fromKeycloak || oidcIssuer.includes("/realms/") ? "keycloak" : "oidc";
   if (value.APP_ROLE === "login" && (!value.IAM_NATIVE || !value.NATIVE_SECRET || !value.NATIVE_SIGNING_KEYS))
     problems.push("APP_ROLE: login requires IAM_NATIVE=1, NATIVE_SECRET and NATIVE_SIGNING_KEYS");
+  if (value.IAM_BUNDLED) {
+    const valid = (origin: string) => {
+      const url = URL.parse(origin);
+      return (
+        url?.protocol === "https:" &&
+        url.origin === origin &&
+        !url.port &&
+        url.hostname.includes(".") &&
+        !url.hostname.endsWith(".localhost") &&
+        /\.[a-z]+$/.test(url.hostname)
+      );
+    };
+    if (
+      !valid(value.APP_URL ?? "") ||
+      !valid(value.OIDC_ISSUER ?? "") ||
+      oidcIssuer === appUrl ||
+      value.IAM_NATIVE ||
+      value.DEV_LOGIN ||
+      value.KEYCLOAK_URL ||
+      value.KEYCLOAK_REALM ||
+      value.OIDC_AUTHORIZATION_ENDPOINT ||
+      value.OIDC_TOKEN_ENDPOINT ||
+      value.OIDC_USERINFO_ENDPOINT ||
+      value.OIDC_JWKS_ENDPOINT ||
+      value.OIDC_SIGN_ALGO !== "RS256" ||
+      !/^\d{1,32}$/.test(value.OIDC_CLIENT_ID) ||
+      value.OIDC_CLIENT_SECRET.length < 24 ||
+      value.OIDC_CLIENT_SECRET === secret ||
+      value.OIDC_ADMIN_GROUPS ||
+      value.OIDC_SUPERADMIN_GROUPS ||
+      value.OIDC_APPROVER_GROUPS ||
+      value.OIDC_VIEWER_GROUPS
+    )
+      problems.push(
+        "IAM_BUNDLED: use a dedicated HTTPS issuer and installer credentials without other sign-in modes or overrides",
+      );
+    value.OIDC_SCOPES = "openid email profile";
+    value.OIDC_PROVIDER_NAME = "Passkey";
+  }
   if (value.IAM_NATIVE) {
     const url = URL.parse(oidcIssuer);
     if (

@@ -23,8 +23,9 @@ function retry(path) {
 
 for (;;) {
   try {
+    if (process.env.BUNDLED_PROVIDER) await db.query("SELECT bundled_expire_reserves()");
     const { rows } = await db.query(
-      "UPDATE pilot_revocations SET attempts = attempts + 1 WHERE issuer = $1 AND pending RETURNING subject,revision",
+      "UPDATE bundled_revocations SET attempts = attempts + 1 WHERE issuer = $1 AND pending RETURNING subject,revision",
       [ISSUER],
     );
     let failed = false;

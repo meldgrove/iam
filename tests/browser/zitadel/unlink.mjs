@@ -20,9 +20,9 @@ export async function verifyUnlink(subject) {
   const state = async () => (await api("GET", "/v2/users/" + subject)).user.state;
   assert.match(await state(), /^USER_STATE_(ACTIVE|INITIAL)$/);
   const identity = `issuer = '${issuer}' AND subject = '${subject}'`;
-  const queue = `SELECT revision, pending FROM pilot_revocations WHERE ${identity};`;
-  const access = `SELECT version FROM pilot_access WHERE ${identity};`;
-  const roster = "SELECT subject, version FROM pilot_access ORDER BY subject;";
+  const queue = `SELECT revision, pending FROM bundled_revocations WHERE ${identity};`;
+  const access = `SELECT version FROM bundled_access WHERE ${identity};`;
+  const roster = "SELECT subject, version FROM bundled_access ORDER BY subject;";
   const before = query(roster);
   const id = query(`
     INSERT INTO iam_user (email, display_name, role, role_source, is_active, created_at)

@@ -3,7 +3,7 @@ import { config } from "../config";
 import { sessions, staffRevisions, users, type Role } from "../db/schema";
 import { atomic, q } from "../db/tx";
 import { record } from "../engine/audit";
-import { configured } from "./policy";
+import { configured, iamAccess } from "./policy";
 
 export type Claims = Record<string, unknown>;
 
@@ -65,7 +65,7 @@ export async function userForClaims(claims: Claims, revision: string) {
     const [user] = await q()
       .select()
       .from(users)
-      .where(and(eq(users.id, link.userId), eq(users.oidcSubject, sub)))
+      .where(and(eq(users.id, link.userId), eq(users.oidcSubject, sub), iamAccess()))
       .for("no key update");
     if (!user?.isActive) return null;
     const fromDirectory = active.policy.mode === "groups";

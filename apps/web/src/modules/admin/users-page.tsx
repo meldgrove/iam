@@ -16,7 +16,7 @@ import { usersQuery } from "./api";
 /** Who may use this app, with which role. */
 export function UsersPage() {
   const superadmin = useIsSuperadmin();
-  const nativeSignIn = useMe().nativeSignIn;
+  const { nativeSignIn, bundledIssuer } = useMe();
   const format = useFormatter();
   const query = useQuery(usersQuery);
   return (
@@ -24,9 +24,11 @@ export function UsersPage() {
       <PageHeader
         title="Users and roles"
         description={
-          (nativeSignIn
-            ? "Choose the same person for the IAM user and the passkey. A superadmin reviews the link under Passkeys and apps."
-            : "An operator must map each user ID to a provider account before sign-in.") +
+          (bundledIssuer
+            ? "New users have no IAM access until a superadmin approves it. Open a user to manage passkeys and app approvals."
+            : nativeSignIn
+              ? "Choose the same person for the IAM user and the passkey. A superadmin reviews the link under Passkeys and apps."
+              : "An operator must map each user ID to a provider account before sign-in.") +
           " Viewers read. Approvers manage people, workflows and tasks. Admins manage policy and users. Superadmins also manage integrations, updates and the audit log."
         }
         actions={
@@ -69,7 +71,9 @@ export function UsersPage() {
                         <div className="text-xs">User ID {user.id}</div>
                       </TableCell>
                       <TableCell>{user.displayName || "—"}</TableCell>
-                      <TableCell>{ROLE_LABELS[user.role]}</TableCell>
+                      <TableCell>
+                        {user.iamAccess === false ? "No IAM access" : ROLE_LABELS[user.role]}
+                      </TableCell>
                       <TableCell className="text-sm">{ROLE_SOURCE_LABELS[user.roleSource]}</TableCell>
                       <TableCell>
                         {user.person ? (

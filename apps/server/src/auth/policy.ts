@@ -1,8 +1,35 @@
 import { createHash } from "node:crypto";
-import { eq } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { config } from "../config";
-import { staffRevisions, type StaffPolicy, type User } from "../db/schema";
+import { users, staffRevisions, type StaffPolicy, type User } from "../db/schema";
 import { q } from "../db/tx";
+import { AppError } from "../http/errors";
+
+// An identity used by another app has no IAM data access by default.
+// Reuse this predicate for login, live sessions and switcher decisions.
+export function iamAccess() {
+  if (!config().IAM_BUNDLED) return undefined;
+  return sql<boolean>`EXISTS (SELECT FROM bundled_accounts b
+    WHERE b.user_id=${users.id} AND b.subject=${users.oidcSubject} AND b.iam_access)`;
+}
+
+// Inside an access edit, serialize reciprocal changes in the same order.
+// Read approval in a separate statement so it includes any commit we waited for.
+export async function lockBundledEditor(actor: User, targetId: number) {
+  if (!config().IAM_BUNDLED) return;
+  await q()
+    .select({ id: users.id })
+    .from(users)
+    .where(inArray(users.id, [actor.id, targetId]))
+    .orderBy(users.id)
+    .for("update");
+  const [editor] = await q()
+    .select({ role: users.role })
+    .from(users)
+    .where(and(eq(users.id, actor.id), eq(users.isActive, true), iamAccess()));
+  if (editor?.role !== actor.role)
+    throw new AppError(403, "forbidden", "Administrator access changed. Sign in again.");
+}
 
 // Directory rules are configured by the operator. A change requires another
 // review. Losing the provider or its group configuration cannot enable local roles.
@@ -27,6 +54,8 @@ export function configured(policy: StaffPolicy) {
   const settings = config();
   return (
     Boolean(policy.native) === settings.IAM_NATIVE &&
+    policy.bundled === (settings.IAM_BUNDLED ? settings.APP_URL : undefined) &&
+    (!policy.bundled || (policy.mode === "local" && policy.maxAgeSeconds <= 900)) &&
     (!policy.native || policy.mode === "local") &&
     settings.oidcEnabled &&
     !!settings.OIDC_CLIENT_SECRET &&

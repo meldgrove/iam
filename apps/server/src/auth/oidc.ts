@@ -2,6 +2,7 @@ import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { domainToASCII, domainToUnicode } from "node:url";
 import * as client from "openid-client";
 import { config } from "../config";
+import { bundledSession } from "./bundled";
 import { logger } from "../logger";
 
 /**
@@ -219,7 +220,7 @@ export async function authorizationUrl(
     next,
   };
   const url = client.buildAuthorizationUrl(configuration, {
-    ...(config().IAM_NATIVE && reauth ? { prompt: "login", max_age: "0" } : {}),
+    ...((config().IAM_NATIVE || config().IAM_BUNDLED) && reauth ? { prompt: "login", max_age: "0" } : {}),
     redirect_uri: callbackUrl(),
     scope: config().OIDC_SCOPES,
     response_type: "code",
@@ -269,6 +270,18 @@ export async function completeSignIn(
   const userInfo = await client.fetchUserInfo(configuration, tokens.access_token, idClaims.sub);
   if (userInfo.sub !== idClaims.sub) throw new Error("User info for another subject than the ID token");
   const { iss, sub, iat, exp } = idClaims;
+  if (config().IAM_BUNDLED) {
+    if (
+      typeof idClaims.auth_time !== "number" ||
+      !tokens.id_token ||
+      !(await bundledSession(tokens.id_token, sub))
+    )
+      throw new Error("Missing verified passkey session");
+    return {
+      claims: { ...userInfo, iss, sub, iat, exp: Math.min(exp, idClaims.auth_time + 43200) },
+      idToken: tokens.id_token,
+    };
+  }
   if (config().IAM_NATIVE) {
     if (
       typeof idClaims.auth_time !== "number" ||

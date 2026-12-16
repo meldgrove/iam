@@ -32,6 +32,7 @@ router.get("/me", async (c) => {
   const user = requireRole(c, "viewer");
   const settings = config();
   const body: Me = {
+    ...(settings.IAM_BUNDLED ? { bundledIssuer: settings.oidcIssuer } : {}),
     ...(settings.IAM_NATIVE ? { nativeSignIn: true } : {}),
     id: user.id,
     email: user.email,

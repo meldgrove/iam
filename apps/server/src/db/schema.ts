@@ -131,6 +131,7 @@ export const users = pgTable(
 );
 
 export type StaffPolicy = {
+  bundled?: string;
   native?: true;
   issuer: string;
   clientId: string;

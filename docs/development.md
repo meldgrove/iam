@@ -115,6 +115,32 @@ CI runs it against the production image.
 - Use only `example.invalid` in examples; `scripts/check-public-repository.mjs`
   rejects other hosts and credential-shaped values.
 
+## Bundled sign-in
+
+Use the same disposable Linux environment and browser prerequisites as
+the pilot below. Build IAM as `ghcr.io/meldgrove/iam:<tag>` and set
+`BUNDLE_VERSION` to that local tag. Set `BUNDLE_HUB`, `BUNDLE_CRM`,
+`BUNDLE_EVENT`, `BUNDLE_HELPDESK` and `BUNDLE_BACKUP` to compatible
+local image references. Run `node tests/browser/bundled/run.mjs`.
+
+The test uses the [bundled installation](bundled.md) with a fresh
+Compose project, isolated DNS, temporary TLS and seven empty databases.
+It drives first enrollment, an administrator's user page, a superseded
+ticket, a dismissed passkey prompt and separate IAM approval. All five
+other apps must work while IAM records stay private. The fixture blocks
+logout notifications to test withdrawal independently. It also tests
+retry after an interrupted confirmation and emergency recovery with two
+signatures. Chromium uses virtual passkeys. Only its test
+context ignores the temporary certificate. App containers trust the
+temporary CA explicitly. The test removes its stack at the end.
+
+Run `RUN_BUNDLED_POSTGRES=1 python3 -B tests/bundled_snapshot_test.py -v`
+with Docker to check the restore procedure on fresh databases. The test
+uses a local substitute for the SSH transport. Both this test and the
+custody test use small SQL fixtures. The six-app installation test runs
+the actual IAM migrations and checks grants on newly created objects,
+cancellation of a recovery and post-restore provider session cleanup.
+
 ## Disposable ZITADEL pilot
 
 Run [the pilot](../tests/browser/zitadel/pilot.mjs) in a fresh, trusted
@@ -167,7 +193,7 @@ node tests/browser/zitadel/pilot.mjs --upgrade
   While consumers are stopped, each service rotates its own token. The
   old tokens must return 401 and the replacements must identify the
   same accounts. The apps receive no management credentials.
-- The [provider policy](../tests/browser/zitadel/policy.mjs) requires
+- The [provider policy](../bundled/policy.mjs) requires
   user-verified WebAuthn and removes alternate factors and upstream
   providers. ZITADEL 4.22 shares a local sign-in switch between passwords
   and passkeys. The test checks the effective settings, refuses alternate
@@ -234,7 +260,7 @@ the pilot credential. Existing installations, the guided server install
 and the optional IAM issuer are unchanged.
 
 The Docker host and runner are trusted. The runner simulates both
-custodians. The [pilot roles](../tests/browser/zitadel/roles.json) still
+custodians. The [pilot roles](../bundled/roles.json) still
 give Login V2 session privileges. ZITADEL bundles deactivation with
 reactivation, password changes and invitations. The withdrawal service
 and the one-shot recovery command hold those permissions. Only the

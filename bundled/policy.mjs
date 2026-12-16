@@ -39,7 +39,7 @@ async function checkSettings(api, context) {
 }
 
 export async function harden({ api, organizationId, issuer }) {
-  assert.match(issuer, /^https:\/\/login\.localhost:\d+$/);
+  assert.equal(new URL(issuer).protocol, "https:");
   assert.match(organizationId, /^\d+$/);
   const context = "?ctx.orgId=" + organizationId;
   assert.equal((await api("GET", "/admin/v1/restrictions")).disallowPublicOrgRegistration, true);

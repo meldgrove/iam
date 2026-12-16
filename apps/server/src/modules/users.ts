@@ -3,7 +3,7 @@ import { and, asc, eq, ne } from "drizzle-orm";
 import { userInputSchema, type UserRow } from "@iam/shared/api/iam";
 import { ROLE_LABELS } from "@iam/shared/labels";
 import { config } from "../config";
-import { protectedSuperadmin } from "../auth/policy";
+import { iamAccess, lockBundledEditor, protectedSuperadmin } from "../auth/policy";
 import { nativeIdentities, people, sessions, users, type User } from "../db/schema";
 import { atomic, q } from "../db/tx";
 import type { AppEnv } from "../http/env";
@@ -17,13 +17,15 @@ import { iso } from "./rows";
 const router = new Hono<AppEnv>();
 
 async function rows(where?: ReturnType<typeof eq>): Promise<UserRow[]> {
+  const access = iamAccess();
   const list = await q()
-    .select({ user: users, person: people })
+    .select({ user: users, person: people, ...(access && { iamAccess: access }) })
     .from(users)
     .leftJoin(people, eq(people.id, users.personId))
     .where(where)
     .orderBy(asc(users.email));
-  return list.map(({ user, person }) => ({
+  return list.map(({ user, person, iamAccess }) => ({
+    ...(access && { iamAccess: iamAccess === true }),
     id: user.id,
     email: user.email,
     displayName: user.displayName,
@@ -43,6 +45,7 @@ router.get("/users", async (c) => {
 
 router.get("/users/options", async (c) => {
   requireRole(c, "admin");
+  if (c.get("reserve")) return c.json({ people: [] });
   const list = await q()
     .select()
     .from(people)
@@ -71,6 +74,20 @@ async function saveUser(actor: User, existing: User | null, input: ReturnType<ty
     (input.role === "superadmin" || (existing && (await protectedSuperadmin(existing))))
   ) {
     throw new AppError(403, "forbidden", "Only superadmins can manage superadmins.");
+  }
+  if (config().IAM_BUNDLED && existing?.oidcSubject) {
+    if (
+      actor.role !== "superadmin" ||
+      existing.personId !== input.personId ||
+      existing.email !== input.email.trim().toLowerCase()
+    )
+      throw new AppError(
+        403,
+        "bundled_link",
+        "Only superadmins can manage linked accounts. Their email and person are fixed.",
+      );
+    if (!existing.isActive && input.isActive)
+      throw new AppError(409, "bundled_recovery", "Confirm passkey recovery to reactivate this account.");
   }
   if (config().IAM_NATIVE && existing?.oidcSubject) {
     if (input.personId !== existing.personId)
@@ -163,6 +180,7 @@ router.put("/users/:id", async (c) => {
   const actor = requireRole(c, "admin");
   const input = await jsonBody(c, userInputSchema);
   const saved = await atomic(async () => {
+    await lockBundledEditor(actor, idParam(c));
     const [existing] = await q()
       .select()
       .from(users)

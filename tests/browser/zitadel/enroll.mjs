@@ -22,7 +22,11 @@ async function withHandoff(grant, action) {
   try {
     await db.connect();
     await db.query("BEGIN");
-    const { rows } = await db.query("SELECT pilot_handoff($1,$2,$3) AS valid", [issuer, match[1], match[2]]);
+    const { rows } = await db.query("SELECT bundled_handoff($1,$2,$3) AS valid", [
+      issuer,
+      match[1],
+      match[2],
+    ]);
     if (!rows[0].valid || !(Date.now() < grant.until)) throw new Error();
     await action();
     await db.query("COMMIT");
@@ -72,7 +76,7 @@ createServer(async (req, res) => {
         pending = { ticket, grant };
       });
       res.setHeader("content-type", "application/json");
-      return res.end(JSON.stringify({ ticket, options: grant.options }));
+      return res.end(JSON.stringify({ ticket, options: grant.options, remaining: grant.until - Date.now() }));
     }
     if (req.url !== "/enroll/finish" || !pending || body.ticket !== pending.ticket) return deny();
     const { grant } = pending;
