@@ -106,7 +106,8 @@ export async function teamList(): Promise<TeamRow[]> {
   const rows = await q()
     .select({
       team: teams,
-      memberCount: sql<number>`(select count(*) from "iam_person_teams" as member where member.team_id = "iam_team"."id")`,
+      // As the team's page: without archived people.
+      memberCount: sql<number>`(select count(*) from "iam_person_teams" as member join "iam_person" as person on person.id = member.person_id where member.team_id = "iam_team"."id" and person.status <> 'archived')`,
     })
     .from(teams)
     .orderBy(asc(teams.name));
@@ -315,7 +316,8 @@ export async function profileList(): Promise<ProfileRow[]> {
   const rows = await q()
     .select({
       profile: accessProfiles,
-      peopleCount: sql<number>`(select count(*) from "iam_person" as holder where holder.access_profile_id = "iam_accessprofile"."id")`,
+      // As the profile's page: without archived people.
+      peopleCount: sql<number>`(select count(*) from "iam_person" as holder where holder.access_profile_id = "iam_accessprofile"."id" and holder.status <> 'archived')`,
     })
     .from(accessProfiles)
     .orderBy(asc(accessProfiles.name));
@@ -476,17 +478,18 @@ router.put("/profiles/:id", async (c) => {
   });
 });
 
-/** Deletes an access profile that nobody has. */
+/** Deletes an access profile that nobody has, archived people included: they can come back with it. */
 export async function deleteProfile(id: number, actor: Actor): Promise<string> {
   const [profile] = await q().select().from(accessProfiles).where(eq(accessProfiles.id, id));
   if (!profile) throw notFound();
   const assigned = await q()
-    .select({ id: people.id })
+    .selectDistinct({ archived: sql<boolean>`${people.status} = 'archived'` })
     .from(people)
-    .where(eq(people.accessProfileId, profile.id))
-    .limit(1);
-  if (assigned.length > 0)
-    throw new AppError(409, "protected", `${profile.name} is still assigned to people.`);
+    .where(eq(people.accessProfileId, profile.id));
+  if (assigned.length > 0) {
+    const who = assigned.every((row) => row.archived) ? "archived people" : "people";
+    throw new AppError(409, "protected", `${profile.name} is still assigned to ${who}.`);
+  }
   await atomic(async () => {
     await q().delete(accessProfiles).where(eq(accessProfiles.id, profile.id));
     await record("profile.deleted", `Deleted access profile ${profile.name}`, { actor });

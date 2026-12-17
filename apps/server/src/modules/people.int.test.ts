@@ -240,6 +240,37 @@ describe("people", () => {
     expect((await personById(person.id)).onboardingPaused).toBe(false);
   });
 
+  it("saves a person whose manager was archived since, and offers no archived manager to others", async () => {
+    const { person } = await standardSetup();
+    const approver = await makeUser("approver");
+    const manager = await makePerson({
+      firstName: "Grace",
+      lastName: "Hopper",
+      workEmail: null,
+      status: "archived",
+    });
+    await getDb().update(people).set({ managerId: manager.id }).where(eq(people.id, person.id));
+    const managed = await personById(person.id);
+    const managers = async (query: string) =>
+      (await request("GET", `/api/v1/people/options${query}`, { user: approver })).body.managers;
+    expect(await managers(`?person=${person.id}`)).toEqual([{ id: manager.id, name: "Grace Hopper" }]);
+    expect(await managers("")).toEqual([{ id: person.id, name: "Ada Lovelace" }]);
+
+    const response = await request("PUT", `/api/v1/people/${person.id}`, {
+      user: approver,
+      body: edited(managed, { endDate: "2099-12-31" }),
+    });
+    expect(response.status, response.text).toBe(200);
+    expect(await personById(person.id)).toMatchObject({ endDate: "2099-12-31", managerId: manager.id });
+
+    const other = await makePerson({ firstName: "Alan", lastName: "Turing", workEmail: null });
+    const refused = await request("PUT", `/api/v1/people/${other.id}`, {
+      user: approver,
+      body: edited(other, { managerId: manager.id }),
+    });
+    expect([refused.status, Object.keys(refused.body.error.fields)]).toEqual([422, ["managerId"]]);
+  });
+
   it("keeps a status that a workflow sets while the person is edited", async () => {
     const { person } = await standardSetup();
     const approver = await makeUser("approver");

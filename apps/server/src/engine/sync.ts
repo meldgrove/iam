@@ -450,7 +450,7 @@ export async function importRecord(
     ? await q()
         .select()
         .from(people)
-        .where(iexact(people.workEmail, item.managerEmail))
+        .where(and(iexact(people.workEmail, item.managerEmail), ne(people.status, "archived")))
         .orderBy(asc(people.lastName), asc(people.firstName), asc(people.id))
         .limit(1)
     : [];

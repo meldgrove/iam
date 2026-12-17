@@ -9,7 +9,15 @@ import {
   teamGroups,
   teams,
 } from "../db/schema";
-import { makeConnection, makeGroups, makeProfile, makeUser, useEngineFixtures } from "../test/fixtures";
+import {
+  makeConnection,
+  makeGroups,
+  makePerson,
+  makeProfile,
+  makeTeam,
+  makeUser,
+  useEngineFixtures,
+} from "../test/fixtures";
 import { request, signInWithTestHeader } from "../test/helpers";
 
 /** Port of tests/test_views.py: the access profile and team forms. */
@@ -70,6 +78,26 @@ describe("teams and access profiles", () => {
     expect(response.status).toBe(422);
     expect(response.body.error.fields.defaultFor).toContain("already the default");
     expect(await getDb().select().from(accessProfiles).where(eq(accessProfiles.name, "Other"))).toEqual([]);
+  });
+
+  it("counts the people its page lists, and says when only archived people keep a profile", async () => {
+    const admin = await makeUser("admin");
+    const fake = await makeConnection();
+    const profile = await makeProfile(fake, []);
+    const team = await makeTeam([]);
+    const both = { accessProfileId: profile.id, teamId: team.id, workEmail: null };
+    await makePerson({ ...both, status: "archived" });
+    const counts = async () => [
+      (await request("GET", "/api/v1/profiles", { user: admin })).body[0].peopleCount,
+      (await request("GET", "/api/v1/teams", { user: admin })).body[0].memberCount,
+    ];
+    const refusal = async () =>
+      (await request("DELETE", `/api/v1/profiles/${profile.id}`, { user: admin })).body.error.message;
+    expect(await counts()).toEqual([0, 0]);
+    expect(await refusal()).toBe("Staff is still assigned to archived people.");
+    await makePerson({ ...both, firstName: "Grace" });
+    expect(await counts()).toEqual([1, 1]);
+    expect(await refusal()).toBe("Staff is still assigned to people.");
   });
 
   it("sets the groups of a team", async () => {

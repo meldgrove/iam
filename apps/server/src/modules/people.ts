@@ -112,14 +112,27 @@ router.get("/people", async (c) => {
   return c.json(page);
 });
 
-/** The choices of the person form: teams, access profiles, and managers (everyone not archived but the person). */
+/**
+ * The choices of the person form: teams, access profiles, and managers:
+ * everyone not archived but the person, and the manager the person has.
+ */
 router.get("/people/options", async (c) => {
   requireRole(c, "viewer");
   const except = Number(c.req.query("person") ?? 0);
   const managers = await q()
     .select()
     .from(people)
-    .where(and(ne(people.status, "archived"), except > 0 ? ne(people.id, except) : undefined))
+    .where(
+      except > 0
+        ? and(
+            ne(people.id, except),
+            or(
+              ne(people.status, "archived"),
+              sql`${people.id} = (select person.manager_id from "iam_person" as person where person.id = ${except})`,
+            ),
+          )
+        : ne(people.status, "archived"),
+    )
     .orderBy(asc(people.lastName), asc(people.firstName), asc(people.id));
   const body: PersonOptions = {
     teams: (await q().select().from(teams).orderBy(asc(teams.name))).map((team) => ({
@@ -241,10 +254,14 @@ router.get("/people/:id", async (c) => {
 /** A person's row, and the teams they are in. */
 export type Values = Omit<typeof people.$inferInsert, "id"> & { teamIds: number[] };
 
-/** Validates the form as Django's PersonForm did, beyond the schema: choices that exist, a unique work email. */
+/**
+ * Validates the form as Django's PersonForm did, beyond the schema: choices
+ * that exist, a unique work email. An archived person is no choice for a
+ * manager, but `person` keeps the one they have.
+ */
 export async function cleanPerson(
   input: ReturnType<typeof personInputSchema.parse>,
-  personId: number | null,
+  person: Pick<Person, "id" | "managerId"> | null,
 ): Promise<Values> {
   const errors: Record<string, string> = {};
   const workEmail = input.workEmail ? input.workEmail.toLowerCase() : null;
@@ -252,7 +269,7 @@ export async function cleanPerson(
     const taken = await q()
       .select({ id: people.id })
       .from(people)
-      .where(and(eq(people.workEmail, workEmail), personId ? ne(people.id, personId) : undefined))
+      .where(and(eq(people.workEmail, workEmail), person ? ne(people.id, person.id) : undefined))
       .limit(1);
     if (taken.length > 0) errors.workEmail = "Person with this Work email already exists.";
   }
@@ -268,9 +285,9 @@ export async function cleanPerson(
     if (found.length !== teamIds.length) errors.teamIds = invalidChoice;
   }
   if (!(await exists(accessProfiles, input.accessProfileId))) errors.accessProfileId = invalidChoice;
-  if (input.managerId !== null) {
+  if (input.managerId !== null && input.managerId !== person?.managerId) {
     const [manager] = await q().select().from(people).where(eq(people.id, input.managerId));
-    if (!manager || manager.status === "archived" || manager.id === personId)
+    if (!manager || manager.status === "archived" || manager.id === person?.id)
       errors.managerId = invalidChoice;
   }
   if (Object.keys(errors).length > 0) throw validationError(errors);
@@ -402,7 +419,7 @@ export async function updatePerson(
     if (input.editVersion !== undefined && input.editVersion !== editVersion(person, currentTeamIds)) {
       throw conflict("This person changed while you were editing. Copy your changes, then reload the page.");
     }
-    const values = await cleanPerson(input, id);
+    const values = await cleanPerson(input, person);
     // As Django's changed_data: the profile counts as changed when the choice
     // submitted differs from the saved one, before an empty choice becomes the default.
     const submitted: Values = { ...values, accessProfileId: input.accessProfileId };
