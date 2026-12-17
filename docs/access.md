@@ -26,7 +26,8 @@ keep the permission while any path still grants it.
    **Confirm and apply** commits the policy and jobs together. A changed
    preview requires another confirmation. The worker performs the remote
    changes afterwards. Follow failures, holds and manual work in **Jobs**
-   and **Tasks**.
+   and **Tasks**. During onboarding, scoped changes keep unrelated tasks
+   and the person stays in onboarding until all the work finishes.
 
 For example, attach the design group to the Product team and add one
 contractor directly through Friday. If the contractor joins Product on
@@ -74,6 +75,8 @@ Choose a group, read its included permissions, enter a reason and optionally
 a last day. Open requests can be cancelled.
 
 An IAM approver or admin reviews the request in **Access requests**.
+Both sides see team permissions that come with the requested accounts.
+If permissions change before approval, reload and review them again.
 The requester cannot approve their own request. Approval adds direct
 membership and queues account work. Changing a group's definition closes
 requests for its previous permissions. Through dates include the entire

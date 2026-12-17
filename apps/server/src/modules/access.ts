@@ -38,6 +38,7 @@ import { memberships, membershipsOf, signIns } from "../engine/access-groups";
 import { fullName, lockPerson } from "../engine/people";
 import { fingerprint, lockPolicy, overview, reviewChange } from "../engine/review";
 import { higherRoleAppUser, startWorkflow } from "../engine/lifecycle";
+import { groupLabel, teamPermissions } from "../engine/policy";
 import { staffGroupsAbove } from "../engine/staff-groups";
 import type { AppEnv } from "../http/env";
 import { idParam, jsonBody, requireRole } from "../http/middleware";
@@ -290,57 +291,94 @@ router.post("/applications/:app/migrate", async (c) => {
   );
 });
 
-async function permissions() {
+async function permissions(personIds: number[]) {
   const conns = await groupConnections();
   const managed = (await apps()).filter((a) => a.managed);
-  return (await groups()).map((g) => {
-    const permissions = g.accounts.flatMap((grant) => {
-      const conn = conns.find((c) => c.id === grant.connectionId);
-      if (!conn) return [];
-      return [
-        [
-          conn.name + (conn.enabled ? "" : " (off)"),
-          ...grant.groupIds.map((id) => conn.groups.find((p) => p.id === id)?.label ?? "Unavailable group"),
-        ].join(" · "),
-      ];
-    });
-    for (const { app, groups } of g.apps)
-      permissions.push(
-        [
-          "Sign in · " + app + (managed.some((a) => a.app === app) ? "" : " (awaiting migration)"),
-          ...groups,
-        ].join(" · "),
-      );
-    return { id: g.id, name: g.name, description: g.description, requestable: g.requestable, permissions };
-  });
+  const choices = await groups();
+  const protectedGroups = await staffGroupsAbove({ role: "viewer" });
+  const teams = await teamPermissions(personIds);
+  return (personId: number, groupId?: number | null) =>
+    choices
+      .filter((g) => groupId === undefined || g.id === groupId)
+      .map((g) => {
+        const teamIds = new Set<number>();
+        const permissions = g.accounts.flatMap((grant) => {
+          const conn = conns.find((c) => c.id === grant.connectionId);
+          if (!conn) return [];
+          const labels = grant.groupIds
+            .filter((id) => !protectedGroups.has(id))
+            .map((id) => conn.groups.find((p) => p.id === id)?.label ?? "Unavailable group");
+          // Granting an account can activate previously dormant team permissions.
+          for (const row of teams) {
+            const { group } = row;
+            if (
+              row.personId !== personId ||
+              group.connectionId !== conn.id ||
+              protectedGroups.has(group.id) ||
+              grant.groupIds.includes(group.id) ||
+              teamIds.has(group.id)
+            )
+              continue;
+            teamIds.add(group.id);
+            labels.push(groupLabel(group) + " (team)");
+          }
+          return [[conn.name + (conn.enabled ? "" : " (off)"), ...labels].join(" · ")];
+        });
+        for (const { app, groups } of g.apps)
+          permissions.push(
+            [
+              "Sign in · " + app + (managed.some((a) => a.app === app) ? "" : " (awaiting migration)"),
+              ...groups,
+            ].join(" · "),
+          );
+        const review = fingerprint([personId, g.id, permissions, [...teamIds]]);
+        return {
+          id: g.id,
+          name: g.name,
+          description: g.description,
+          requestable: g.requestable,
+          permissions,
+          review,
+        };
+      });
 }
 
 async function requestRows(personId?: number): Promise<RequestRow[]> {
-  const choices = await permissions();
   const rows = await q()
     .select({ request: accessRequests, firstName: people.firstName, lastName: people.lastName })
     .from(accessRequests)
     .innerJoin(people, eq(people.id, accessRequests.personId))
     .where(personId ? eq(accessRequests.personId, personId) : eq(accessRequests.status, "open"))
     .orderBy(desc(accessRequests.id));
-  return rows.map(({ request: r, ...p }) => ({
-    id: r.id,
-    personId: r.personId,
-    person: fullName(p),
-    group: r.name,
-    reason: r.reason,
-    status: r.status,
-    until: r.until,
-    decision: r.decision,
-    permissions: choices.find((g) => g.id === r.groupId)?.permissions ?? [],
-  }));
+  // Personal request history does not need a fresh approval preview.
+  const preview =
+    personId || !rows.length ? undefined : await permissions(rows.map((row) => row.request.personId));
+  return rows.map(({ request: r, ...p }) => {
+    const choice = preview?.(r.personId, r.groupId)[0];
+    return {
+      id: r.id,
+      personId: r.personId,
+      person: fullName(p),
+      group: r.name,
+      reason: r.reason,
+      status: r.status,
+      until: r.until,
+      decision: r.decision,
+      permissions: choice?.permissions ?? [],
+      review: choice?.review,
+    };
+  });
 }
 
 router.get("/access-requests", async (c) => {
   requireRole(c, "approver");
   return c.json(await requestRows());
 });
-const decision = z.object({ allow: z.boolean(), note: z.string().trim().max(1000) });
+const decision = z.object({
+  allow: z.boolean(),
+  note: z.string().trim().max(1000),
+  review: z.string().optional(),
+});
 router.post("/access-requests/:id", async (c) => {
   const actor = requireRole(c, "approver");
   const input = await jsonBody(c, decision);
@@ -386,6 +424,9 @@ router.post("/access-requests/:id", async (c) => {
           ).length
         )
           throw conflict("Wait for the worker to process the expired membership.");
+        const [preview] = (await permissions([person.id]))(person.id, group.id);
+        if (!preview || preview.review !== input.review)
+          throw conflict("Permissions changed. Reload and review this request again.");
         await q().insert(accessSources).values({ personId: r.personId, groupId: group.id, until: r.until });
         const targets = await q()
           .selectDistinct({ id: accessTargets.connectionId })
@@ -438,7 +479,9 @@ router.on(["GET", "POST"], "/my-access", async (c) => {
         access: current.labels,
         memberships: current.memberships,
         requests: await requestRows(personId),
-        options: (await permissions()).filter((g) => g.requestable && !held.some((m) => m.id === g.id)),
+        options: (await permissions([personId]))(personId)
+          .filter((g) => g.requestable && !held.some((m) => m.id === g.id))
+          .map(({ id, name, description, permissions }) => ({ id, name, description, permissions })),
       };
       return c.json(body);
     }

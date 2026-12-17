@@ -137,18 +137,23 @@ export async function entitledAccess(
     if (group && !group.missing && !protectedGroups.has(group.id)) grant.add(group, reason);
     grants.set(connection.id, grant);
   }
-  const teamRows = await q()
-    .select({ group: providerGroups })
-    .from(personTeams)
-    .innerJoin(teamGroups, eq(teamGroups.teamId, personTeams.teamId))
-    .innerJoin(providerGroups, eq(providerGroups.id, teamGroups.providerGroupId))
-    .where(and(eq(personTeams.personId, person.id), eq(providerGroups.missing, false)))
-    .orderBy(asc(providerGroups.path), asc(providerGroups.name), asc(providerGroups.id));
+  const teamRows = await teamPermissions([person.id]);
   for (const { group } of teamRows) {
     const grant = grants.get(group.connectionId);
     if (grant && (grant.sources.has("Profile") || !protectedGroups.has(group.id))) grant.add(group, "team");
   }
   return grants;
+}
+
+/** The same team groups feed request previews and account jobs. */
+export function teamPermissions(personIds: number[]) {
+  return q()
+    .select({ personId: personTeams.personId, group: providerGroups })
+    .from(personTeams)
+    .innerJoin(teamGroups, eq(teamGroups.teamId, personTeams.teamId))
+    .innerJoin(providerGroups, eq(providerGroups.id, teamGroups.providerGroupId))
+    .where(and(inArray(personTeams.personId, personIds), eq(providerGroups.missing, false)))
+    .orderBy(asc(providerGroups.path), asc(providerGroups.name), asc(providerGroups.id));
 }
 
 /** Profiles granting the account directly. Access groups are resolved separately. */

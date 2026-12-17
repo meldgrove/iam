@@ -61,6 +61,7 @@ export type RequestRow = {
   status: string;
   permissions: string[];
   decision: string;
+  review?: string;
 };
 export type MyAccess = {
   name: string;

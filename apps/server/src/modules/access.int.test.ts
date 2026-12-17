@@ -4,6 +4,7 @@ import {
   makeConnection,
   makeGroups,
   makePerson,
+  makeProfile,
   makeTeam,
   makeUser,
   standardSetup,
@@ -19,9 +20,10 @@ import {
   people,
   personTeams,
   tasks,
+  workflows,
 } from "../db/schema";
 import { q } from "../db/tx";
-import { claimNextJob, runJob } from "../engine/jobs";
+import { claimNextJob, completeTask, runJob } from "../engine/jobs";
 import { startWorkflow } from "../engine/lifecycle";
 import { expireAccess } from "../engine/schedule";
 import { drift } from "../engine/sync";
@@ -123,7 +125,8 @@ it("requests only published groups, blocks self-approval and expires manual acce
   expect((await request("POST", mine, { user, body })).status).toBe(201);
   expect((await request("POST", mine, { user, body })).status).toBe(409);
   const path = "/api/v1/access-requests/" + (await request("GET", mine, { user })).body.requests[0].id;
-  const decision = { allow: true, note: "Reviewed" };
+  const [row] = (await request("GET", "/api/v1/access-requests", { user: admin })).body;
+  const decision = { allow: true, note: "Reviewed", review: row.review };
   expect((await request("POST", path, { user, body: decision })).status).toBe(403);
   const approved = await request("POST", path, { user: admin, body: decision });
   expect(approved.status, approved.text).toBe(200);
@@ -257,4 +260,59 @@ it("closes pending requests when their permissions change and rejects privileged
   ).toBe(409);
   const privileged = { group: { ...group, apps: [{ app: "crm", groups: ["crm-admins"] }] } };
   expect((await request("POST", url, { user: admin, body: privileged })).status).toBe(422);
+});
+
+it("updates just the reviewed connection inside an ongoing onboarding", async () => {
+  const admin = await makeUser("admin");
+  const original = await makeConnection({ mode: "manual" });
+  const profile = await makeProfile(original, []);
+  const person = await makePerson({ accessProfileId: profile.id });
+  const onboarding = await startWorkflow(person.id, "onboarding", { actor: admin });
+  const [task] = await q().select().from(tasks).where(eq(tasks.status, "open"));
+  const extra = await makeConnection({ name: "New app" });
+  const body = {
+    group: { ...group, profiles: [profile.id], accounts: [{ connectionId: extra.id, groupIds: [] }] },
+  };
+  const preview = await request("POST", url, { user: admin, body });
+  expect(preview.body.error.changes[0].apply).toEqual(["Update New app"]);
+  const saved = await request("POST", url + "?review=" + preview.body.error.review, { user: admin, body });
+  expect(saved.status, saved.text).toBe(200);
+  expect((await q().select().from(tasks).where(eq(tasks.id, task!.id)))[0]?.status).toBe("open");
+  expect(await q().select().from(workflows)).toMatchObject([
+    { id: onboarding.id, desired: { [extra.id]: { connection: "New app" } } },
+  ]);
+  expect((await q().select().from(jobs)).map((j) => j.workflowId)).toEqual([onboarding.id, onboarding.id]);
+  await runJob((await claimNextJob())!);
+  expect((await q().select().from(people))[0]?.status).toBe("onboarding");
+  await completeTask(task!.id, { actor: admin });
+  expect((await q().select().from(people))[0]?.status).toBe("active");
+});
+
+it("shows newly activated team permissions and refuses a stale approval", async () => {
+  const conn = await makeConnection();
+  const roles = await makeGroups(conn);
+  const team = await makeTeam([roles["g-eng"]!]);
+  const person = await makePerson({ status: "active", teamId: team.id });
+  const user = await makeUser("viewer", person.workEmail!, { personId: person.id });
+  const admin = await makeUser("admin");
+  const saved = await request("POST", url, {
+    user: admin,
+    body: { group: { ...group, accounts: [{ connectionId: conn.id, groupIds: [roles["g-staff"]!.id] }] } },
+  });
+  const catalog = await request("GET", mine, { user });
+  expect(catalog.body.options[0].permissions).toEqual(["Fake app · Staff · Engineering (team)"]);
+  await request("POST", mine, { user, body: { groupId: saved.body.id, reason: "Help", until: null } });
+  const requests = "/api/v1/access-requests";
+  const [row] = (await request("GET", requests, { user: admin })).body;
+  expect(row.permissions).toEqual(catalog.body.options[0].permissions);
+  const approve = (review: string) =>
+    request("POST", requests + "/" + row.id, { user: admin, body: { allow: true, note: "", review } });
+  const another = await makeTeam([roles["g-ops"]!], "Operations");
+  await q().insert(personTeams).values({ personId: person.id, teamId: another.id });
+  expect((await approve(row.review)).status).toBe(409);
+  expect(await q().select().from(jobs)).toHaveLength(0);
+  const [fresh] = (await request("GET", requests, { user: admin })).body;
+  expect(fresh.permissions).toEqual(["Fake app · Staff · Engineering (team) · Operations (team)"]);
+  expect((await approve(fresh.review)).status).toBe(200);
+  expect((await q().select().from(jobs))[0]?.groups).toEqual(["g-eng", "g-ops", "g-staff"]);
 });

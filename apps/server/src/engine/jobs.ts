@@ -219,7 +219,12 @@ async function cancelReplacedGroupTasks(
 
 // Shared policy edits and expirations only replace work at the reviewed
 // connections. Leave other open tasks and removal holds in their workflows.
-export async function replaceJobs(personId: number, connectionIds: number[], actor: Actor) {
+export async function replaceJobs(
+  personId: number,
+  connectionIds: number[],
+  actor: Actor,
+  continuing?: number,
+) {
   const rows = await q()
     .select()
     .from(jobs)
@@ -238,6 +243,9 @@ export async function replaceJobs(personId: number, connectionIds: number[], act
     await cancelJob(await loadState(row), { actor, note: "Replaced by a newer access update." });
     affected.add(row.workflowId);
   }
+  // Don't complete an onboarding between cancelling its last job and
+  // inserting the replacement. Its caller refreshes it after startJobs.
+  if (continuing !== undefined) affected.delete(continuing);
   for (const id of affected) await refreshWorkflow(id);
   return [...affected];
 }

@@ -59,8 +59,8 @@ export class LifecycleError extends AppError {
 }
 
 /**
- * The person's statuses each workflow may start from. During onboarding, an
- * access update restarts the onboarding (see startWorkflow).
+ * The person's statuses each workflow may start from. During onboarding, a
+ * full access update restarts the onboarding (see startWorkflow).
  */
 export const ALLOWED_FROM: Record<WorkflowKind, PersonStatus[]> = {
   onboarding: ["planned", "offboarded", "archived"],
@@ -154,9 +154,10 @@ export async function startWorkflow(
       }
       reason = `starts on ${formatDate(person.startDate)}`;
     }
+    const scope = options.connections && kind === "access_update" ? new Set(options.connections) : undefined;
     if (kind === "access_update" && person.status === "onboarding") {
-      // Applying access during onboarding restarts the onboarding with the new
-      // access, so the person still becomes active at its end.
+      // Full updates restart onboarding. Scoped changes stay in the open
+      // onboarding so completion still waits for the other connections.
       kind = "onboarding";
     }
     // Every workflow can disable accounts (offboarding all of them, the others
@@ -176,10 +177,49 @@ export async function startWorkflow(
         reason = `end date was ${formatDate(person.endDate)}`;
       }
     }
+    if (kind === "onboarding" && scope) {
+      const [ongoing] = await q()
+        .select()
+        .from(workflows)
+        .where(
+          and(
+            eq(workflows.personId, person.id),
+            eq(workflows.kind, "onboarding"),
+            inArray(workflows.status, [...OPEN_WORKFLOW_STATUSES]),
+          ),
+        )
+        .orderBy(workflows.id)
+        .limit(1)
+        .for("update");
+      if (ongoing) {
+        await replaceJobs(person.id, [...scope], actor, ongoing.id);
+        const desired = { ...ongoing.desired };
+        const current = await snapshot(person);
+        for (const id of scope) {
+          const grant = current[id];
+          if (grant) desired[id] = grant;
+          else delete desired[id];
+        }
+        await q().update(workflows).set({ desired }).where(eq(workflows.id, ongoing.id));
+        const planned = await planJobs(
+          { ...ongoing, automatic: ongoing.automatic || automatic },
+          person,
+          actor,
+          scope,
+        );
+        const cancelled = await startJobs(person.id, planned, { actor });
+        await record("workflow.access_update", `Updated onboarding access for ${fullName(person)}`, {
+          actor,
+          personId: person.id,
+          target: { type: "workflow", id: ongoing.id },
+          details: { connections: [...scope], reason, automatic, cancelled_group_tasks: cancelled },
+        });
+        return refreshWorkflow(ongoing.id);
+      }
+    }
     if (kind === "onboarding" && person.accessProfileId === null) {
       throw new LifecycleError("Choose an access profile before onboarding.");
     }
-    const scope = options.connections && kind === "access_update" ? new Set(options.connections) : undefined;
     const superseded = scope
       ? await replaceJobs(person.id, [...scope], actor)
       : await supersedeOpenWorkflows(person.id);

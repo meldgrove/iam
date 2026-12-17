@@ -174,7 +174,11 @@ export function AccessRequestsPage() {
                   if (!submitter) return;
                   change.mutate({
                     path: "/access-requests/" + r.id,
-                    body: { allow: submitter.getAttribute("value") === "allow", note: form.get("note") },
+                    body: {
+                      allow: submitter.getAttribute("value") === "allow",
+                      note: form.get("note"),
+                      review: r.review,
+                    },
                   });
                 }}
               >

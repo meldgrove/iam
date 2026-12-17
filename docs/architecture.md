@@ -50,7 +50,7 @@ per connection:
 | Workflow | Starts | Person's status | Jobs |
 | --- | --- | --- | --- |
 | Onboarding | By an approver, or by the schedule a set number of days before the start date | Planned → Onboarding → Active | Create or update the account where access is granted |
-| Access update | By an approver after changing profile, team or policy; during onboarding it starts a new onboarding instead | stays Active | Create or update where granted; disable known accounts no longer granted |
+| Access update | By an approver after changing profile, team or policy; during onboarding a full update restarts it and a scoped update keeps the existing workflow | stays Active | Create or update where granted; disable known accounts no longer granted |
 | Offboarding | By an approver, or by the schedule the day after the end date | → Offboarding → Offboarded | Disable every known account (also one the last comparison no longer listed) and every entitled account |
 
 A new workflow for the same person replaces the open one: its unfinished jobs
