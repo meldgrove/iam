@@ -4,16 +4,21 @@ import { json } from "node:stream/consumers";
 import pg from "pg";
 import { provider, verifiedPasskey } from "./provider.mjs";
 import { recover } from "./recovery.mjs";
-import { digest, initial, provision } from "./registration.mjs";
+import { additional, digest, initial, provision, useEmailLogin } from "./registration.mjs";
 
 const { ISSUER, IAM_ID, RECOVERY_DB, MEMBERS } = process.env;
 const api = provider(ISSUER, readFileSync("/recovery.pat", "utf8"));
 
-async function enroll({ session, userId, subject }, resume = false) {
+async function enroll({ action, session, userId, subject }, resume = false) {
   const db = new pg.Client({ connectionString: RECOVERY_DB });
   try {
     await db.connect();
     await db.query("BEGIN");
+    if (action === "add") {
+      const result = await additional(db, api, ISSUER, IAM_ID, session, subject);
+      await db.query("COMMIT");
+      return result;
+    }
     await db.query("SELECT pg_advisory_xact_lock($1::bigint)", [userId]);
     const {
       rows: [target],
@@ -42,10 +47,10 @@ async function enroll({ session, userId, subject }, resume = false) {
         [userId],
       );
       if (saved && (saved.email !== target.email || saved.busy)) return { denied: "pending" };
-      if (saved) account = { subject: saved.subject, login: saved.login };
+      if (saved) account = await useEmailLogin(api, MEMBERS, saved);
       else {
         if (resume) return { denied: "pending" };
-        account = await provision(api, MEMBERS, target.email, target.display_name);
+        account = await provision(api, MEMBERS, target.email, target.display_name, { pending: true });
         await db.query("INSERT INTO bundled_provisions(user_id,subject,login,email) VALUES ($1,$2,$3,$4)", [
           userId,
           account.subject,
@@ -55,7 +60,7 @@ async function enroll({ session, userId, subject }, resume = false) {
         // Keep the subject even if challenge creation fails. Reacquire the
         // locks and check both users again before issuing anything.
         await db.query("COMMIT");
-        return enroll({ session, userId, subject }, true);
+        return enroll({ action, session, userId, subject }, true);
       }
     }
     const code = await initial(db, api, ISSUER, account.subject);
@@ -73,10 +78,15 @@ createServer(async (req, res) => {
     return res.writeHead(400).end();
   try {
     const { action, session, userId, subject } = await json(req);
-    if (!["enroll", "recover", "confirm"].includes(action)) return res.writeHead(400).end();
+    if (
+      !["add", "enroll", "recover", "confirm"].includes(action) ||
+      typeof session !== "string" ||
+      (!/^[\w-]{43}$/.test(session) && !(action === "add" && /^my-access:[a-f0-9]{64}$/.test(session)))
+    )
+      return res.writeHead(400).end();
     const result =
-      action === "enroll"
-        ? await enroll({ session, userId, subject })
+      action === "enroll" || action === "add"
+        ? await enroll({ action, session, userId, subject })
         : await recover({ session, subject, confirm: action === "confirm" }, true);
     res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(result));
   } catch (e) {

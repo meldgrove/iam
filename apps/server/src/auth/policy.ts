@@ -10,8 +10,8 @@ import { AppError } from "../core/errors";
 export function iamAccess(personal = false) {
   if (personal && config().IAM_BUNDLED)
     return sql<boolean>`EXISTS (SELECT FROM bundled_accounts b
-    JOIN bundled_access s USING(subject) JOIN iam_person p ON p.id=${users.personId}
-    WHERE b.user_id=${users.id} AND b.subject=${users.oidcSubject} AND p.status='active'
+    JOIN bundled_access s USING(subject) LEFT JOIN iam_person p ON p.id=${users.personId}
+    WHERE b.user_id=${users.id} AND b.subject=${users.oidcSubject} AND (${users.personId} IS NULL OR p.status='active')
     AND s.issuer=${config().oidcIssuer} AND s.client=${config().OIDC_CLIENT_ID})`;
   if (!config().IAM_BUNDLED) return undefined;
   return sql<boolean>`EXISTS (SELECT FROM bundled_accounts b

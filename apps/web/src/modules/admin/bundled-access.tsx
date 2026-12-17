@@ -93,8 +93,9 @@ export function BundledAccess({ user, issuer }: { user: UserRow; issuer: string 
               </p>
             )}
             <p className="text-muted-foreground text-sm">
-              Verify your passkey within five minutes of a change. Only another superadmin can issue a code.
-              To recover a lost key, turn off access above and save first.
+              Verify your passkey within five minutes of a change. Only another superadmin can issue a first
+              or recovery code. Users can add spare passkeys in My settings or My access. To recover a lost
+              key, turn off access above and save first.
             </p>
             <div className="flex flex-wrap gap-2">
               <Button variant="outline" onClick={verifyPasskey}>

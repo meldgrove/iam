@@ -276,7 +276,7 @@ export async function exercise({ compose, origin, admin, member, operator, devic
   if (small) {
     await visit(operator, origin, "crm", admin, "superadmin");
     await visit(device, origin, "crm", member, "member");
-    console.log("Verified IAM, Hub and CRM with two first-admin approvals and one passkey per person.");
+    console.log("Verified IAM, Hub and CRM with two first-admin approvals.");
     return;
   }
   await visit(operator, origin, "backup", admin, "superadmin");

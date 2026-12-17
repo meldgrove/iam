@@ -126,7 +126,11 @@ local image references. Run `node tests/browser/bundled/run.mjs`.
 The test uses the [bundled installation](bundled.md) with a fresh
 Compose project, isolated DNS, temporary TLS and seven empty databases.
 It drives first enrollment, an administrator's user page, a superseded
-ticket, a dismissed passkey prompt and separate IAM approval. All five
+ticket, a dismissed passkey prompt and separate IAM approval. The full
+test signs in with the same virtual USB key before and after switching a
+generated username to the IAM email address. It adds
+spares through My access and My settings, signs in with all three keys,
+and checks that sign-out cancels a pending addition. All five
 other apps must work while IAM records stay private. The fixture blocks
 logout notifications to test withdrawal independently. It also tests
 retry after an interrupted confirmation and emergency recovery with two
@@ -140,7 +144,8 @@ creation response and check both first-admin commands and withdrawal.
 
 Run `node tests/browser/bundled/run.mjs --transfer` with the IAM image
 to check a native dump, invalid source links, a changed review, a wrong
-connection key and two separate administrators. With `BUNDLE_HUB` set
+connection key, two separate administrators and the ten-key limit for
+a linked member without staff access. With `BUNDLE_HUB` set
 to a Hub image supporting `people bundle`, use `--transfer-hub` to also
 transfer a Keycloak owner and team and verify both sign-ins in Hub.
 Use `--transfer-apps` with both Hub and CRM to retain the native login

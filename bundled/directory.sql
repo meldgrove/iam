@@ -40,29 +40,6 @@ CREATE TABLE bundled_codes (
 );
 GRANT INSERT, UPDATE, SELECT ON bundled_codes TO bundled_recovery;
 
-CREATE FUNCTION bundled_step(old_hash text, next_hash text)
-RETURNS TABLE (subject_id text, key_id text, creation jsonb, remaining integer)
-LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
-DECLARE item bundled_codes;
-BEGIN
-  SELECT * INTO item FROM bundled_codes
-    WHERE CASE WHEN next_hash IS NULL THEN ticket=old_hash ELSE code=old_hash END;
-  IF NOT FOUND OR NOT EXISTS (SELECT FROM bundled_staff WHERE subject=item.subject)
-    OR NOT bundled_handoff(
-    (SELECT policy->>'issuer' FROM iam_staff_revision WHERE active),
-    item.subject, item.passkey) THEN RETURN; END IF;
-  IF next_hash IS NULL THEN
-    DELETE FROM bundled_codes WHERE ticket=old_hash AND expires>clock_timestamp() RETURNING * INTO item;
-  ELSE
-    UPDATE bundled_codes SET code=NULL,ticket=next_hash
-      WHERE code=old_hash AND expires>clock_timestamp() RETURNING * INTO item;
-  END IF;
-  IF FOUND THEN RETURN QUERY SELECT item.subject,item.passkey,item.options,
-    greatest(0, floor(extract(epoch FROM item.expires-clock_timestamp())*1000)::integer); END IF;
-END $$;
-REVOKE ALL ON FUNCTION bundled_step FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION bundled_step TO bundled_enroll;
-
 -- Check the actual cookie, actor and target again inside the credential
 -- service. Never accept a caller-provided identity, email or provider URL.
 CREATE FUNCTION bundled_candidate(origin text, client_id text, cookie_hash text, requested bigint)

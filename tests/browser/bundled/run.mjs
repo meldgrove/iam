@@ -62,7 +62,7 @@ async function start() {
   });
 }
 
-async function device(person, previousSubject) {
+async function device(person, previousSubject, transport = "internal") {
   const ctx = await browser.newContext({
     ignoreHTTPSErrors: true,
     proxy: { server: "http://127.0.0.1:" + proxy.address().port },
@@ -74,7 +74,7 @@ async function device(person, previousSubject) {
   const { authenticatorId } = await cdp.send("WebAuthn.addVirtualAuthenticator", {
     options: {
       protocol: "ctap2",
-      transport: "internal",
+      transport,
       hasResidentKey: true,
       hasUserVerification: true,
       isUserVerified: true,
@@ -101,7 +101,7 @@ async function device(person, previousSubject) {
   cdp.on("WebAuthn.credentialAsserted", () => assertions++);
   return { person, page, req: ctx.request, assertions: () => assertions };
 }
-async function enroll({ page, req }, code, retry = false) {
+async function enroll({ page, req, person }, code, retry = false) {
   const url = issuer + "/enroll";
   assert.ok((await page.goto(url)).ok());
   const attempt = (origin) => req.post(url + "/start", { headers: { origin }, data: { code } });
@@ -119,7 +119,7 @@ async function enroll({ page, req }, code, retry = false) {
   if (retry) {
     await page.getByRole("button", { name: "Try again" }).click();
   }
-  await page.getByText("Passkey created.", { exact: false }).waitFor();
+  await page.getByText(`enter ${person.login} as your username`).waitFor();
   assert.equal(page.url(), url);
   assert.equal((await attempt(issuer)).status(), 403);
   assert.equal((await req.get(iam + "/api/v1/me")).status(), 401);
@@ -151,6 +151,25 @@ async function api(actor, path, data, expected = 200, method = data ? "POST" : "
   const res = await actor.req.fetch(iam + "/api/v1/" + path, { method, headers: { origin: iam }, data });
   assert.equal(res.status(), expected, path + " " + (data?.action ?? method));
   if (expected < 300) return res.json();
+}
+async function addSpare(owner) {
+  const { page } = owner;
+  const issued = page.waitForResponse((r) => r.url() === iam + "/api/v1/me/passkeys");
+  await page.getByRole("button", { name: "Add a passkey" }).click();
+  assert.equal((await issued).status(), 200);
+  const code = await page.getByLabel("Enrollment code", { exact: true }).inputValue();
+  const spare = await device(owner.person, undefined, "usb");
+  await enroll(spare, code);
+  await page.getByRole("button", { name: "Dismiss code" }).click();
+  return spare;
+}
+async function createCredential(person, options) {
+  const { page } = await device(person);
+  await page.goto(issuer + "/enroll");
+  return page.evaluate(async (options) => {
+    const publicKey = globalThis.PublicKeyCredential.parseCreationOptionsFromJSON(options);
+    return (await navigator.credentials.create({ publicKey })).toJSON();
+  }, options);
 }
 async function emergency(operator, admin, adminId) {
   const email = "reserve@example.invalid";
@@ -201,6 +220,7 @@ async function emergency(operator, admin, adminId) {
   await api(operator, "me", null, 401);
   await delay(1100);
   await signIn(reserve);
+  await api(reserve, "me/passkeys", {}, 403);
   await api(reserve, "users", null, 403);
   await api(reserve, "users/options");
   const path = "admin/bundled/" + adminId;
@@ -223,6 +243,28 @@ const sql = (query) =>
     ["exec", "-T", "postgres", "psql", "-XqAt", "-U", "iam", "-d", "iam", "-v", "ON_ERROR_STOP=1"],
     query,
   );
+
+const setupAction = (action) =>
+  JSON.parse(
+    compose(["run", "--rm", "-T", "--no-deps", "identity-setup", "node", "bundled/setup.mjs", action]),
+  );
+
+// Reproduce a pre-upgrade account so the USB credential is created under
+// the old name and has to keep working after the upgrade.
+function legacyAdmin() {
+  const subject = sql("SELECT subject FROM bundled_accounts");
+  assert.match(subject, /^\d+$/);
+  const login = "member-" + "a".repeat(24);
+  compose(
+    ["run", "--rm", "-T", "--no-deps", "identity-setup", "node", "--input-type=module", "-"],
+    `import { readFileSync } from "node:fs";
+     import { provider } from "./bundled/provider.mjs";
+     const api = provider(process.env.ISSUER, readFileSync("/state/recovery.pat", "utf8").trim());
+     await api("PATCH", "/v2/users/${subject}", { username: "${login}", human: {} });`,
+  );
+  sql(`UPDATE bundled_accounts SET login='${login}' WHERE subject='${subject}'`);
+}
+
 async function testMyAccess(operator) {
   const email = "colleague@example.invalid";
   const { id: personId } = await api(
@@ -302,6 +344,12 @@ async function testMyAccess(operator) {
   await page.waitForURL(iam + "/my-access");
   await api(member, "me", null, 401);
   await api(member, "people", null, 401);
+  for (let count = 1; count < 10; count++) {
+    const spare = await addSpare(member);
+    await spare.page.context().close();
+  }
+  await api(member, "me/passkeys", {}, 409);
+  console.log("A linked member registered ten keys without staff access. IAM refused an eleventh.");
   await page.getByLabel("Why do you need access?").fill("Join research");
   await page.getByRole("button", { name: "Request", exact: true }).click();
   await page.getByText("Waiting for review").waitFor();
@@ -385,16 +433,16 @@ async function test() {
   assert.equal(privileges, "t");
   sql("DROP TABLE iam_migration_probe, bundled_probe;");
   console.log("Migration granted only the new IAM table and sequence.");
-  const first = () =>
-    JSON.parse(
-      compose(["run", "--rm", "-T", "--no-deps", "identity-setup", "node", "bundled/setup.mjs", "first"]),
-    );
-  const { subject, login, code } = first();
-  const admin = { sub: subject, email: "admin@example.invalid", login };
+  const email = "admin@example.invalid";
+  assert.equal(sql("SELECT login FROM bundled_accounts"), email);
+  const upgrade = !transfer && !small;
+  if (upgrade) legacyAdmin();
+  const { subject, login, code } = setupAction("first");
+  const admin = { sub: subject, email, login };
   const previous = withCrm
     ? sql("SELECT links->0->>'subject' FROM iam_staff_revision WHERE NOT active AND policy ? 'native'")
     : undefined;
-  const operator = await device(admin, previous);
+  const operator = await device(admin, previous, upgrade ? "usb" : "internal");
   if (withCrm) {
     assert.ok(previous && previous !== subject);
     assert.equal(
@@ -413,10 +461,22 @@ async function test() {
     }
     console.log("Login origin retained, old native endpoints retired.");
   }
+  if (upgrade) assert.deepEqual(setupAction("email-logins"), { changed: 0, skipped: 1 });
   await enroll(operator, code);
   const adminId = await signIn(operator);
   console.log("First passkey and signed IAM session verified.");
-  assert.throws(first);
+  assert.throws(() => setupAction("first"));
+  if (upgrade) {
+    assert.deepEqual(setupAction("email-logins"), { changed: 1, skipped: 0 });
+    assert.deepEqual(setupAction("email-logins"), { changed: 0, skipped: 0 });
+    assert.equal(sql("SELECT count(*) FROM iam_auditevent WHERE action='bundled.email_login'"), "1");
+    assert.equal(sql("SELECT login FROM bundled_accounts"), email);
+    await api(operator, "me", null, 401);
+    await operator.page.context().clearCookies();
+    admin.login = email;
+    assert.equal(await signIn(operator), adminId);
+    console.log("Same USB key and IAM account verified after switching to email as username.");
+  }
   if (transfer) return testTransfer(operator, adminId);
   const details = {
     email: "member@example.invalid",
@@ -462,6 +522,7 @@ async function test() {
   const old = await secret.inputValue();
   const [account] = await api(operator, path);
   assert.equal(account.subject, pending);
+  assert.equal(account.login, details.email);
   assert.equal(sql("SELECT count(*) FROM bundled_provisions"), "0");
   const member = { email: details.email, sub: account.subject, login: account.login };
   assert.match(member.sub, /^\d+$/);
@@ -472,12 +533,7 @@ async function test() {
   });
   assert.equal(started.status(), 200);
   const { ticket, options } = await started.json();
-  const oldDevice = await device(member);
-  await oldDevice.page.goto(issuer + "/enroll");
-  const credential = await oldDevice.page.evaluate(async (options) => {
-    const publicKey = globalThis.PublicKeyCredential.parseCreationOptionsFromJSON(options);
-    return (await navigator.credentials.create({ publicKey })).toJSON();
-  }, options);
+  const credential = await createCredential(member, options);
   const issued = await api(operator, path, { action: "enroll" });
   const stale = await person.req.post(issuer + "/enroll/finish", {
     headers: { origin: issuer },
@@ -486,6 +542,14 @@ async function test() {
   assert.equal(stale.status(), 403);
   await enroll(person, issued.code);
   await signIn(person, false);
+  await api(person, "me/passkeys", {}, 401);
+  await person.page.goto(iam + "/oidc/authenticate/?next=/my-access");
+  await person.page.waitForURL(iam + "/my-access");
+  assert.equal((await api(person, "my-access")).passkeysOnly, true);
+  await api(person, "my-access", { cancel: 1 }, 403);
+  await api(person, "me/passkeys", { subject: admin.sub }, 422);
+  const second = await addSpare(person);
+  await api(person, "people", null, 401);
   await api(operator, path, { action: "enroll" }, 409);
   console.log("Enrollment, reissue and administrator authorization verified.");
   const groups = small
@@ -539,6 +603,46 @@ async function test() {
   }
   await iamSso(person);
   await api(person, "people");
+  await person.page.goto(iam + "/preferences");
+  const third = await addSpare(person);
+  await person.page.context().clearCookies({ domain: new URL(issuer).hostname });
+  for (const key of [person, second, third]) assert.equal(await signIn(key), id);
+  assert.equal(
+    sql(`SELECT count(*) FROM iam_auditevent WHERE action='bundled.add_passkey' AND actor_id=${id}`),
+    "2",
+  );
+  const unfinished = await api(third, "me/passkeys", {});
+  const pendingKey = await third.req.post(issuer + "/enroll/start", {
+    headers: { origin: issuer },
+    data: { code: unfinished.code },
+  });
+  assert.equal(pendingKey.status(), 200);
+  const pendingSetup = await pendingKey.json();
+  const spareCredential = await createCredential(member, pendingSetup.options);
+  const { redirect } = await api(third, "auth/logout", {});
+  assert.equal(
+    (
+      await third.req.post(issuer + "/enroll/finish", {
+        headers: { origin: issuer },
+        data: { ticket: pendingSetup.ticket, credential: spareCredential },
+      })
+    ).status(),
+    403,
+  );
+  console.log(
+    "Three separate passkeys signed in to one account. Sign-out invalidated an unfinished addition.",
+  );
+  // Complete provider logout. A remembered account can skip typing the
+  // email, but still needs a fresh assertion on this USB key.
+  await third.page.goto(redirect);
+  await third.page.waitForURL(iam + "/login/");
+  const before = third.assertions();
+  await third.page.goto(iam + "/oidc/authenticate/?next=/api/v1/me");
+  await third.page.getByText(member.email, { exact: true }).click();
+  await third.page.waitForURL(iam + "/api/v1/me");
+  assert.ok(third.assertions() > before);
+  assert.equal((await api(third, "me")).id, id);
+  console.log("The remembered account signed in with the USB key without retyping the email.");
   await api(person, path, { action: "recover" }, 403);
   await api(operator, path, { action: "iam", allow: false, role: "viewer" });
   await api(person, "people", null, 401);
@@ -563,6 +667,7 @@ async function test() {
   assert.equal((await revoked).status(), 200);
   await api(operator, path, { action: "iam", allow: true, role: "viewer" }, 409);
   const abandoned = await api(operator, path, { action: "recover" });
+  assert.equal(sql("SELECT cardinality(original_ids) FROM bundled_recoveries"), "3");
   const [{ recovery }] = await api(operator, path);
   assert.ok(recovery);
   await api(operator, path, { action: "cancel", revision: "999" }, 409);
@@ -613,6 +718,8 @@ async function test() {
   await signIn(replacement, false);
   await api(operator, path, { action: "iam", allow: true, role: "viewer" });
   await iamSso(replacement);
+  await replacement.page.goto(iam + "/preferences");
+  assert.equal(await signIn(await addSpare(replacement)), id);
   assert.ok((await api(operator, path)).every((entry) => entry.groups === null));
   await api(person, "me", null, 401);
   console.log("Confirmed replacement retained the subject and left previous grants withdrawn.");

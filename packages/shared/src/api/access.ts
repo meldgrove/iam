@@ -63,10 +63,14 @@ export type RequestRow = {
   decision: string;
   review?: string;
 };
-export type MyAccess = {
-  name: string;
-  access: string[];
-  memberships: string[];
-  requests: RequestRow[];
-  options: (Ref & { description: string; permissions: string[] })[];
-};
+export type MyAccess =
+  | { name: string; bundledIssuer: string; passkeysOnly: true }
+  | {
+      name: string;
+      bundledIssuer?: string;
+      passkeysOnly?: false;
+      access: string[];
+      memberships: string[];
+      requests: RequestRow[];
+      options: (Ref & { description: string; permissions: string[] })[];
+    };
