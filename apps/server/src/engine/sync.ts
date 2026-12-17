@@ -18,11 +18,11 @@ import {
 import { isConcurrentChange } from "../db/errors";
 import { atomic, q } from "../db/tx";
 import { logger } from "../logger";
-import { recordListing } from "./accounts";
+import { listingStart, recordListing } from "./accounts";
 import { record, userIdOf, type AuditActor as Actor } from "./audit";
 import { adapterClassOf, buildAdapter, kindOf } from "./connections";
-import { fullName } from "./people";
-import { desiredAccess } from "./policy";
+import { fullName, hasAccess } from "./people";
+import { grantingProfiles } from "./policy";
 import { teamsFromGroups } from "./teams";
 
 /**
@@ -213,9 +213,10 @@ export const VANISHED_LIMIT = 10;
 export async function compareAccounts(connection: Connection, actor: Actor = null): Promise<SyncRun> {
   return run(connection, "accounts", actor, async (adapter) => {
     if (!canCompareAccounts(connection)) throw new SyncError(`${connection.name} cannot list accounts.`);
+    const startedAt = await listingStart();
     const listed = await adapter.listAccounts();
     if (actor === null) await checkListing(connection, listed);
-    return { ...(await recordListing(connection, listed)), ...(await drift(connection)) };
+    return { ...(await recordListing(connection, listed, startedAt)), ...(await drift(connection)) };
   });
 }
 
@@ -249,8 +250,9 @@ async function checkListing(connection: Connection, listed: { externalId: string
 
 /** Differences between desired access and the accounts last seen. */
 export async function drift(connection: Connection): Promise<Record<string, unknown>> {
+  const profiles = await grantingProfiles(connection.id);
   const linked = await q()
-    .select()
+    .select({ personId: accounts.personId, status: accounts.status })
     .from(accounts)
     .where(and(eq(accounts.connectionId, connection.id), sql`${accounts.personId} is not null`))
     .orderBy(asc(accounts.id));
@@ -258,11 +260,18 @@ export async function drift(connection: Connection): Promise<Record<string, unkn
   const missingAccess: { id: number; name: string }[] = [];
   const unexpectedAccess: { id: number; name: string; status: string }[] = [];
   const everyone = await q()
-    .select()
+    .select({
+      id: people.id,
+      firstName: people.firstName,
+      lastName: people.lastName,
+      status: people.status,
+      accessProfileId: people.accessProfileId,
+    })
     .from(people)
     .orderBy(asc(people.lastName), asc(people.firstName), asc(people.id));
   for (const person of everyone) {
-    const shouldHave = (await desiredAccess(person)).has(connection.id);
+    const shouldHave =
+      hasAccess(person) && person.accessProfileId !== null && profiles.has(person.accessProfileId);
     const account = byPerson.get(person.id);
     const active = account !== undefined && account.status === "active";
     if (shouldHave && !active && person.status === "active") {

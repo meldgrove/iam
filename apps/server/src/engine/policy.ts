@@ -114,6 +114,16 @@ export async function entitledAccess(
   return grants;
 }
 
+/** Teams can add groups, but only a profile can grant the account itself. */
+export async function grantingProfiles(connectionId: number): Promise<Set<number>> {
+  const rows = await q()
+    .select({ profileId: profileGrants.profileId, adapter: connections.adapter })
+    .from(profileGrants)
+    .innerJoin(connections, eq(connections.id, profileGrants.connectionId))
+    .where(and(eq(profileGrants.connectionId, connectionId), eq(connections.enabled, true)));
+  return new Set(rows.filter(isProvisioning).map((row) => row.profileId));
+}
+
 export async function desiredAccess(
   person: Pick<Person, "id" | "status" | "accessProfileId">,
 ): Promise<Map<number, Grant>> {
