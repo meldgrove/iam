@@ -398,6 +398,10 @@ the app's folder has updater 0.2.2 or later (`git pull`): its deploy script
 then pulls the agent's image with each update. Without it:
 `docker compose pull backup-agent && docker compose up -d`.
 
+The agent's tag (`0.1`) moves on purpose: its fixes then arrive without a new
+`compose.yaml`. The updater checks the signature of the app's image, not yet
+the agent's ([updater#28](https://github.com/meldgrove/updater/issues/28)).
+
 To restore, follow the
 [agent's guide](https://github.com/meldgrove/backup-agent#restore).
 
