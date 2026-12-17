@@ -297,6 +297,19 @@ export function accountPlan(
 
 export type TestResult = { ok: boolean; message: string };
 
+const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
+
+/**
+ * Whether credentials may go to this URL: over HTTPS, or to this host itself
+ * (and anywhere in development). On plain HTTP, everyone on the way could
+ * read the connection's secrets and people's data.
+ */
+export function mayCarrySecrets(url: string): boolean {
+  const parts = URL.parse(url);
+  if (parts?.protocol === "https:") return true;
+  return parts?.protocol === "http:" && (config().isDevelopment || LOOPBACK_HOSTS.has(parts.hostname));
+}
+
 /** One person as an HR system lists them. */
 export type HRRecord = {
   externalId: string;

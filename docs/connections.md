@@ -261,6 +261,7 @@ token. Note the SCIM base URL that `/Users` and `/Groups` follow.
 | Field | Required | Meaning |
 | --- | --- | --- |
 | SCIM base URL | yes | E.g. `https://app.example.invalid/scim/v2`. |
+| Allow plain HTTP | no | Only for an app in the same private network, e.g. in one Docker network. Otherwise the URL must use HTTPS (except localhost). |
 | Bearer token | yes | The app's SCIM token. |
 | User name | no (work email) | What the app's `userName` holds: the work email or the username. |
 | When access ends | no (deactivate) | Deactivate the user (`active = false`) or delete it. |
@@ -426,7 +427,7 @@ work. An attribute the credentials cannot read stays empty in this app.
 | --- | --- | --- |
 | Client ID | yes | From the API credentials. |
 | Client secret | yes | From the API credentials. |
-| API URL | no (`https://api.personio.de`) | Change only for a different Personio API host. |
+| API URL | no (`https://api.personio.de`) | Change only for a different Personio API host. HTTPS, except localhost. |
 | Work email domains | no | Comma-separated. A Personio email outside these domains becomes the personal email. Empty: Personio's email is the work email. |
 | Person types | no | One line per value: `Personio value = employee`, `intern`, `freelancer`, `volunteer` or `external`. |
 | Team attribute | no (`department`) | The Personio attribute kept as the person's department. |

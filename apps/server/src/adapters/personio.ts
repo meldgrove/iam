@@ -6,6 +6,7 @@ import {
   AdapterKind,
   ConfigurationError,
   field,
+  mayCarrySecrets,
   type HRRecord,
   type TestResult,
   casefold,
@@ -427,9 +428,7 @@ export class PersonioAdapter extends Adapter {
   private client(): HttpClient {
     this.require("client_id", "client_secret");
     const baseUrl = String(this.setting("base_url")).replace(/\/+$/, "");
-    if (!baseUrl.startsWith("https://") && !baseUrl.startsWith("http://")) {
-      throw new ConfigurationError("The API URL must start with https://.");
-    }
+    if (!mayCarrySecrets(baseUrl)) throw new ConfigurationError("The API URL must use HTTPS.");
     return this.http(baseUrl, { headers: { Accept: "application/json" } });
   }
 

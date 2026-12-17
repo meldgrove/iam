@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
+import { overrideConfigForTests, resetConfigForTests } from "../config";
 import { addDays, today } from "../core/time";
 import { AdapterError, ConfigurationError, TransientError } from "./base";
 import { isEmail } from "@iam/shared/email";
@@ -72,6 +73,8 @@ async function failure(promise: Promise<unknown>): Promise<Error> {
 }
 
 describe("Personio", () => {
+  afterEach(resetConfigForTests);
+
   it("pages through the employees and maps the fields", async () => {
     const boss = employee("1", "Ada", "Boss", {
       email: "ada@example.invalid",
@@ -241,6 +244,17 @@ describe("Personio", () => {
 
     expect(error).toBeInstanceOf(ConfigurationError);
     expect(error.message).not.toContain("s3cret-value");
+  });
+
+  it("sends the credentials over plain HTTP only to this host", async () => {
+    overrideConfigForTests({ isDevelopment: false });
+    const [remote, fetch] = adapter(personio([[]]), { base_url: "http://api.example.invalid" });
+    const error = await failure(remote.testConnection());
+    expect(error).toBeInstanceOf(ConfigurationError);
+    expect(error.message).toContain("must use HTTPS");
+    expect(fetch.requests).toEqual([]);
+    const [local] = adapter(personio([[]]), { base_url: "http://localhost:8080" });
+    expect((await local.testConnection()).ok).toBe(true);
   });
 
   it("treats a rate limit as transient", async () => {

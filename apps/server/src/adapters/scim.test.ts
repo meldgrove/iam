@@ -1,4 +1,5 @@
 import { beforeEach, afterEach, describe, expect, it } from "vitest";
+import { overrideConfigForTests, resetConfigForTests } from "../config";
 import { answer, json, mockFetch, type Handler, type MockFetch, type SeenRequest } from "../test/mock-fetch";
 import {
   AdapterError,
@@ -149,6 +150,7 @@ describe("the SCIM adapter", () => {
   });
 
   afterEach(() => {
+    resetConfigForTests();
     if (handlerErrors.length > 0) throw handlerErrors[0];
   });
 
@@ -565,5 +567,22 @@ describe("the SCIM adapter", () => {
       AdapterError,
     );
     expect(error.message).toBe(plan.refusal);
+  });
+
+  it("sends the token over plain HTTP only to this host or with the opt-in", async () => {
+    overrideConfigForTests({ isDevelopment: false });
+    const transport = () => transportFor(() => json(200, { totalResults: 0 }));
+    for (const base_url of ["http://app.example.invalid/scim/v2", "ftp://app.example.invalid/scim/v2"]) {
+      const refused = transport();
+      await expect(adapter(refused, { base_url }).listAccounts()).rejects.toThrow(/must use HTTPS/);
+      expect(refused.requests).toEqual([]);
+    }
+    expect(await adapter(transport(), { base_url: "http://localhost:8080/v2" }).listAccounts()).toEqual([]);
+    expect(
+      await adapter(transport(), {
+        base_url: "http://app.example.invalid/scim/v2",
+        allow_http: true,
+      }).listAccounts(),
+    ).toEqual([]);
   });
 });
