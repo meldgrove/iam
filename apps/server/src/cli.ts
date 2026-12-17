@@ -7,6 +7,7 @@ import { connections, nativeClients } from "./db/schema";
 import { atomic, q } from "./db/tx";
 import { generateKey, rotate } from "./core/crypto";
 import { runStaff } from "./cli/staff";
+import { operator, record } from "./engine/audit";
 import { seedDemo } from "./engine/demo";
 import { config } from "./config";
 import { adapterNames, runSettings, SETTING_NAMES } from "./cli/settings";
@@ -158,6 +159,11 @@ async function rotateSecrets() {
         .where(eq(nativeClients.id, client.id));
       clients++;
     }
+    await record(
+      "connection.secrets_rotated",
+      `Re-encrypted the secrets of ${count} connection(s) and ${clients} native client(s)`,
+      { actor: operator("cli rotate-secrets") },
+    );
   });
   if (clients) process.stdout.write(`Re-encrypted ${clients} native client secret(s).\n`);
   process.stdout.write(`Re-encrypted the secrets of ${count} connection(s).\n`);

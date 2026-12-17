@@ -227,9 +227,11 @@ None of these change anything in a connected app.
   profiles granting an account once per connection.
 - **People import** (Personio) creates planned people and updates names,
   type, department, manager and dates. It does not put anyone in a team: the
-  person page offers an approver the team named like the department. It never changes a work email, never
-  offboards anyone by itself (the end date does that through the schedule),
-  and reports people the HR system no longer lists.
+  person page offers an approver the team named like the department. It fills
+  in a missing work email, never changes one, and reports an email that differs
+  or that another person has. A manager who is archived is left out. It never
+  offboards anyone by itself (the end date does that through the schedule) and
+  reports people the HR system no longer lists.
 
 The worker runs comparisons and imports on each connection's interval.
 

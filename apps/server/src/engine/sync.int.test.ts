@@ -486,6 +486,28 @@ describe("reads from connections", () => {
     expect(run.error).toContain("Unexpected error");
   });
 
+  it("gives nobody an archived manager", async () => {
+    const hr = await makeHrConnection();
+    await otherPerson({
+      firstName: "Grace",
+      lastName: "Hopper",
+      workEmail: "grace@example.invalid",
+      status: "archived",
+    });
+    const ada = hrRecord({
+      externalId: "1",
+      firstName: "Ada",
+      lastName: "Lovelace",
+      managerEmail: "grace@example.invalid",
+    });
+    FAKE_HR.records = [ada];
+    await importPeople(hr);
+    ada.jobTitle = "Analyst";
+    await importPeople(hr);
+    const [imported] = await getDb().select().from(people).where(eq(people.sourceId, "1"));
+    expect([imported!.jobTitle, imported!.managerId]).toEqual(["Analyst", null]);
+  });
+
   it("reports people missing from HR and does not offboard them", async () => {
     const hr = await makeHrConnection();
     const person = await otherPerson({
