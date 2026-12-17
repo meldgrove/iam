@@ -45,7 +45,7 @@ import * as accountsLedger from "./accounts";
 import { record, userIdOf, type AuditActor as Actor } from "./audit";
 import { adapterClassOf, buildAdapter, writesAutomatically } from "./connections";
 import { maskEmail, notifyTasks, sendEmail } from "./email";
-import { fullName, loginName } from "./people";
+import { fullName, lockPerson, loginName } from "./people";
 import { loadSettings } from "./settings";
 import { teamsOf } from "./teams";
 
@@ -439,18 +439,6 @@ async function replaced(job: Pick<Job, "workflowId">): Promise<boolean> {
  */
 function claimedElsewhere(job: Pick<Job, "claim">, claim: Pick<Job, "claim">): boolean {
   return job.claim !== claim.claim;
-}
-
-/**
- * Locks a person for a change (NO KEY UPDATE): changes to one person take
- * turns, but never hold up a foreign-key check, such as an account
- * comparison linking an account to the person while it holds the
- * connection's accounts.
- */
-export async function lockPerson(personId: number): Promise<Person> {
-  const [person] = await q().select().from(people).where(eq(people.id, personId)).for("no key update");
-  if (!person) throw new Error(`Person ${personId} does not exist`);
-  return person;
 }
 
 /**

@@ -1,8 +1,10 @@
+import { createHash } from "node:crypto";
 import { Hono } from "hono";
 import { and, asc, eq, inArray, ne, or, sql, type SQL } from "drizzle-orm";
 import {
   addToTeamSchema,
   personInputSchema,
+  personUpdateSchema,
   startWorkflowSchema,
   WORKFLOW_KINDS,
   type AccessRow,
@@ -30,7 +32,7 @@ import {
 import { atomic, q } from "../db/tx";
 import type { AppEnv } from "../http/env";
 import { idParam, jsonBody, requireRole } from "../http/middleware";
-import { AppError, notFound, validationError } from "../http/errors";
+import { AppError, conflict, notFound, validationError } from "../http/errors";
 import { isOperator, record, type Operator } from "../engine/audit";
 import {
   archivePerson,
@@ -40,8 +42,7 @@ import {
   LifecycleError,
   startWorkflow,
 } from "../engine/lifecycle";
-import { lockPerson } from "../engine/jobs";
-import { fullName, loginName } from "../engine/people";
+import { fullName, lockPerson, loginName } from "../engine/people";
 import { entitledAccess } from "../engine/policy";
 import { refusedAssignment } from "../engine/staff-groups";
 import { defaultProfileFor } from "../engine/sync";
@@ -191,7 +192,12 @@ router.get("/people/:id", async (c) => {
         : null,
     };
   });
+  const memberships = (await teamsOf([person.id])).get(person.id) ?? [];
   const body: PersonDetail = {
+    editVersion: editVersion(
+      person,
+      memberships.map((team) => team.id),
+    ),
     id: person.id,
     firstName: person.firstName,
     lastName: person.lastName,
@@ -203,7 +209,7 @@ router.get("/people/:id", async (c) => {
     jobTitle: person.jobTitle,
     personType: person.personType,
     status: person.status,
-    teams: (await teamsOf([person.id])).get(person.id) ?? [],
+    teams: memberships,
     department: person.department,
     suggestedTeams: await suggestedTeams(person),
     manager: manager ? { id: manager.id, name: fullName(manager) } : null,
@@ -301,6 +307,14 @@ const FIELD_NAMES: Record<string, string> = {
   notes: "notes",
 };
 
+/** Only values the form replaces count. A workflow changing status leaves the form valid. */
+function editVersion(person: Person, teamIds: number[]): string {
+  const fields = Object.keys(FIELD_NAMES).map((field) => person[field as keyof Person]);
+  return createHash("sha256")
+    .update(JSON.stringify([person.id, fields, [...teamIds].sort((a, b) => a - b)]))
+    .digest("hex");
+}
+
 /**
  * What decides a person's accounts: whose they are, what they may do, where
  * a first password goes, and when the schedule starts or ends them. Someone
@@ -377,13 +391,17 @@ router.post("/people", async (c) => {
  */
 export async function updatePerson(
   id: number,
-  input: ReturnType<typeof personInputSchema.parse>,
+  input: ReturnType<typeof personUpdateSchema.parse>,
   actor: Actor,
 ): Promise<{ message: string; info: boolean }> {
   const result = await atomic(async () => {
     // The form saves the whole row: the lock keeps it from writing back a
     // status a workflow changed meanwhile.
     const person = await lockPerson(id);
+    const currentTeamIds = await teamIdsOf(id);
+    if (input.editVersion !== undefined && input.editVersion !== editVersion(person, currentTeamIds)) {
+      throw conflict("This person changed while you were editing. Copy your changes, then reload the page.");
+    }
     const values = await cleanPerson(input, id);
     // As Django's changed_data: the profile counts as changed when the choice
     // submitted differs from the saved one, before an empty choice becomes the default.
@@ -398,7 +416,7 @@ export async function updatePerson(
     if (higher) {
       // An unchanged form assigns no default profile to someone without one.
       if (input.accessProfileId === person.accessProfileId) values.accessProfileId = person.accessProfileId;
-      const refused = changedAccess(person, await teamIdsOf(id), values);
+      const refused = changedAccess(person, currentTeamIds, values);
       if (refused.length > 0) {
         throw validationError(
           Object.fromEntries(
@@ -408,7 +426,7 @@ export async function updatePerson(
       }
     }
     if (!isOperator(actor)) {
-      const refused = await refusedAssignment(actor, { ...person, teamIds: await teamIdsOf(id) }, values);
+      const refused = await refusedAssignment(actor, { ...person, teamIds: currentTeamIds }, values);
       if (Object.keys(refused).length > 0) throw validationError(refused);
     }
     const { teamIds, ...row } = values;
@@ -440,7 +458,7 @@ router.put("/people/:id", async (c) => {
   const user = requireRole(c, "approver");
   const id = idParam(c);
   await personOr404(id);
-  const input = await jsonBody(c, personInputSchema);
+  const input = await jsonBody(c, personUpdateSchema);
   return c.json({ id, ...(await updatePerson(id, input, user)) });
 });
 

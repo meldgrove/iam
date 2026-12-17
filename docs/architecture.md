@@ -24,6 +24,12 @@ The person page shows, per app, what the person should have (and whether a
 group comes from the profile or a team) next to the account the app last
 saw.
 
+The edit form keeps the version of the editable fields and team memberships
+it opened with. If another save or import changes them, IAM refuses the
+stale save (409) and leaves the edits visible for copying before a reload.
+A workflow changing only the status leaves the form valid. Older clients
+can still save without a version.
+
 ## Workflows and jobs
 
 Starting a workflow captures the person's desired access and plans one job
@@ -52,8 +58,8 @@ accounts now" on the connection records that. An archived person who still
 has an active account can be offboarded, and archived again afterwards.
 
 A cancel comes too late for a job that is already running: its change may
-already have happened in the connected app. The job finishes and its result
-(the account, an initial password) is kept. A change that was made is never
+already have happened in the connected app. The job records the account
+and hands over any initial password. A change that was made is never
 shown as cancelled: the job ends as done, and its history says that the
 cancel came too late. Cancelling a workflow names the jobs that were already
 running, and the workflow's page names them while they run.
@@ -123,15 +129,16 @@ count per connection over 24 hours. Beyond the limit in Admin › Settings, a
 removal waits as "Waiting for approval" until an admin approves or rejects
 it. Removals an approver starts are never held.
 
-**Sign-in details.** When an adapter returns an initial password for a new
-account (Google Workspace, or Keycloak with temporary passwords), the worker
-emails it once to the person's personal address through the email
-connection and forgets it. Without an email connection or personal address,
-a task asks a person to set a new temporary password and hand it over.
-That task stays open when its job is retried, cancelled or replaced: nothing
-would create it again. Keycloak can instead send its own set-password email;
-when it cannot send it (or set the temporary password), a task asks a person
-to do that.
+**Sign-in details.** For a new account with an initial password (Google
+Workspace or Keycloak), the worker saves a handover task with the account.
+It keeps the password only in memory. After the commit it emails the
+password to the person's personal address. On success it records the
+handover in the audit log and clears the temporary task if still open.
+If the worker stops before it can confirm delivery, the open task asks an
+approver to check whether the person can sign in. If delivery fails, the
+worker updates the task and sends a task notification. A retry or a new
+workflow leaves the task open. Keycloak can also send its own setup email.
+A task asks a person to help if that fails.
 
 ## Identity requests
 
@@ -212,7 +219,10 @@ None of these change anything in a connected app.
   approver starts. A scheduled comparison whose listing lacks at least 10,
   and more than half, of the accounts it saw before fails and records
   nothing: such an answer is more likely broken than true. "Compare
-  accounts now" records it.
+  accounts now" records it. A listing dates from the start of the fetch.
+  A newer observation by a job, a manual task or another comparison wins,
+  even when the older listing omits the account. Drift checks load the
+  profiles granting an account once per connection.
 - **People import** (Personio) creates planned people and updates names,
   type, department, manager and dates. It does not put anyone in a team: the
   person page offers an approver the team named like the department. It never changes a work email, never
@@ -238,11 +248,12 @@ Once a minute the worker:
    next check. An import or comparison that failed or was interrupted comes
    again after 15 minutes, then 30, 60 and so on, never later than its interval.
 
-Both automatic starts can be turned off in Admin › Settings. With several
-workers, one at a time runs the schedule and one at a time reads from
-connections (PostgreSQL advisory locks), so one worker can run jobs while
-another reads, and a job's result counts only from the worker that holds
-its current claim.
+Both automatic starts can be turned off in Admin › Settings. The worker
+checks the switch again after locking each person, just before starting a
+workflow. With several workers, one at a time runs the schedule and one at
+a time reads from connections (PostgreSQL advisory locks), so one worker
+can run jobs while another reads, and a job's result counts only from the
+worker that holds its current claim.
 
 The worker writes a heartbeat each round, after each job, and during a long
 read while it gets answers, which the dashboard and `/-/readyz` check. A watchdog ends a worker that made

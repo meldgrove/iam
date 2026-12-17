@@ -162,6 +162,8 @@ export type AccessRow = {
 };
 
 export type PersonDetail = {
+  /** Return with the edit to detect changes since the form was opened. */
+  editVersion?: string;
   id: number;
   firstName: string;
   lastName: string;
@@ -258,6 +260,9 @@ export const personInputSchema = z
     }
   });
 export type PersonInput = z.input<typeof personInputSchema>;
+export const personUpdateSchema = personInputSchema.safeExtend({
+  editVersion: z.string().length(64).optional(),
+});
 
 export const startWorkflowSchema = z.object({ reason: z.string().max(300).optional() });
 
