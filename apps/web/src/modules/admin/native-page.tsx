@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { Badge } from "@meldgrove/ui/badge";
 import { Button } from "@meldgrove/ui/button";
@@ -20,7 +20,6 @@ import { useIsSuperadmin } from "@/hooks/use-me";
 import { useT } from "@/i18n";
 import { api, errorMessage } from "@/lib/api";
 import { useFormatter } from "@/lib/format";
-import { refresh } from "./api";
 import { NativeClients } from "./native-clients";
 import { nativeText } from "./native-text";
 
@@ -145,34 +144,36 @@ function Manage({
 }) {
   const t = useT(nativeText);
   const format = useFormatter();
-  const client = useQueryClient();
   const [verified, setVerified] = useState(false);
   const [protectedAccess, setProtectedAccess] = useState(person.privileged);
-  const [pending, setPending] = useState(false);
   const [confirmation, setConfirmation] = useState<"link" | "revoke">();
   const [issued, setIssued] = useState<Enrollment>();
   const { staff, sub } = person;
   const base = "/admin/native/identities/" + sub;
-  async function submit(action: "issue" | "link" | "revoke") {
-    setPending(true);
-    try {
+  const change = useMutation({
+    mutationFn: async (action: "issue" | "revoke") => {
       if (action === "issue") {
         const path = sub ? base + "/recover" : "/admin/native/people/" + person.personId + "/enroll";
         setIssued(await api.post<Enrollment>(path, { verified, privileged: protectedAccess }));
-      } else if (action === "link" && staff) {
-        await api.post(base + "/link", { verified: true, userId: staff.userId, role: staff.role });
-        window.location.assign("/oidc/authenticate/?next=%2Fadmin%2Fnative");
-        return;
-      } else if (action === "revoke") {
+      } else {
         await api.post(base + "/revoke");
         toast.success(t("revokedNotice"));
         close();
       }
-      await refresh(client, [["native"], ["audit"]]);
+    },
+    onError: (error) => {
+      toast.error(errorMessage(error));
+    },
+  });
+  const pending = change.isPending;
+  // Not a mutation: linking ends every session, so leave without loading anything again.
+  async function link() {
+    if (!staff) return;
+    try {
+      await api.post(base + "/link", { verified: true, userId: staff.userId, role: staff.role });
+      window.location.assign("/oidc/authenticate/?next=%2Fadmin%2Fnative");
     } catch (error) {
       toast.error(errorMessage(error));
-    } finally {
-      setPending(false);
     }
   }
   return (
@@ -233,7 +234,7 @@ function Manage({
               onChange={setVerified}
             />
             <div className="flex flex-wrap gap-2">
-              <Button disabled={!verified || pending || !person.email} onClick={() => void submit("issue")}>
+              <Button disabled={!verified || pending || !person.email} onClick={() => change.mutate("issue")}>
                 {t(sub ? "recover" : "enroll")}
               </Button>
               {person.enabled ? (
@@ -269,7 +270,9 @@ function Manage({
             }
             confirmLabel={t(confirmation === "link" ? "linkConfirm" : "revoke")}
             destructive={confirmation === "revoke"}
-            onConfirm={() => submit(confirmation)}
+            onConfirm={() =>
+              confirmation === "link" ? link() : change.mutateAsync(confirmation).catch(() => undefined)
+            }
           />
         ) : null}
       </DialogContent>

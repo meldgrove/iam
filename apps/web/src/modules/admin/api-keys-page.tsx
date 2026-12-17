@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { Alert, AlertDescription, AlertTitle } from "@meldgrove/ui/alert";
 import { Badge } from "@meldgrove/ui/badge";
@@ -18,20 +18,18 @@ import { useFormatter } from "@/lib/format";
 import { Empty } from "@/components/lists";
 import { TextField } from "@/components/form-fields";
 import { ToneBadge } from "@/components/status";
-import { apiKeysQuery, refresh } from "./api";
+import { apiKeysQuery } from "./api";
 
 /** Names a new key, then shows it once with a copy button. */
 function NewKey() {
-  const client = useQueryClient();
   const [name, setName] = useState("");
   const [created, setCreated] = useState<ApiKeyCreated | null>(null);
   const create = useMutation({
     mutationFn: (keyName: string) => api.post<ApiKeyCreated>("/api-keys", { name: keyName }),
-    onSuccess: async (result) => {
+    onSuccess: (result) => {
       toast.success(result.message);
       setCreated(result);
       setName("");
-      await refresh(client, [["api-keys"], ["audit"]]);
     },
     onError: (error) => {
       if (!(error instanceof ApiError && error.status === 422)) toast.error(errorMessage(error));
@@ -83,18 +81,16 @@ function NewKey() {
 }
 
 function Revoke({ apiKey }: { apiKey: ApiKeyRow }) {
-  const client = useQueryClient();
   const [open, setOpen] = useState(false);
-  const confirm = async () => {
-    try {
-      const result = await api.post<ActionResult>(`/api-keys/${apiKey.id}/revoke`);
+  const revoke = useMutation({
+    mutationFn: () => api.post<ActionResult>(`/api-keys/${apiKey.id}/revoke`),
+    onSuccess: (result) => {
       toast.success(result.message);
-    } catch (error) {
+    },
+    onError: (error) => {
       toast.error(errorMessage(error));
-      throw error;
-    }
-    await refresh(client, [["api-keys"], ["audit"]]);
-  };
+    },
+  });
   return (
     <>
       <Button variant="outline" size="sm" onClick={() => setOpen(true)}>
@@ -107,7 +103,7 @@ function Revoke({ apiKey }: { apiKey: ApiKeyRow }) {
         description="Apps that use it can no longer send or read identity requests. This cannot be undone; create a new key instead."
         confirmLabel="Revoke"
         destructive
-        onConfirm={confirm}
+        onConfirm={() => revoke.mutateAsync()}
       />
     </>
   );

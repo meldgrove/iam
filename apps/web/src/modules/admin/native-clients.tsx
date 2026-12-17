@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import { useQueryClient } from "@tanstack/react-query";
+import { useMutation } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { Badge } from "@meldgrove/ui/badge";
 import { Button } from "@meldgrove/ui/button";
@@ -20,7 +20,6 @@ import { Empty } from "@/components/lists";
 import { useT } from "@/i18n";
 import { api, errorMessage } from "@/lib/api";
 import { errorAt, serverFieldErrors, validate, type FieldErrors } from "@/lib/form";
-import { refresh } from "./api";
 import { nativeText } from "./native-text";
 
 type Issued = { id: string; secret: string };
@@ -28,11 +27,15 @@ const path = "/admin/native/clients";
 
 export function NativeClients({ data }: { data: NativeDirectory }) {
   const t = useT(nativeText);
-  const client = useQueryClient();
   const [editing, setEditing] = useState<ClientRegistration | "new">();
   const [disable, setDisable] = useState<ClientRegistration>();
   const [issued, setIssued] = useState<Issued>();
-  const reload = () => refresh(client, [["native"], ["audit"]]);
+  const turnOff = useMutation({
+    mutationFn: (id: string) => api.post(path + "/" + id + "/disable"),
+    onError: (error) => {
+      toast.error(errorMessage(error));
+    },
+  });
   if (editing)
     return (
       <ClientForm
@@ -42,7 +45,6 @@ export function NativeClients({ data }: { data: NativeDirectory }) {
         save={(result) => {
           setIssued(result);
           setEditing(undefined);
-          void reload();
         }}
       />
     );
@@ -111,15 +113,7 @@ export function NativeClients({ data }: { data: NativeDirectory }) {
             title={t("disableTitle", { name: disable.name })}
             description={t("disableHelp")}
             confirmLabel={t("disable")}
-            onConfirm={async () => {
-              try {
-                await api.post(path + "/" + disable.id + "/disable");
-                await reload();
-              } catch (error) {
-                toast.error(errorMessage(error));
-                throw error;
-              }
-            }}
+            onConfirm={() => turnOff.mutateAsync(disable.id)}
           />
         ) : null}
         {issued ? (
@@ -180,13 +174,30 @@ function ClientForm({
     ),
   );
   const [errors, setErrors] = useState<FieldErrors>({});
-  const [pending, setPending] = useState(false);
+  const register = useMutation({
+    mutationFn: async (body: ClientInput) => {
+      if (!registration) return api.post<Issued>(path, body);
+      await api.put(path + "/" + registration.id, body);
+      return undefined;
+    },
+    // The answer holds the new client's secret: forget it with the form.
+    gcTime: 0,
+    onSuccess: (result) => {
+      if (registration) toast.success(t("saved"));
+      save(result);
+    },
+    onError: (error) => {
+      setErrors(serverFieldErrors(error));
+      toast.error(errorMessage(error));
+    },
+  });
+  const pending = register.isPending;
   const sources = [
     ...data.profiles.map((item) => ({ ...item, source: "profile" as const })),
     ...data.teams.map((item) => ({ ...item, source: "team" as const })),
   ];
   const shareGroups = scopes.includes("groups");
-  const submit = async (event: FormEvent) => {
+  const submit = (event: FormEvent) => {
     event.preventDefault();
     const body: ClientInput = {
       name,
@@ -217,24 +228,12 @@ function ClientForm({
       setErrors(invalid);
       return;
     }
-    setPending(true);
-    try {
-      if (registration) {
-        await api.put(path + "/" + registration.id, body);
-        toast.success(t("saved"));
-        save();
-      } else save(await api.post<Issued>(path, body));
-    } catch (error) {
-      setErrors(serverFieldErrors(error));
-      toast.error(errorMessage(error));
-    } finally {
-      setPending(false);
-    }
+    register.mutate(body);
   };
   return (
     <Card>
       <CardContent>
-        <form className="grid gap-6" onSubmit={(event) => void submit(event)}>
+        <form className="grid gap-6" onSubmit={submit}>
           <div className="grid gap-4">
             <h2 className="font-semibold">{t(registration ? "edit" : "register")}</h2>
             <TextField

@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { useNavigate } from "@tanstack/react-router";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@meldgrove/ui/card";
 import { Page, PageHeader } from "@meldgrove/ui/page";
@@ -17,7 +17,7 @@ import { otherErrors, serverFieldErrors, validate, type FieldErrors } from "@/li
 import { useRecordTitle } from "@/app/record-name";
 import { FormActions, FormErrors, TextareaField, TextField } from "@/components/form-fields";
 import { GroupPicker } from "./group-picker";
-import { groupConnectionsQuery, refreshPolicy, teamQuery } from "./api";
+import { groupConnectionsQuery, teamQuery } from "./api";
 
 /** Add a team (`id` undefined) or edit one: name, description and its groups. */
 export function TeamFormPage({ id }: { id?: number }) {
@@ -34,7 +34,6 @@ export function TeamFormPage({ id }: { id?: number }) {
 
 function TeamForm({ team, connections }: { team: TeamDetail | null; connections: GroupConnection[] }) {
   const navigate = useNavigate();
-  const client = useQueryClient();
   const [name, setName] = useState(team?.name ?? "");
   const [description, setDescription] = useState(team?.description ?? "");
   const [groupIds, setGroupIds] = useState<ReadonlySet<number>>(() => new Set(team?.groupIds ?? []));
@@ -46,7 +45,6 @@ function TeamForm({ team, connections }: { team: TeamDetail | null; connections:
     onSuccess: async (result) => {
       toast.success(result.message);
       await navigate({ to: `/teams/${result.id ?? team?.id}` });
-      await refreshPolicy(client);
     },
     onError: (error) => {
       setErrors(serverFieldErrors(error));

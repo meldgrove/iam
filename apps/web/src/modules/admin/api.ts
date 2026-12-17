@@ -1,4 +1,4 @@
-import { useMutation, useQueryClient, type QueryClient, type QueryKey } from "@tanstack/react-query";
+import { useMutation } from "@tanstack/react-query";
 import { toast } from "sonner";
 import type {
   AdapterInfo,
@@ -66,43 +66,20 @@ export const settingsQuery = {
 
 export const apiKeysQuery = { queryKey: ["api-keys"], queryFn: () => api.get<ApiKeyRow[]>("/api-keys") };
 
-/**
- * What a change to a connection may change elsewhere: its pages, the group
- * pickers of teams and profiles, the dashboard (errors, "nothing connected"),
- * people (accounts, imports), the audit log and the sidebar.
- */
-export const CONNECTION_QUERY_KEYS: QueryKey[] = [
-  ["connections"],
-  ["group-connections"],
-  ["profiles"],
-  ["teams"],
-  ["dashboard"],
-  ["people"],
-  ["person"],
-  ["audit"],
-  ["me"],
-];
-
-export function refresh(client: QueryClient, keys: QueryKey[]) {
-  return Promise.all(keys.map((queryKey) => client.invalidateQueries({ queryKey })));
-}
-
 /** An action's answer: a test or a read answers `ok`, other actions only a message. */
 type Answer = { ok?: boolean; message: string };
 
 /**
- * The action buttons of a page: runs one request at a time, then refreshes
- * `keys` (and the sidebar) and toasts the answer, `ok: false` as an error.
+ * The action buttons of a page: runs one request at a time and toasts the
+ * answer, `ok: false` as an error.
  * `pending(name)` tells which button runs.
  */
-export function useActions(keys: QueryKey[]) {
-  const client = useQueryClient();
+export function useActions() {
   const mutation = useMutation({
     mutationFn: ({ run }: { name: string; run: () => Promise<Answer> }) => run(),
-    onSuccess: async (answer) => {
+    onSuccess: (answer) => {
       if (answer.ok === false) toast.error(answer.message);
       else toast.success(answer.message);
-      await refresh(client, [...keys, ["me"]]);
     },
     onError: (error) => {
       toast.error(errorMessage(error));

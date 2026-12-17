@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { Button } from "@meldgrove/ui/button";
 import { Card, CardContent } from "@meldgrove/ui/card";
@@ -27,17 +27,34 @@ type Decision =
 
 export function BundledAccess({ user, issuer }: { user: UserRow; issuer: string }) {
   const me = useMe();
-  const client = useQueryClient();
   const path = "/admin/bundled/" + user.id;
   const state = useQuery({ queryKey: ["bundled", user.id], queryFn: () => api.get<Assignment[]>(path) });
-  const [busy, setBusy] = useState(false);
   const [code, setCode] = useState("");
   useEffect(() => {
     if (!code) return;
     const timer = setTimeout(() => setCode(""), 300000);
     return () => clearTimeout(timer);
   }, [code]);
-  async function act(input: Decision) {
+  const decide = useMutation({
+    // Returns nothing: the mutation would keep an enrollment code after it is dismissed.
+    mutationFn: async (input: Decision) => {
+      const result = await api.post<{ code?: string }>(path, input);
+      setCode(result.code ?? "");
+      if (!result.code)
+        toast.success(
+          input.action === "cancel"
+            ? "Recovery cancelled. The account stays disabled."
+            : input.action === "confirm"
+              ? "Passkey confirmed. Review app access."
+              : "App access updated.",
+        );
+    },
+    onError: (error) => {
+      toast.error(errorMessage(error));
+    },
+  });
+  const busy = decide.isPending;
+  function act(input: Decision) {
     if (busy) return;
     if (
       input.action === "recover" &&
@@ -53,29 +70,8 @@ export function BundledAccess({ user, issuer }: { user: UserRow; issuer: string 
       !window.confirm("Cancel recovery for " + user.email + "? The account will stay disabled.")
     )
       return;
-    setBusy(true);
     setCode("");
-    try {
-      const result = await api.post<{ code?: string }>(path, input);
-      setCode(result.code ?? "");
-      if (!result.code)
-        toast.success(
-          input.action === "cancel"
-            ? "Recovery cancelled. The account stays disabled."
-            : input.action === "confirm"
-              ? "Passkey confirmed. Review app access."
-              : "App access updated.",
-        );
-      await Promise.all([
-        state.refetch(),
-        client.invalidateQueries({ queryKey: ["users"] }),
-        client.invalidateQueries({ queryKey: ["audit"] }),
-      ]);
-    } catch (error) {
-      toast.error(errorMessage(error));
-    } finally {
-      setBusy(false);
-    }
+    decide.mutate(input);
   }
   const account = state.data?.[0];
   const apps = state.data?.filter((row): row is Assignment & { app: string } => row.app !== null) ?? [];
@@ -109,7 +105,7 @@ export function BundledAccess({ user, issuer }: { user: UserRow; issuer: string 
                   </Button>
                 ) : user.isActive ? (
                   account.onboarding && (
-                    <Button disabled={busy} onClick={() => void act({ action: "enroll" })}>
+                    <Button disabled={busy} onClick={() => act({ action: "enroll" })}>
                       {account.subject
                         ? "Reissue code for unfinished enrollment"
                         : "Issue first enrollment code"}
@@ -121,11 +117,11 @@ export function BundledAccess({ user, issuer }: { user: UserRow; issuer: string 
                       <Button
                         disabled={busy}
                         variant="destructive"
-                        onClick={() => void act({ action: "recover" })}
+                        onClick={() => act({ action: "recover" })}
                       >
                         Replace lost passkeys
                       </Button>
-                      <Button disabled={busy} onClick={() => void act({ action: "confirm" })}>
+                      <Button disabled={busy} onClick={() => act({ action: "confirm" })}>
                         Confirm replacement
                       </Button>
                       {account.recovery && (
@@ -134,8 +130,7 @@ export function BundledAccess({ user, issuer }: { user: UserRow; issuer: string 
                             disabled={busy}
                             variant="outline"
                             onClick={() => {
-                              if (account.recovery)
-                                void act({ action: "cancel", revision: account.recovery });
+                              if (account.recovery) act({ action: "cancel", revision: account.recovery });
                             }}
                           >
                             Cancel recovery
@@ -181,7 +176,7 @@ export function BundledAccess({ user, issuer }: { user: UserRow; issuer: string 
                     className="w-fit"
                     variant="outline"
                     disabled={busy}
-                    onClick={() => void act({ action: "iam", allow: !user.iamAccess, role: user.role })}
+                    onClick={() => act({ action: "iam", allow: !user.iamAccess, role: user.role })}
                   >
                     {user.iamAccess ? "Withdraw IAM access" : "Approve IAM as " + ROLE_LABELS[user.role]}
                   </Button>
@@ -217,7 +212,7 @@ export function BundledAccess({ user, issuer }: { user: UserRow; issuer: string 
                         .split(",")
                         .map((s) => s.trim())
                         .filter(Boolean);
-                      void act({ action: "access", app, groups: names });
+                      act({ action: "access", app, groups: names });
                     }}
                   >
                     <label htmlFor={"groups-" + app} className="font-medium capitalize">
@@ -238,7 +233,7 @@ export function BundledAccess({ user, issuer }: { user: UserRow; issuer: string 
                         type="button"
                         disabled={busy}
                         variant="outline"
-                        onClick={() => void act({ action: "access", app, groups: null })}
+                        onClick={() => act({ action: "access", app, groups: null })}
                       >
                         Withdraw
                       </Button>

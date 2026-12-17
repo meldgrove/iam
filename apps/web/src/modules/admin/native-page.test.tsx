@@ -56,6 +56,26 @@ describe("Passkeys and apps", () => {
     await user.click(screen.getByRole("button", { name: "Done" }));
     await waitFor(() => expect(screen.queryByDisplayValue("one-time")).toBeNull());
   });
+  it("loads nothing again after a link, which ends the session", async () => {
+    const staff = { userId: 5, email: "ada@example.invalid", role: "viewer", linked: false } as const;
+    const person = { ...directory.people[0]!, sub: "subject", enabled: true, staff };
+    const mock = stubApi({
+      "GET /admin/native": { body: { ...directory, people: [person] } },
+      "POST /admin/native/identities/subject/link": { body: { revision: "revision" } },
+    });
+    const user = userEvent.setup();
+    renderPage(<NativePage />);
+    await user.click(await screen.findByRole("button", { name: "Manage" }));
+    await user.click(screen.getByRole("button", { name: "Link IAM user" }));
+    await user.click(screen.getByRole("button", { name: "Confirm link" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Confirm link" })).toBeNull());
+    expect(requests(mock, "POST /admin/native/identities/subject/link")[0]?.body).toEqual({
+      verified: true,
+      userId: 5,
+      role: "viewer",
+    });
+    expect(requests(mock, "GET /admin/native")).toHaveLength(1);
+  });
   it("limits client permissions to the selected scope and rules", async () => {
     const mock = stubApi({
       "GET /admin/native": { body: directory },

@@ -1,7 +1,7 @@
 import { BundledAccess } from "./bundled-access";
 import { useState, type FormEvent } from "react";
 import { useNavigate } from "@tanstack/react-router";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { Card, CardContent } from "@meldgrove/ui/card";
 import { Page, PageHeader } from "@meldgrove/ui/page";
@@ -20,7 +20,7 @@ import { otherErrors, serverFieldErrors, validate, type FieldErrors } from "@/li
 import { useIsSuperadmin, useMe } from "@/hooks/use-me";
 import { useRecordTitle } from "@/app/record-name";
 import { CheckboxField, FormActions, FormErrors, SelectField, TextField } from "@/components/form-fields";
-import { refresh, userOptionsQuery, userQuery } from "./api";
+import { userOptionsQuery, userQuery } from "./api";
 
 const ROLE_OPTIONS = ROLES.map((role) => ({ value: role, label: ROLE_LABELS[role] }));
 
@@ -47,7 +47,6 @@ function UserForm({ user, people }: { user: UserRow | null; people: Ref[] }) {
   const superadmin = useIsSuperadmin();
   const { nativeSignIn, bundledIssuer } = useMe();
   const navigate = useNavigate();
-  const client = useQueryClient();
   const [email, setEmail] = useState(user?.email ?? "");
   const [displayName, setDisplayName] = useState(user?.displayName ?? "");
   const [role, setRole] = useState<Role>(user?.role ?? "viewer");
@@ -63,7 +62,6 @@ function UserForm({ user, people }: { user: UserRow | null; people: Ref[] }) {
       if (!user && superadmin && bundledIssuer && result.id)
         await navigate({ to: "/admin/users/$userId", params: { userId: String(result.id) } });
       else await navigate({ to: "/admin/users" });
-      await refresh(client, [["users"], ["audit"], ["me"]]);
     },
     onError: (error) => {
       setErrors(serverFieldErrors(error));

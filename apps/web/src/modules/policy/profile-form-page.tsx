@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { useNavigate } from "@tanstack/react-router";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { Card, CardContent, CardHeader, CardTitle } from "@meldgrove/ui/card";
 import { Checkbox } from "@meldgrove/ui/checkbox";
@@ -24,7 +24,7 @@ import { useRecordTitle } from "@/app/record-name";
 
 import { CheckboxField, FormActions, FormErrors, TextareaField, TextField } from "@/components/form-fields";
 import { GroupChecklist } from "./group-picker";
-import { groupConnectionsQuery, profileQuery, refreshPolicy } from "./api";
+import { groupConnectionsQuery, profileQuery } from "./api";
 
 /** Add an access profile (`id` undefined) or edit one: name, defaults, and per connection an account and its groups. */
 export function ProfileFormPage({ id }: { id?: number }) {
@@ -50,7 +50,6 @@ function ProfileForm({
   connections: GroupConnection[];
 }) {
   const navigate = useNavigate();
-  const client = useQueryClient();
   const [name, setName] = useState(profile?.name ?? "");
   const [description, setDescription] = useState(profile?.description ?? "");
   const [defaultFor, setDefaultFor] = useState<PersonType[]>(profile?.defaultFor ?? []);
@@ -72,7 +71,6 @@ function ProfileForm({
     onSuccess: async (result) => {
       toast.success(result.message);
       await navigate({ to: `/profiles/${result.id ?? profile?.id}` });
-      await refreshPolicy(client);
     },
     onError: (error) => {
       setErrors(serverFieldErrors(error));

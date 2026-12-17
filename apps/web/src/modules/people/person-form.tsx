@@ -1,6 +1,6 @@
 import { useState, type FormEvent, type ReactNode } from "react";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { Button } from "@meldgrove/ui/button";
 import { Card, CardContent } from "@meldgrove/ui/card";
@@ -104,7 +104,6 @@ export function PersonForm({
   request?: { id: number; initial: Partial<Values> };
 }) {
   const navigate = useNavigate();
-  const queryClient = useQueryClient();
   // Keep the version the form opened with, even if the detail query refreshes.
   const [editVersion] = useState(person?.editVersion);
   const [values, setValues] = useState(() => ({ ...initialValues(person), ...request?.initial }));
@@ -118,19 +117,7 @@ export function PersonForm({
           : api.post<ActionResult>("/people", input),
     onSuccess: async (result) => {
       toast.success(result.message);
-      await Promise.all(
-        [
-          ["people"],
-          ["person"],
-          ["person-options"],
-          ["dashboard"],
-          ["audit"],
-          ["identity-requests"],
-          ["identity-request"],
-          ["me"],
-        ].map((queryKey) => queryClient.invalidateQueries({ queryKey })),
-      );
-      void navigate({ to: `/people/${result.id}` });
+      await navigate({ to: `/people/${result.id}` });
     },
   });
   const errors = { ...serverFieldErrors(save.error), ...checked };

@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientProvider } from "@tanstack/react-query";
 import {
   createMemoryHistory,
   createRootRoute,
@@ -13,11 +13,10 @@ import { render } from "@testing-library/react";
 import { vi } from "vitest";
 import { Toaster } from "@meldgrove/ui/sonner";
 import { TooltipProvider } from "@meldgrove/ui/tooltip";
+import { createQueryClient } from "@/lib/query";
 
 function testQueryClient() {
-  return new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
+  return createQueryClient({ queries: { retry: false }, mutations: { retry: false } });
 }
 
 /** Renders with a fresh query client. */
