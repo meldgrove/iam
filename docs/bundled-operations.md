@@ -88,7 +88,8 @@ systemctl --user enable --now iam-maintenance.timer
 ```
 
 The job shares the installation lock. Pending operations, incomplete
-withdrawals, open recoveries or active enrollment codes block it. Within
+withdrawals, open recoveries or an active first or recovery code block it.
+A spare passkey code that a person requested does not. Within
 21 days of expiry it rotates service credentials before capturing both
 databases. The archive contains the sealed snapshot and private settings,
 including master key, service tokens, client credentials and witness

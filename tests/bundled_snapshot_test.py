@@ -250,6 +250,16 @@ services:
             snap.fingerprints(state, values, names)
         hub = dict(values, BUNDLED_HUB_ONLY="1")
         self.assertIn("iam", snap.fingerprints(state, hub, names))
+        # A code from an administrator holds up a snapshot, also before the
+        # migration that adds the owner. A person's own spare passkey code does not.
+        snap.sql(state, "iam", "iam", "INSERT INTO bundled_codes VALUES (now() + interval '5 minutes');")
+        with self.assertRaises(ValueError):
+            snap.fingerprints(state, hub, names)
+        snap.sql(state, "iam", "iam", """
+            ALTER TABLE bundled_codes ADD owner_session text;
+            UPDATE bundled_codes SET owner_session='1';
+        """)
+        self.assertIn("iam", snap.fingerprints(state, hub, names))
         snap.sql(state, "iam", "iam", "INSERT INTO bundled_clients VALUES ('event'),('crm'),('helpdesk'),('backup');")
         with self.assertRaises(ValueError):
             snap.fingerprints(state, hub, names)

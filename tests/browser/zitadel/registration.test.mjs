@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { useEmailLogin } from "../../../bundled/registration.mjs";
+import { challenge, drainSessions, passkeyIds, verifiedPasskey } from "../../../bundled/provider.mjs";
+import { initial, limited, useEmailLogin } from "../../../bundled/registration.mjs";
 
 const member = { subject: "123", login: "member-" + "a".repeat(24), email: "member+key@example.invalid" };
 const path = "/v2/users/" + member.subject;
@@ -54,4 +55,39 @@ test("an occupied username fails without looking up or linking the other account
     throw new Error("Name taken");
   };
   await assert.rejects(useEmailLogin(api, "42", member), /Name taken/);
+});
+
+test("only a provider ID reaches a provider path", async () => {
+  const unused = async () => assert.fail("No request or query expected");
+  const issuer = "https://login.example.invalid";
+  for (const id of ["12/reactivate?x=", "../12", "12 ", "", null, undefined, 12, ["12"]]) {
+    await assert.rejects(initial({ query: unused }, unused, issuer, id), /Invalid provider ID/);
+    await assert.rejects(challenge(unused, issuer, id), /Invalid provider ID/);
+    await assert.rejects(passkeyIds(unused, id), /Invalid provider ID/);
+    await assert.rejects(drainSessions(unused, id), /Invalid provider ID/);
+    await assert.rejects(verifiedPasskey(unused, id, "12", 300_000), /Invalid provider ID/);
+  }
+});
+
+test("one spare passkey request per account runs at a time, and a few in total", async () => {
+  const adding = limited(2);
+  const open = [];
+  const pending = () => new Promise((resolve) => open.push(resolve));
+  const first = adding("1", pending);
+  await assert.rejects(adding("1", pending), { code: "Too many requests" });
+  const second = adding("2", pending);
+  await assert.rejects(adding("3", pending), { code: "Too many requests" });
+  assert.equal(open.length, 2);
+  open[0]("done");
+  assert.equal(await first, "done");
+  // A failed request frees its place too.
+  await assert.rejects(
+    adding("1", async () => {
+      throw new Error("Provider down");
+    }),
+    /Provider down/,
+  );
+  assert.equal(await adding("1", async () => "again"), "again");
+  open[1]();
+  await second;
 });

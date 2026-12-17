@@ -4,7 +4,8 @@
 
 New installations use [bundled ZITADEL](bundled.md) or an existing
 OpenID Connect issuer. A personal ZITADEL session is scoped to the active
-linked person and cannot authorize staff or recovery operations. A reviewed
+linked person and cannot authorize staff or recovery operations. Approved
+staff who sign in to **My access** keep a staff session. A reviewed
 migration switches each registered app to [access groups](access.md) for
 linked people. Status and roster use the same membership calculation.
 

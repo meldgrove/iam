@@ -40,8 +40,15 @@ export function provider(issuer, token, port) {
     });
 }
 
+// A subject or session ID comes from a database row or a stored token. Check
+// it where the path is built, so no caller can reach another provider route.
+export function providerId(value) {
+  if (typeof value !== "string" || !/^\d{1,32}$/.test(value)) throw new Error("Invalid provider ID");
+  return value;
+}
+
 export async function challenge(api, issuer, sub) {
-  const path = "/v2/users/" + sub + "/passkeys";
+  const path = "/v2/users/" + providerId(sub) + "/passkeys";
   const { passkeyId, publicKeyCredentialCreationOptions } = await api("POST", path, {
     domain: new URL(issuer).hostname,
   });
@@ -51,7 +58,8 @@ export async function challenge(api, issuer, sub) {
 // v4.22 lists only verified keys. Neither addition nor recovery should
 // make a decision from a partial list.
 export async function passkeyIds(api, subject) {
-  const { result = [], details } = await api("POST", "/v2/users/" + subject + "/passkeys/_search", {});
+  const path = "/v2/users/" + providerId(subject) + "/passkeys/_search";
+  const { result = [], details } = await api("POST", path, {});
   const ids = result.map(({ id }) => id);
   if (
     !ids.every((id) => typeof id === "string" && /^\d{1,32}$/.test(id)) ||
@@ -65,7 +73,7 @@ export async function passkeyIds(api, subject) {
 // A missing session is a definitive denial, even during an app's outage grace.
 // Other provider errors propagate so that a caller cannot mistake them for approval.
 export async function verifiedPasskey(api, sid, subject, lifetime, after) {
-  const { session } = await api("GET", "/v2/sessions/" + sid).catch((error) => {
+  const { session } = await api("GET", "/v2/sessions/" + providerId(sid)).catch((error) => {
     if (error.statusCode === 404) return {};
     throw error;
   });
@@ -87,7 +95,7 @@ export async function drainSessions(api, subject) {
   // Drain a page per round, including incomplete logins. A lost response
   // is safe to retry because the next round starts with a fresh read.
   const result = await api("POST", "/v2/sessions/search", {
-    queries: [{ userIdQuery: { id: subject } }],
+    queries: [{ userIdQuery: { id: providerId(subject) } }],
   });
   for (const session of result.sessions ?? []) {
     if (session.factors?.user?.id !== subject || !/^\d+$/.test(session.id)) return false;
