@@ -78,6 +78,13 @@
       "when": 1797261500003,
       "tag": "0010_native_account",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1797500593568,
+      "tag": "0011_access_groups",
+      "breakpoints": true
     }
   ]
 }

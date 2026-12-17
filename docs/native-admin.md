@@ -1,4 +1,7 @@
-# Passkeys and apps
+# Legacy passkeys and apps
+
+Existing installations only. First-user bootstrap below is for development
+fixtures. For new installations use [bundled ZITADEL](bundled.md).
 
 Use this page after enabling `IAM_NATIVE=1`. The login process
 uses a stable address such as `https://login.example.invalid`. The

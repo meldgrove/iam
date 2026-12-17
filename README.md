@@ -27,9 +27,12 @@ them should have, and the onboarding and offboarding that follow from it.
 - **Read-only mode** (`READ_ONLY=1`) for trying the app with real data: it
   reads every connected app but changes nothing in them and sends no email,
   and each job reports what it would have changed.
-- **Sign-in** with [IAM passkeys](docs/native-login.md)
-  or an [external OpenID Connect provider](docs/authentication.md) such as Keycloak.
-  Choose roles from provider groups or explicit local assignments.
+- **[Access groups](docs/access.md)** bundle app accounts, permissions and sign-in.
+  Assign them directly, through a profile or team, or by approved request.
+  Review the people affected before applying shared changes.
+- **Sign-in** with [bundled ZITADEL](docs/bundled.md) by default. You can also
+  connect an [existing OpenID Connect provider](docs/authentication.md) directly.
+  Upgrades preserve the current issuer, including legacy IAM passkeys.
 
 For shared sign-in with Hub and CRM, see [bundled ZITADEL](docs/bundled.md),
 its offline transfer procedures and release requirements. Use isolated
@@ -37,12 +40,13 @@ validation systems until the release checks pass.
 
 ## Install on Linux
 
-From a trusted release checkout on a new Docker server with systemd,
-follow the [guided installation](docs/deployment.md#guided-installation).
-It configures the app and verifies automatic Stable updates.
+From a trusted release checkout on a fresh Docker server, follow the
+[bundled setup](docs/bundled.md#prepare-a-fresh-installation). Run as the
+operator without sudo. For your own provider, follow the
+[external setup](docs/deployment.md#guided-installation).
 
 ```sh
-sudo ./meldgrove install iam
+./meldgrove install iam
 ```
 
 ## Quick start (development)

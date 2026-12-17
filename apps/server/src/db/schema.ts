@@ -1,3 +1,4 @@
+import type { GroupInput } from "@iam/shared/api/access";
 import type { ClientInput } from "@iam/shared/api/native";
 import { sql } from "drizzle-orm";
 import {
@@ -167,6 +168,7 @@ export const sessions = pgTable(
   {
     id: varchar("id", { length: 64 }).primaryKey(),
     staffRevision: uuid("staff_revision"),
+    personal: boolean("personal").notNull().default(false),
     userId: ref("user_id").notNull(),
     createdAt: stamp("created_at").notNull().$defaultFn(now),
     expiresAt: stamp("expires_at").notNull(),
@@ -1068,4 +1070,78 @@ export const nativeDeliveries = pgTable("native_delivery", {
   createdAt: stamp("created_at").notNull().defaultNow(),
   nextAt: stamp("next_at").notNull().defaultNow(),
   attempts: integer("attempts").notNull().default(0),
+});
+
+// A group can give accounts and ordinary app sign-in independently. Its
+// sources are additive. Deleting a source removes just that path.
+export const accessGroups = pgTable("iam_access_group", {
+  id: id(),
+  name: text("name").notNull().unique(),
+  description: text("description").notNull(),
+  requestable: boolean("requestable").notNull(),
+  version: uuid("version").notNull().defaultRandom(),
+  apps: jsonb("apps").$type<GroupInput["apps"]>().notNull(),
+});
+export const accessSources = pgTable(
+  "iam_access_source",
+  {
+    id: id(),
+    groupId: ref("group_id")
+      .notNull()
+      .references(() => accessGroups.id, { onDelete: "cascade" }),
+    personId: ref("person_id").references(() => people.id, { onDelete: "cascade" }),
+    profileId: ref("profile_id").references(() => accessProfiles.id, { onDelete: "cascade" }),
+    teamId: ref("team_id").references(() => teams.id, { onDelete: "cascade" }),
+    until: date("until"),
+  },
+  (t) => [
+    check("one_source", sql`num_nonnulls(${t.personId},${t.profileId},${t.teamId})=1`),
+    unique().on(t.groupId, t.personId),
+    unique().on(t.groupId, t.profileId),
+    unique().on(t.groupId, t.teamId),
+    index("iam_access_expiry").on(t.until),
+  ],
+);
+export const accessTargets = pgTable(
+  "iam_access_target",
+  {
+    id: id(),
+    groupId: ref("group_id")
+      .notNull()
+      .references(() => accessGroups.id, { onDelete: "cascade" }),
+    connectionId: ref("connection_id")
+      .notNull()
+      .references(() => connections.id, { onDelete: "cascade" }),
+    providerId: ref("provider_id").references(() => providerGroups.id, { onDelete: "cascade" }),
+  },
+  (t) => [index("iam_access_by_group").on(t.groupId), index("iam_access_by_connection").on(t.connectionId)],
+);
+export const accessRequests = pgTable(
+  "iam_access_request",
+  {
+    id: id(),
+    groupId: ref("group_id").references(() => accessGroups.id, { onDelete: "set null" }),
+    name: text("name").notNull(),
+    version: uuid("version").notNull(),
+    personId: ref("person_id")
+      .notNull()
+      .references(() => people.id),
+    requester: ref("requester")
+      .notNull()
+      .references(() => users.id),
+    reason: text("reason").notNull(),
+    until: date("until"),
+    createdAt: stamp("created_at").notNull().defaultNow(),
+    status: text("status").notNull().default("open"),
+    decision: text("decision").notNull().default(""),
+  },
+  (t) => [
+    uniqueIndex("iam_access_request_open")
+      .on(t.groupId, t.personId)
+      .where(sql`${t.status}='open'`),
+  ],
+);
+export const managedApps = pgTable("iam_managed_app", {
+  app: text("app").primaryKey(),
+  client: text("client").notNull(),
 });

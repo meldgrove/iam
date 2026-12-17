@@ -85,6 +85,7 @@ export type WorkflowRow = {
 
 /** Public: what the sign-in page shows. */
 export type AuthConfig = {
+  myAccess?: boolean;
   appName: string;
   /** Whether the request came with a session (the sign-in page then moves on). */
   signedIn: boolean;
@@ -95,6 +96,7 @@ export type AuthConfig = {
 
 export type Me = {
   nativeSignIn?: boolean;
+  myAccess?: boolean;
   bundledIssuer?: string;
   id: number;
   email: string;
@@ -157,8 +159,13 @@ export type PersonOptions = {
 export type AccessRow = {
   connection: Ref;
   /** What profile and teams grant there; null: no access. */
-  grant: { groups: { label: string; reasons: string[] }[] } | null;
-  account: { label: string; status: AccountStatus; observedAt: string | null } | null;
+  grant: { sources?: string[]; groups: { label: string; reasons: string[] }[] } | null;
+  account: {
+    label: string;
+    status: AccountStatus;
+    observedAt: string | null;
+    groups?: string[] | null;
+  } | null;
 };
 
 export type PersonDetail = {
@@ -194,6 +201,8 @@ export type PersonDetail = {
   onboardingPaused: boolean;
   today: string;
   accessRows: AccessRow[];
+  accessGroups?: string[];
+  signIns?: string[];
   workflows: WorkflowRow[];
   openJobs: JobRow[];
   tasks: TaskRow[];

@@ -12,12 +12,14 @@ import { useMe } from "@/hooks/use-me";
 
 type Assignment = {
   app: string | null;
+  managed?: boolean;
   onboarding: boolean;
   groups: string[] | null;
   subject: string | null;
   login: string | null;
   pending: boolean | null;
   recovery: string | null;
+  recoveryRequired?: boolean;
 };
 type Decision =
   | { action: "iam"; allow: boolean; role: UserRow["role"] }
@@ -202,44 +204,59 @@ export function BundledAccess({ user, issuer }: { user: UserRow; issuer: string 
                     Assign administrators in CRM.
                   </p>
                 )}
-                {apps.map(({ app, groups }) => (
-                  <form
-                    key={app + JSON.stringify(groups)}
-                    className="grid items-center gap-2 sm:grid-cols-[7rem_1fr_auto_auto]"
-                    onSubmit={(event) => {
-                      event.preventDefault();
-                      const names = String(new FormData(event.currentTarget).get("groups") ?? "")
-                        .split(",")
-                        .map((s) => s.trim())
-                        .filter(Boolean);
-                      act({ action: "access", app, groups: names });
-                    }}
-                  >
-                    <label htmlFor={"groups-" + app} className="font-medium capitalize">
-                      {app === "crm" ? "CRM" : app}
-                    </label>
-                    <Input
-                      id={"groups-" + app}
-                      name="groups"
-                      defaultValue={groups?.join(", ")}
-                      aria-label={app + " groups"}
-                      placeholder={app === "crm" ? "e.g. crm-staff" : "Groups (optional)"}
-                    />
-                    <Button type="submit" disabled={busy} variant="outline">
-                      {groups ? "Save groups" : "Approve"}
-                    </Button>
-                    {groups && (
-                      <Button
-                        type="button"
-                        disabled={busy}
-                        variant="outline"
-                        onClick={() => act({ action: "access", app, groups: null })}
-                      >
-                        Withdraw
+                {apps.map(({ app, groups, managed }) =>
+                  managed ? (
+                    <div key={app} className="flex items-center justify-between gap-2 text-sm">
+                      <span>{app} · Managed by access groups</span>
+                      {account.recoveryRequired && !groups ? (
+                        <Button
+                          variant="outline"
+                          disabled={busy}
+                          onClick={() => act({ action: "access", app, groups: [] })}
+                        >
+                          Resume rules after recovery
+                        </Button>
+                      ) : null}
+                    </div>
+                  ) : (
+                    <form
+                      key={app + JSON.stringify(groups)}
+                      className="grid items-center gap-2 sm:grid-cols-[7rem_1fr_auto_auto]"
+                      onSubmit={(event) => {
+                        event.preventDefault();
+                        const names = String(new FormData(event.currentTarget).get("groups") ?? "")
+                          .split(",")
+                          .map((s) => s.trim())
+                          .filter(Boolean);
+                        act({ action: "access", app, groups: names });
+                      }}
+                    >
+                      <label htmlFor={"groups-" + app} className="font-medium capitalize">
+                        {app === "crm" ? "CRM" : app}
+                      </label>
+                      <Input
+                        id={"groups-" + app}
+                        name="groups"
+                        defaultValue={groups?.join(", ")}
+                        aria-label={app + " groups"}
+                        placeholder={app === "crm" ? "e.g. crm-staff" : "Groups (optional)"}
+                      />
+                      <Button type="submit" disabled={busy} variant="outline">
+                        {groups ? "Save groups" : "Approve"}
                       </Button>
-                    )}
-                  </form>
-                ))}
+                      {groups && (
+                        <Button
+                          type="button"
+                          disabled={busy}
+                          variant="outline"
+                          onClick={() => act({ action: "access", app, groups: null })}
+                        >
+                          Withdraw
+                        </Button>
+                      )}
+                    </form>
+                  ),
+                )}
               </>
             )}
           </>

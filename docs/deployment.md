@@ -1,10 +1,11 @@
 # Deployment
 
-For a fresh installation with [bundled ZITADEL](bundled.md), follow its
-separate setup, enrollment and recovery procedure.
+New installations default to [bundled ZITADEL](bundled.md). Run
+`./meldgrove install iam` without sudo after reading its release checks and
+setup instructions. The rest of this page covers direct external OpenID Connect.
 
 One Docker image, `ghcr.io/meldgrove/iam`, runs the app processes.
-For [native passkey sign-in](native-login.md) use the manual setup.
+[Legacy IAM passkeys](native-login.md) remain available on existing installations.
 
 | Service | Command | Notes |
 | --- | --- | --- |
@@ -30,7 +31,7 @@ and Python 3.10+ on a server with systemd. Have a domain and the sign-in
 provider's client registration page ready.
 
 ```sh
-sudo ./meldgrove install iam
+sudo ./meldgrove install iam --external
 ```
 
 Choose the port and either bundled PostgreSQL or an empty external database.
@@ -193,6 +194,11 @@ Connections, Admin › Settings and API keys can also be set on the server
 ([Settings from the command line](#settings-from-the-command-line)).
 
 ## Settings from the command line
+
+Shared team and profile edits that affect people return a JSON preview and
+exit with status 1. Review the changes, then repeat the same command with
+the same input and `--review HASH` using the returned `review` value.
+A changed result needs another review. See [Managing access](access.md).
 
 Everything a superadmin sets in **Admin › Connections**, **Admin › Settings**
 and **Admin › API keys**, the teams, the access profiles and the people

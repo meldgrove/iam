@@ -189,6 +189,22 @@ describe("cli groups, teams, profiles and people", () => {
     expect(kept).toMatchObject({ code: 1, err: "Volunteer is still assigned to people.\n" });
   });
 
+  it("requires the CLI operator to confirm the same affected people before editing a shared profile", async () => {
+    const connection = await makeConnection();
+    const profile = await makeProfile(connection, []);
+    const person = await makePerson({ accessProfileId: profile.id, status: "active" });
+    const args = ["apply", "--id", String(profile.id)];
+    const body = { name: profile.name, description: "", defaultFor: [], grants: [] };
+    const preview = await cli(runProfiles, args, body);
+    expect(preview.code).toBe(1);
+    const { review, changes } = JSON.parse(preview.out);
+    expect(changes[0].id).toBe(person.id);
+    expect(await getDb().select().from(workflows)).toHaveLength(0);
+    const confirmed = await cli(runProfiles, [...args, "--review", review], body);
+    expect(confirmed.code, confirmed.err).toBe(0);
+    expect(await getDb().select().from(workflows)).toHaveLength(1);
+  });
+
   it("adds and edits people as the page does, with the default profile", async () => {
     const connection = await makeConnection();
     const groups = await makeGroups(connection);

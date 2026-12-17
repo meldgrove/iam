@@ -20,6 +20,7 @@ router.get("/auth-config", async (c) => {
   const settings = config();
   const body: AuthConfig = {
     appName: "Meldgrove IAM",
+    ...(settings.IAM_BUNDLED ? { myAccess: true } : {}),
     signedIn: c.get("user") !== null,
     providerName: settings.oidcProviderName,
     oidcEnabled: Boolean(await activePolicy()),
@@ -34,6 +35,7 @@ router.get("/me", async (c) => {
   const body: Me = {
     ...(settings.IAM_BUNDLED ? { bundledIssuer: settings.oidcIssuer } : {}),
     ...(settings.IAM_NATIVE ? { nativeSignIn: true } : {}),
+    ...(user.personId && !settings.IAM_NATIVE ? { myAccess: true } : {}),
     id: user.id,
     email: user.email,
     name: user.displayName || user.email,

@@ -50,7 +50,7 @@ function nameOf(claims: Claims): string {
 // Only called after OIDC verification. UserInfo supplies the groups and
 // display name. Subject, issuer and time bounds come from the signed ID token.
 // Matching by email and creating accounts at first sign-in are never allowed.
-export async function userForClaims(claims: Claims, revision: string) {
+export async function userForClaims(claims: Claims, revision: string, personal = false) {
   const { sub, iss, exp, iat } = claims;
   if (typeof sub !== "string" || !sub || typeof exp !== "number" || typeof iat !== "number") return null;
   return atomic(async () => {
@@ -65,7 +65,7 @@ export async function userForClaims(claims: Claims, revision: string) {
     const [user] = await q()
       .select()
       .from(users)
-      .where(and(eq(users.id, link.userId), eq(users.oidcSubject, sub), iamAccess()))
+      .where(and(eq(users.id, link.userId), eq(users.oidcSubject, sub), iamAccess(personal)))
       .for("no key update");
     if (!user?.isActive) return null;
     const fromDirectory = active.policy.mode === "groups";

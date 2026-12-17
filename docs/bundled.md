@@ -1,6 +1,6 @@
 # Passkeys with bundled ZITADEL
 
-This path is opt-in. ZITADEL verifies
+ZITADEL is the default and only bundled login for new installations. It verifies
 passkeys and issues OpenID Connect tokens. IAM approves each numeric
 subject for specific apps. The apps still enforce their own staff roles.
 Existing installations keep their current issuer and sign-in method.
@@ -145,8 +145,9 @@ trusted certificates. Allow ZITADEL to reach each app's public
 restrictions in place. Maintain accurate clocks on all hosts.
 
 For guided setup run the following command from the matching release.
-Keep `--bundled` immediately after `install iam` and the state path as a
-separate argument. Put an optional `--version VERSION` last.
+Run `./meldgrove install iam` without sudo to use `$HOME/.meldgrove-iam`.
+To choose a different state directory, use the example below. Put an optional
+`--version VERSION` last. Versioned root automation retains external OIDC.
 Enter the permanent sign-in domain and IAM domain, then enter `hub crm`
 for both apps, individual app names separated by spaces or a blank line
 for IAM alone. Confirm the issuer independently. No other app domains
@@ -236,7 +237,8 @@ mailbox or provider console is needed.
 4. Enroll and approve a second independent superadmin before onboarding staff.
    Prepare [emergency custody](bundled-custody.md) and a separate
    [restore witness](bundled-restore.md).
-5. In **App approvals**, set any required groups and choose **Approve**.
+5. To switch an app to [access groups](access.md), first review the migration
+   under **Applications**. For individual approvals, in **App approvals**, set any required groups and choose **Approve**.
    An empty group list is still approval. **Withdraw** removes it.
    Replacing a grant invalidates sessions bound to its old revision.
 

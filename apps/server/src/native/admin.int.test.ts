@@ -86,6 +86,13 @@ describe("native sign-in administration", () => {
     expect((await cli()).result).toBe(1);
   });
 
+  it("offers no custom passkey bootstrap on a new production installation", async () => {
+    overrideConfigForTests({ NODE_ENV: "production" });
+    const result = await cli();
+    expect(result.result).toBe(1);
+    expect(result.error).toContain("ZITADEL");
+  });
+
   it("requires a fresh passkey before changing app-switcher trust", async () => {
     overrideConfigForTests({
       APP_URL: "https://iam.example.invalid",

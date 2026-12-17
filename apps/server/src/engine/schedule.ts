@@ -1,6 +1,17 @@
+import { lockPerson, hasAccess } from "./people";
+import { record } from "./audit";
 import { and, eq, gte, inArray, isNotNull, lt, lte, or, isNull, sql } from "drizzle-orm";
 import { addDays, formatDate, today } from "../core/time";
-import { accounts, connections, people, users, type Workflow } from "../db/schema";
+import {
+  accessRequests,
+  accessSources,
+  accessTargets,
+  accounts,
+  connections,
+  people,
+  users,
+  type Workflow,
+} from "../db/schema";
 import { exclusive, SCHEDULE_LOCK_ID, SYNC_LOCK_ID } from "../db/lock";
 import { atomic, q } from "../db/tx";
 import { logger } from "../logger";
@@ -126,11 +137,70 @@ export async function runDueConnectionCheck(): Promise<void> {
   });
 }
 
+// Sign-in already ignores expired memberships. Queue changes at affected
+// connections in the same commit as removing the direct membership.
+export async function expireAccess() {
+  const date = today();
+  const due = await q()
+    .selectDistinct({ id: accessSources.personId })
+    .from(accessSources)
+    .where(lt(accessSources.until, date));
+  for (const { id } of due) {
+    if (!id) continue;
+    try {
+      await atomic(async () => {
+        const person = await lockPerson(id);
+        const removed = await q()
+          .delete(accessSources)
+          .where(and(eq(accessSources.personId, id), lt(accessSources.until, date)))
+          .returning({ id: accessSources.groupId });
+        if (!removed.length) return;
+        const targets = await q()
+          .selectDistinct({ id: accessTargets.connectionId })
+          .from(accessTargets)
+          .where(
+            inArray(
+              accessTargets.groupId,
+              removed.map((g) => g.id),
+            ),
+          );
+        if (hasAccess(person) && targets.length)
+          await startWorkflow(id, "access_update", {
+            automatic: true,
+            connections: targets.map((t) => t.id),
+            reason: "Access group membership expired",
+          });
+        await record("access.expired", "Expired access group membership", {
+          personId: id,
+          details: { removed },
+        });
+      });
+    } catch (error) {
+      logger.error({ err: error, personId: id }, "access expiry failed");
+    }
+  }
+  await atomic(async () => {
+    const expired = await q()
+      .update(accessRequests)
+      .set({ status: "expired" })
+      .where(and(eq(accessRequests.status, "open"), lt(accessRequests.until, date)))
+      .returning();
+    for (const r of expired)
+      await record("access_request.expired", "Expired request for " + r.name, {
+        personId: r.personId,
+        target: { type: "access_request", id: r.id },
+      });
+  });
+}
+
 export async function runSchedule(): Promise<Record<string, number>> {
-  const summary = await exclusive(SCHEDULE_LOCK_ID, async () => ({
-    onboarding: (await startDueOnboarding()).length,
-    offboarding: (await startDueOffboarding()).length,
-    settled: await settleFinishedWorkflows(),
-  }));
+  const summary = await exclusive(SCHEDULE_LOCK_ID, async () => {
+    await expireAccess();
+    return {
+      onboarding: (await startDueOnboarding()).length,
+      offboarding: (await startDueOffboarding()).length,
+      settled: await settleFinishedWorkflows(),
+    };
+  });
   return summary ?? {};
 }

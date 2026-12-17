@@ -8,7 +8,7 @@ variable.
 
 Keep all apps’ superadmin groups outside IAM provisioning. Limit the
 provider service account so it cannot change them. Do not assign those
-groups through profiles or teams. Grant membership directly at the
+groups through profiles, teams or access groups. Grant membership directly at the
 provider and [approve the IAM subject](authentication.md#designate-or-recover-a-superadmin)
 on the server.
 
@@ -42,7 +42,7 @@ A new connection starts turned off. Test it, then turn it on.
   not read it.
 - Onboarding and access updates skip it.
 - Offboarding still plans a step for it, as a manual task, wherever the person
-  has a known account or the access profile grants one. A job that was already
+  has a known account or a profile or access group grants one. A job that was already
   queued when the connection was turned off also becomes a manual task. The
   app never skips a removal silently.
 
@@ -100,8 +100,8 @@ active account.
 
 ### Managed groups
 
-The app adds and removes only managed groups: groups that some access profile
-or team uses. Every other membership in the app stays as it is.
+The app adds and removes only managed groups: groups that a profile, team
+or access group uses. Every other membership in the app stays as it is.
 
 A group that gives a role in Meldgrove IAM itself can be assigned only by
 someone with that role or a higher one

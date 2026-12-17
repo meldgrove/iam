@@ -1,3 +1,4 @@
+import access from "./access";
 import switcher from "./switcher/routes";
 import connections from "./connections";
 import dashboard from "./dashboard";
@@ -18,6 +19,7 @@ export const API_MODULES = [
   people,
   identityRequests,
   policy,
+  access,
   work,
   connections,
   users,

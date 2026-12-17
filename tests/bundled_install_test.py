@@ -3,6 +3,7 @@
 import json
 import os
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -24,6 +25,22 @@ def configuration(**origins):
 
 
 class InstallTest(unittest.TestCase):
+    def test_guided_sign_in_defaults(self):
+        # Exercise only argument selection. Do not fetch or install anything.
+        script = (Path(__file__).resolve().parents[1] / "meldgrove").read_text().split('mkdir -p "$cache"')[0]
+        def route(uid, *args):
+            probe = f'id() {{ echo {uid}; }}\n' + script + 'printf "%s\\n" "$@"'
+            return subprocess.run(["sh", "-c", probe, "meldgrove", "install", "iam", *args],
+                                  text=True, capture_output=True, env={"HOME": "/home/operator"})
+
+        default = ["install", "iam", "--bundled", "/home/operator/.meldgrove-iam"]
+        self.assertEqual(route(1000).stdout.splitlines(), default)
+        self.assertEqual(route(1000, "--version", "1.0.0").stdout.splitlines(), default + ["--version", "1.0.0"])
+        self.assertEqual(route(1000, "--bundled", "/srv/state").stdout.splitlines(), default[:-1] + ["/srv/state"])
+        self.assertNotEqual(route(0).returncode, 0)
+        self.assertEqual(route(0, "--external").stdout.splitlines(), ["install", "iam"])
+        self.assertEqual(route(0, "--version", "1.0.0").stdout.splitlines(), ["install", "iam", "--version", "1.0.0"])
+
     def test_exact_origins(self):
         for sites in ({"iam": IAM}, {"iam": IAM, "crm": CRM, "hub": HUB}):
             self.assertEqual(install.validate(dict(configuration(), origins=sites))["origins"], sites)

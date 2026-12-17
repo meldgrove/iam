@@ -33,6 +33,7 @@ import {
   workEmailTaken,
   type PersonValues,
 } from "./people";
+import { memberships } from "./access-groups";
 import { grantingProfiles } from "./policy";
 import { teamsFromGroups } from "./teams";
 
@@ -348,6 +349,7 @@ async function checkListing(connection: Connection, listed: { externalId: string
 /** Differences between desired access and the accounts last seen. */
 export async function drift(connection: Connection): Promise<Record<string, unknown>> {
   const profiles = await grantingProfiles(connection.id);
+
   const linked = await q()
     .select({ personId: accounts.personId, status: accounts.status })
     .from(accounts)
@@ -363,12 +365,16 @@ export async function drift(connection: Connection): Promise<Record<string, unkn
       lastName: people.lastName,
       status: people.status,
       accessProfileId: people.accessProfileId,
+      extra: sql<boolean>`${people.id} IN (SELECT m.person_id FROM ${memberships()} m
+        JOIN iam_access_target t USING(group_id) JOIN iam_connection c ON c.id=t.connection_id
+        WHERE c.enabled AND c.id=${connection.id})`,
     })
     .from(people)
     .orderBy(asc(people.lastName), asc(people.firstName), asc(people.id));
   for (const person of everyone) {
     const shouldHave =
-      hasAccess(person) && person.accessProfileId !== null && profiles.has(person.accessProfileId);
+      hasAccess(person) &&
+      (person.extra || (person.accessProfileId !== null && profiles.has(person.accessProfileId)));
     const account = byPerson.get(person.id);
     const active = account !== undefined && account.status === "active";
     if (shouldHave && !active && person.status === "active") {

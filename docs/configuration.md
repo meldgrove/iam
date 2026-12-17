@@ -26,13 +26,11 @@ the database, and the sign-in settings.
 | `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` | The sign-in client ([authentication.md](authentication.md)). |
 | `OIDC_ISSUER` **or** `KEYCLOAK_URL` + `KEYCLOAK_REALM` | The sign-in provider. |
 
-For a [passkey installation](native-login.md), set `IAM_NATIVE=1` and
+Only for existing [legacy passkey installations](native-login.md), keep `IAM_NATIVE=1` and
 `COMPOSE_PROFILES=native`. `NATIVE_BRAND` names the organization on the
 sign-in page. `IAM_LOGIN_PORT` defaults to 8001. Only `APP_ROLE=login`
 needs `NATIVE_SECRET` and `NATIVE_SIGNING_KEYS`. The built-in client uses
-`OIDC_ISSUER`, `OIDC_CLIENT_ID` and `OIDC_CLIENT_SECRET`. Use the
-[bootstrap command](native-admin.md#first-superadmin) for the first user or
-[transfer an existing independent superadmin](native-login.md#transfer-one-independent-superadmin).
+`OIDC_ISSUER`, `OIDC_CLIENT_ID` and `OIDC_CLIENT_SECRET`.
 
 For external sign-in, review and apply the [staff mapping](authentication.md#the-first-admin). Changes to the issuer, client or group rules also require a new review.
 

@@ -1,3 +1,4 @@
+import { reviewChange } from "../engine/review";
 import { Hono } from "hono";
 import { and, asc, eq, inArray, ne, notInArray, sql } from "drizzle-orm";
 import {
@@ -43,6 +44,9 @@ const router = new Hono<AppEnv>();
 
 /** Who saves a team or profile: an admin, or the operator. */
 type Actor = Pick<User, "id" | "email"> | Operator;
+
+export const teamRoster = (id: number) =>
+  sql`${people.id} IN (SELECT person_id FROM iam_person_teams WHERE team_id=${id})`;
 
 /** Account connections with their selectable groups. */
 export async function groupConnections(): Promise<GroupConnection[]> {
@@ -262,7 +266,13 @@ router.put("/teams/:id", async (c) => {
   const [team] = await q().select().from(teams).where(eq(teams.id, id));
   if (!team) throw notFound();
   const input = await jsonBody(c, teamInputSchema);
-  await saveTeam(id, input, user);
+  await reviewChange(
+    user,
+    ["team", id, input],
+    c.req.query("review"),
+    () => saveTeam(id, input, user),
+    teamRoster(id),
+  );
   return c.json({ id, message: `Saved team ${input.name}.` });
 });
 
@@ -279,7 +289,16 @@ export async function deleteTeam(id: number, actor: Actor): Promise<string> {
 
 router.delete("/teams/:id", async (c) => {
   const user = requireRole(c, "admin");
-  return c.json({ message: await deleteTeam(idParam(c), user) });
+  const id = idParam(c);
+  return c.json({
+    message: await reviewChange(
+      user,
+      ["remove team", id],
+      c.req.query("review"),
+      () => deleteTeam(id, user),
+      teamRoster(id),
+    ),
+  });
 });
 
 // -- access profiles --------------------------------------------------------------
@@ -459,10 +478,7 @@ router.post("/profiles", async (c) => {
   const user = requireRole(c, "admin");
   const input = await jsonBody(c, profileInputSchema);
   const id = await saveProfile(null, input, user);
-  return c.json(
-    { id, message: `Saved ${input.name}. Start access updates for its people to apply changes.` },
-    201,
-  );
+  return c.json({ id, message: `Saved ${input.name}.` }, 201);
 });
 
 router.put("/profiles/:id", async (c) => {
@@ -471,10 +487,16 @@ router.put("/profiles/:id", async (c) => {
   const [profile] = await q().select().from(accessProfiles).where(eq(accessProfiles.id, id));
   if (!profile) throw notFound();
   const input = await jsonBody(c, profileInputSchema);
-  await saveProfile(id, input, user);
+  await reviewChange(
+    user,
+    ["profile", id, input],
+    c.req.query("review"),
+    () => saveProfile(id, input, user),
+    eq(people.accessProfileId, id),
+  );
   return c.json({
     id,
-    message: `Saved ${input.name}. Start access updates for its people to apply changes.`,
+    message: `Saved ${input.name}.`,
   });
 });
 

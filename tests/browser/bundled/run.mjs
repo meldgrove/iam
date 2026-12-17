@@ -1,5 +1,5 @@
 import { generateKeyPairSync, sign } from "node:crypto";
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, existsSync, rmSync } from "node:fs";
@@ -223,6 +223,102 @@ const sql = (query) =>
     ["exec", "-T", "postgres", "psql", "-XqAt", "-U", "iam", "-d", "iam", "-v", "ON_ERROR_STOP=1"],
     query,
   );
+async function testMyAccess(operator) {
+  const email = "colleague@example.invalid";
+  const { id: personId } = await api(
+    operator,
+    "people",
+    {
+      firstName: "Casey",
+      lastName: "Lee",
+      workEmail: email,
+      personalEmail: "",
+      username: "casey",
+      jobTitle: "",
+      personType: "employee",
+      teamIds: [],
+      notes: "",
+    },
+    201,
+  );
+  sql(`UPDATE iam_person SET status='active' WHERE id=${personId}`);
+  const { id } = await api(
+    operator,
+    "users",
+    { email, personId, displayName: "Casey", role: "viewer", isActive: true },
+    201,
+  );
+  const path = "admin/bundled/" + id;
+  const { code } = await api(operator, path, { action: "enroll" });
+  const [{ login, subject }] = await api(operator, path);
+  const member = await device({ login, sub: subject, email });
+  await enroll(member, code);
+  const app = "hub";
+  const hub = Object.fromEntries(
+    readFileSync(run + "/state/clients/hub.env", "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => line.split("=")),
+  );
+  const status = async () => {
+    const result = await member.req.post(iam + "/api/v1/bundled/status", {
+      headers: { authorization: "Bearer " + hub.IAM_ZITADEL_TOKEN },
+      data: { issuer, client_id: hub.OIDC_CLIENT_ID, sub: subject },
+    });
+    assert.equal(result.status(), 200);
+    return result.json();
+  };
+  await api(operator, path, { action: "access", app, groups: [] });
+  assert.equal((await status()).active, true);
+  await api(operator, "access-groups", {
+    group: {
+      name: "Research",
+      description: "Research team",
+      requestable: true,
+      teams: [],
+      profiles: [],
+      members: [],
+      accounts: [],
+      apps: [{ app, groups: [] }],
+    },
+  });
+  const admin = operator.page;
+  await admin.goto(iam + "/applications");
+  await admin.getByRole("button", { name: "Review migration" }).click();
+  await admin.getByText(/Individual approval/).waitFor();
+  assert.equal((await status()).active, true);
+  await admin.getByRole("button", { name: "Confirm and apply" }).click();
+  await admin.getByText("Managed by access groups").waitFor();
+  assert.equal((await status()).active, false);
+  await api(operator, path, { action: "access", app, groups: [] }, 409);
+  const { page } = member;
+  await page.goto(iam + "/login");
+  await page.getByText("My access", { exact: true }).click();
+  const input = page.getByTestId("username-text-input");
+  await input.waitFor();
+  await page.waitForLoadState("networkidle");
+  await input.fill(login);
+  await page.getByTestId("submit-button").click();
+  await page.waitForURL(iam + "/my-access");
+  await api(member, "me", null, 401);
+  await api(member, "people", null, 401);
+  await page.getByLabel("Why do you need access?").fill("Join research");
+  await page.getByRole("button", { name: "Request", exact: true }).click();
+  await page.getByText("Waiting for review").waitFor();
+  await admin.goto(iam + "/access-requests");
+  await admin.getByText("Join research").waitFor();
+  await admin.getByRole("button", { name: "Approve", exact: true }).click();
+  await admin.getByText("No open requests.").waitFor();
+  assert.equal((await status()).active, true);
+  await page.reload();
+  await page.getByText("Sign in · hub").waitFor();
+  await api(member, "people", null, 401);
+  await api(operator, "people/" + personId + "/start/offboarding", { reason: "End assignment" });
+  assert.equal((await status()).active, false);
+  await api(member, "my-access", null, 401);
+  console.log("ZITADEL personal session, migration, group approval and offboarding verified.");
+}
+
 async function testTransfer(operator, adminId) {
   assert.equal(adminId, 42);
   assert.equal(sql("SELECT display_name FROM iam_user WHERE id=42"), "Original");
@@ -255,6 +351,7 @@ async function testTransfer(operator, adminId) {
   console.log(
     "Restored IAM ID, retired sessions, held worker and independent backup administrator verified.",
   );
+  if (!withHub) await testMyAccess(operator);
   if (withHub) {
     const approve = (id) =>
       api(operator, "admin/bundled/" + id, { action: "access", app: "hub", groups: [] });

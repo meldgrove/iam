@@ -293,10 +293,16 @@ def sql(state, store, db, statement):
 # These identifiers and ordering keys are fixed in the release schema.
 AUTHORIZATION = """
 SELECT encode(sha256(convert_to(jsonb_build_array(
-    (SELECT jsonb_agg(to_jsonb(s) || jsonb_build_object('role', u.role) ORDER BY s.subject)
+    (SELECT jsonb_agg(to_jsonb(s) || jsonb_build_object('role', u.role, 'person', u.person_id) ORDER BY s.subject)
      FROM bundled_staff s JOIN iam_user u USING (id)),
     (SELECT jsonb_agg(r ORDER BY id) FROM iam_staff_revision r WHERE active),
     (SELECT jsonb_agg(c ORDER BY app) FROM bundled_clients c),
+    (SELECT jsonb_agg(m ORDER BY app) FROM iam_managed_app m),
+    (SELECT jsonb_agg(g ORDER BY id) FROM iam_access_group g),
+    (SELECT jsonb_agg(s ORDER BY id) FROM iam_access_source s),
+    (SELECT jsonb_agg(t ORDER BY id) FROM iam_access_target t),
+    (SELECT jsonb_agg(t ORDER BY id) FROM iam_person_teams t),
+    (SELECT jsonb_agg(jsonb_build_array(id,status,access_profile_id) ORDER BY id) FROM iam_person),
     (SELECT jsonb_agg(a ORDER BY subject) FROM bundled_accounts a),
     (SELECT jsonb_agg(p ORDER BY user_id) FROM bundled_provisions p),
     (SELECT jsonb_agg(a ORDER BY subject, app) FROM bundled_assignments a),

@@ -7,7 +7,12 @@ import { AppError } from "../core/errors";
 
 // An identity used by another app has no IAM data access by default.
 // Reuse this predicate for login, live sessions and switcher decisions.
-export function iamAccess() {
+export function iamAccess(personal = false) {
+  if (personal && config().IAM_BUNDLED)
+    return sql<boolean>`EXISTS (SELECT FROM bundled_accounts b
+    JOIN bundled_access s USING(subject) JOIN iam_person p ON p.id=${users.personId}
+    WHERE b.user_id=${users.id} AND b.subject=${users.oidcSubject} AND p.status='active'
+    AND s.issuer=${config().oidcIssuer} AND s.client=${config().OIDC_CLIENT_ID})`;
   if (!config().IAM_BUNDLED) return undefined;
   return sql<boolean>`EXISTS (SELECT FROM bundled_accounts b
     WHERE b.user_id=${users.id} AND b.subject=${users.oidcSubject} AND b.iam_access)`;

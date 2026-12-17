@@ -1,3 +1,4 @@
+import { useReview } from "../access/review";
 import { useState, type FormEvent } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { useMutation, useQuery } from "@tanstack/react-query";
@@ -39,9 +40,12 @@ function TeamForm({ team, connections }: { team: TeamDetail | null; connections:
   const [groupIds, setGroupIds] = useState<ReadonlySet<number>>(() => new Set(team?.groupIds ?? []));
   const [errors, setErrors] = useState<FieldErrors>({});
 
+  const review = useReview();
   const save = useMutation({
     mutationFn: (input: TeamInput) =>
-      team ? api.put<ActionResult>(`/teams/${team.id}`, input) : api.post<ActionResult>("/teams", input),
+      team
+        ? review.run((query) => api.put<ActionResult>(`/teams/${team.id}` + query, input))
+        : api.post<ActionResult>("/teams", input),
     onSuccess: async (result) => {
       toast.success(result.message);
       await navigate({ to: `/teams/${result.id ?? team?.id}` });
@@ -78,6 +82,7 @@ function TeamForm({ team, connections }: { team: TeamDetail | null; connections:
   return (
     <Page className="max-w-4xl">
       <PageHeader title={title} />
+      {review.dialog}
       <form onSubmit={submit} noValidate className="grid gap-4">
         <Card>
           <CardContent className="grid gap-5">
@@ -112,7 +117,8 @@ function TeamForm({ team, connections }: { team: TeamDetail | null; connections:
               <h2>Team groups</h2>
             </CardTitle>
             <CardDescription>
-              Members join these groups in every app where their access profile gives them an account.
+              Members join these groups wherever their profile or an access group grants an account. Use
+              Access groups to give this team a new app.
             </CardDescription>
           </CardHeader>
           <CardContent>

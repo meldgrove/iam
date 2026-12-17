@@ -88,6 +88,11 @@ function SignInPage() {
           </a>
         </Button>
       )}
+      {config?.myAccess && search.next !== "/my-access" ? (
+        <Button asChild variant="outline">
+          <a href="/oidc/authenticate/?next=/my-access">My access</a>
+        </Button>
+      ) : null}
       {config?.devLogin ? (
         <p className="text-muted-foreground text-sm">
           <a className="underline underline-offset-4" href="/login/dev">

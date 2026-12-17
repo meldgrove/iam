@@ -1,3 +1,5 @@
+import { GroupsPage } from "../access/groups";
+import { AccessRequestsPage } from "../access/requests";
 import { createRoute, useParams, type AnyRoute } from "@tanstack/react-router";
 import { appRoute, requireRole } from "@/routes/app";
 import { TeamsPage } from "./teams-page";
@@ -69,6 +71,18 @@ const profileEditRoute = createRoute({
 
 /** Teams and access profiles: everyone reads them, admins change them. */
 export const routes: AnyRoute[] = [
+  createRoute({ getParentRoute: () => appRoute, path: "/access-groups", component: GroupsPage }),
+  createRoute({
+    getParentRoute: () => appRoute,
+    path: "/applications",
+    component: () => <GroupsPage applications />,
+  }),
+  createRoute({
+    getParentRoute: () => appRoute,
+    path: "/access-requests",
+    beforeLoad: requireRole("approver"),
+    component: AccessRequestsPage,
+  }),
   teamsRoute,
   teamNewRoute,
   teamRoute,
