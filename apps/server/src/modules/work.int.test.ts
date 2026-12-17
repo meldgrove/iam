@@ -18,6 +18,13 @@ describe("work", () => {
   });
   afterAll(() => stopTestHeader());
 
+  it("ignores a filter by a number no ID can have", async () => {
+    const user = await makeUser("viewer");
+    const number = "9".repeat(30);
+    expect((await request("GET", `/api/v1/people?team=${number}`, { user })).status).toBe(200);
+    expect((await request("GET", `/api/v1/jobs?connection=${number}`, { user })).status).toBe(200);
+  });
+
   it("completes a task from its page", async () => {
     const { person } = await standardSetup();
     const approver = await makeUser("approver");

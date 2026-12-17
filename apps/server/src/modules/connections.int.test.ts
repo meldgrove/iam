@@ -1,5 +1,5 @@
 import { generateKeyPairSync, verify } from "node:crypto";
-import { and, eq, like } from "drizzle-orm";
+import { and, eq, like, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { ConfigurationError } from "../adapters/base";
 import { config, overrideConfigForTests } from "../config";
@@ -348,6 +348,37 @@ describe("connections", () => {
     expect(
       await getDb().select().from(providerGroups).where(eq(providerGroups.connectionId, figma.id)),
     ).toEqual([]);
+  });
+
+  it("changes nothing when the audit event cannot be saved", async () => {
+    const admin = await makeUser("superadmin");
+    const figma = await makeConnection({
+      adapter: "manual",
+      name: "Figma",
+      settings: { app_name: "Figma" },
+      secretData: "",
+    });
+    const groups = () =>
+      getDb().select().from(providerGroups).where(eq(providerGroups.connectionId, figma.id));
+    const url = `/api/v1/connections/${figma.id}`;
+    const added = await request("POST", `${url}/groups`, { user: admin, body: { name: "Editors" } });
+    expect(added.status).toBe(200);
+    const before = await groups();
+    await getDb().execute(
+      sql`ALTER TABLE iam_auditevent ADD CONSTRAINT test_refuses_events CHECK (false) NOT VALID`,
+    );
+    try {
+      const refused = [
+        await request("POST", `${url}/toggle`, { user: admin, body: {} }),
+        await request("POST", `${url}/groups`, { user: admin, body: { name: "Viewers" } }),
+        await request("DELETE", `${url}/groups/${before[0]!.id}`, { user: admin }),
+      ];
+      expect(refused.map((response) => response.status)).toEqual([500, 500, 500]);
+    } finally {
+      await getDb().execute(sql`ALTER TABLE iam_auditevent DROP CONSTRAINT test_refuses_events`);
+    }
+    expect((await connectionById(figma.id)).enabled).toBe(figma.enabled);
+    expect(await groups()).toEqual(before);
   });
 
   it("offers no group import for SCIM without groups", async () => {

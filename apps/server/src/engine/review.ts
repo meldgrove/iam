@@ -9,6 +9,7 @@ import { signIns, membershipsOf } from "./access-groups";
 import { startWorkflow, higherRoleAppUser } from "./lifecycle";
 import { fullName, hasAccess } from "./people";
 import { entitledAccess, groupLabel } from "./policy";
+import { aRole, groupAndRole, staffGroupsAbove } from "./staff-groups";
 import { sql, type SQL } from "drizzle-orm";
 
 export function fingerprint(value: unknown) {
@@ -77,6 +78,7 @@ export async function reviewChange<T>(
         .get(approval.person_id)
         ?.labels.push(["Individual approval · " + migration, ...approval.groups].join(" · "));
     }
+    const staffGroups = isOperator(actor) ? [] : [...(await staffGroupsAbove(actor)).values()];
     const value = await change();
     const after = await read();
     const changes: Impact["changes"] = [];
@@ -88,6 +90,17 @@ export async function reviewChange<T>(
       if (!isOperator(actor) && (await higherRoleAppUser(person, actor)))
         throw forbidden(
           "A person affected by this change has a higher IAM role. Ask a superadmin to apply it.",
+        );
+      // A new account can activate a group of one of the person's teams. Nothing
+      // starts now for someone planned, and the schedule applies it without an actor.
+      const gained = staffGroups.find((group) => {
+        const holds = (access: typeof next) =>
+          access.accounts.some((a) => a.id === group.connectionId && a.ids.includes(group.externalId));
+        return holds(next) && !holds(old);
+      });
+      if (gained)
+        throw forbidden(
+          `Only ${aRole(gained.role)} can apply this change: it gives ${fullName(person)} ${groupAndRole(gained)}.`,
         );
       const ids = [...new Set([...old.accounts, ...next.accounts].map((a) => a.id))];
       const apply: string[] = [];

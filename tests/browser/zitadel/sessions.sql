@@ -41,6 +41,7 @@ BEGIN
   END IF;
   IF TG_ARGV[0] IN ('iam','hub') THEN
     IF TG_ARGV[0]='iam' THEN
+      NEW.id_token := pilot_token(NEW.id_token);
       payload := split_part(NEW.id_token,'.',2);
     ELSE
       SELECT split_part(id_token,'.',2) INTO STRICT payload FROM accounts

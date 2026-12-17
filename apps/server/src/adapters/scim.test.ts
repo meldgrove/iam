@@ -1,4 +1,5 @@
 import { beforeEach, afterEach, describe, expect, it } from "vitest";
+import { overrideConfigForTests, resetConfigForTests } from "../config";
 import { answer, json, mockFetch, type Handler, type MockFetch, type SeenRequest } from "../test/mock-fetch";
 import {
   AdapterError,
@@ -11,6 +12,7 @@ import {
   type Adapter,
   type JobActionName,
 } from "./base";
+import { MAX_ANSWER_BYTES } from "./http";
 import { ScimAdapter } from "./scim";
 
 const BASE = "https://app.example.invalid/scim/v2";
@@ -149,6 +151,7 @@ describe("the SCIM adapter", () => {
   });
 
   afterEach(() => {
+    resetConfigForTests();
     if (handlerErrors.length > 0) throw handlerErrors[0];
   });
 
@@ -334,6 +337,13 @@ describe("the SCIM adapter", () => {
   it("treats a server error as transient", async () => {
     const transport = transportFor(() => answer(503));
     await raises(adapter(transport).findAccount(spec()), TransientError);
+  });
+
+  it("treats an answer that is too large as permanent and says so", async () => {
+    const transport = transportFor(() => answer(200, " ".repeat(MAX_ANSWER_BYTES + 1)));
+    const error = await raises(adapter(transport).listAccounts(), AdapterError);
+    expect(error).not.toBeInstanceOf(TransientError);
+    expect(error.message).toMatch(/ sent an answer of more than 50 MB \(.+\)\.$/);
   });
 
   it("treats a client error as permanent", async () => {
@@ -565,5 +575,22 @@ describe("the SCIM adapter", () => {
       AdapterError,
     );
     expect(error.message).toBe(plan.refusal);
+  });
+
+  it("sends the token over plain HTTP only to this host or with the opt-in", async () => {
+    overrideConfigForTests({ isDevelopment: false });
+    const transport = () => transportFor(() => json(200, { totalResults: 0 }));
+    for (const base_url of ["http://app.example.invalid/scim/v2", "ftp://app.example.invalid/scim/v2"]) {
+      const refused = transport();
+      await expect(adapter(refused, { base_url }).listAccounts()).rejects.toThrow(/must use HTTPS/);
+      expect(refused.requests).toEqual([]);
+    }
+    expect(await adapter(transport(), { base_url: "http://localhost:8080/v2" }).listAccounts()).toEqual([]);
+    expect(
+      await adapter(transport(), {
+        base_url: "http://app.example.invalid/scim/v2",
+        allow_http: true,
+      }).listAccounts(),
+    ).toEqual([]);
   });
 });

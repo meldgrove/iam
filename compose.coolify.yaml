@@ -16,6 +16,10 @@ x-application: &application
   pull_policy: always
   restart: unless-stopped
   mem_limit: 512m
+  # The app runs as an unprivileged user on port 8000 and needs no privileges:
+  # code that breaks into it cannot gain any either.
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
   environment: &app-env
     # The public URL, e.g. https://iam.example.invalid. Settings of the Django
     # version (0.2) have none: its CSRF_TRUSTED_ORIGINS stands in.

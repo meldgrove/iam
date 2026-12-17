@@ -25,15 +25,15 @@ import { groupLabel, type Grant } from "./policy";
  * In groups mode the sign-in provider's groups decide the role at the next
  * sign-in. When this app also manages that provider's groups, a team or
  * profile can hold such a group, and whoever assigns it hands out the role.
- * Nobody may hand out a role above their own: not by assigning a team or
- * profile, not by turning an assignment into access at that connection, not
- * by changing whose account it reaches, and not by starting the workflow
- * that applies it. The schedule has no actor, so what it applies was checked
- * when it was assigned. Local and native sign-in keep roles here; no group
- * gives one.
+ * Nobody may hand out a role above their own: not by putting the group into a
+ * team or profile, not by assigning one, not by turning an assignment into
+ * access at that connection, not by changing whose account it reaches, and not
+ * by starting the workflow that applies it. The schedule and the people import
+ * have no actor, so what they apply was checked when somebody saved it. Local
+ * and native sign-in keep roles here; no group gives one.
  */
 
-type StaffGroup = { connectionId: number; label: string; role: Role };
+type StaffGroup = { connectionId: number; externalId: string; label: string; role: Role };
 
 /** "an admin" */
 export function aRole(role: Role): string {
@@ -90,10 +90,21 @@ export async function staffGroupsAbove(actor: Pick<User, "role">): Promise<Map<n
   for (const group of groups) {
     const role = roleOf(group);
     if (role !== null && above(role, actor)) {
-      result.set(group.id, { connectionId: group.connectionId, label: groupLabel(group), role });
+      const { connectionId, externalId } = group;
+      result.set(group.id, { connectionId, externalId, label: groupLabel(group), role });
     }
   }
   return result;
+}
+
+/** The first of these groups (provider group IDs) that gives a role above the actor's. */
+export async function staffGroupAmong(
+  groupIds: Iterable<number>,
+  actor: Pick<User, "role">,
+): Promise<StaffGroup | undefined> {
+  const staffGroups = await staffGroupsAbove(actor);
+  for (const id of groupIds) if (staffGroups.has(id)) return staffGroups.get(id);
+  return undefined;
 }
 
 /** What decides a person's groups, and whose account gets them. */

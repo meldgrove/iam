@@ -4,7 +4,9 @@ import {
   HttpClient,
   type HttpResponse,
   HttpTimeoutError,
+  HttpTooLargeError,
   HttpTransportError,
+  MAX_ANSWER_BYTES,
   type FetchLike,
   type RequestOptions,
 } from "./http";
@@ -297,6 +299,19 @@ export function accountPlan(
 
 export type TestResult = { ok: boolean; message: string };
 
+const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
+
+/**
+ * Whether credentials may go to this URL: over HTTPS, or to this host itself
+ * (and anywhere in development). On plain HTTP, everyone on the way could
+ * read the connection's secrets and people's data.
+ */
+export function mayCarrySecrets(url: string): boolean {
+  const parts = URL.parse(url);
+  if (parts?.protocol === "https:") return true;
+  return parts?.protocol === "http:" && (config().isDevelopment || LOOPBACK_HOSTS.has(parts.hostname));
+}
+
 /** One person as an HR system lists them. */
 export type HRRecord = {
   externalId: string;
@@ -549,6 +564,13 @@ export abstract class Adapter {
     } catch (error) {
       if (error instanceof HttpTimeoutError) {
         throw new TransientError(`${this.label} did not answer in time (${what}).`, { cause: error });
+      }
+      // Not retried: the same request brings the same answer.
+      if (error instanceof HttpTooLargeError) {
+        const limit = MAX_ANSWER_BYTES / 1024 / 1024;
+        throw new AdapterError(`${this.label} sent an answer of more than ${limit} MB (${what}).`, {
+          cause: error,
+        });
       }
       if (error instanceof HttpTransportError) {
         throw new TransientError(`Could not reach ${this.label} (${what}).`, { cause: error });

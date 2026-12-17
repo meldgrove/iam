@@ -20,7 +20,7 @@ import {
 } from "../db/schema";
 import { q } from "../db/tx";
 import type { AppEnv } from "../http/env";
-import { idParam, jsonBody, requireRole } from "../http/middleware";
+import { idParam, jsonBody, parseId, requireRole } from "../http/middleware";
 import { AppError, notFound } from "../core/errors";
 import { approveJob, cancelTask, completeTask, loadJob, rejectJob, retryJob } from "../engine/jobs";
 import { higherRoleAppUser, cancelWorkflow, tooLateFor } from "../engine/lifecycle";
@@ -85,12 +85,12 @@ router.post("/workflows/:id/cancel", async (c) => {
 router.get("/jobs", async (c) => {
   requireRole(c, "viewer");
   const status = c.req.query("status") ?? "attention";
-  const connection = c.req.query("connection") ?? "";
+  const connection = parseId(c.req.query("connection"));
   const filters: (SQL | undefined)[] = [];
   if (status === "attention") filters.push(inArray(jobs.status, ["failed", "held"]));
   else if (status === "open") filters.push(inArray(jobs.status, [...OPEN_JOB_STATUSES]));
   else if (status in JOB_STATUS_LABELS) filters.push(eq(jobs.status, status as JobStatus));
-  if (/^[0-9]+$/.test(connection)) filters.push(eq(jobs.connectionId, Number(connection)));
+  if (connection !== null) filters.push(eq(jobs.connectionId, connection));
   const where = and(...filters);
   const total = await countOf(jobs, where);
   return c.json(

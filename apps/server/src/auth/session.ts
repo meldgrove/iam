@@ -6,7 +6,7 @@ import { config } from "../config";
 import { sessions, users, type User } from "../db/schema";
 import { getDb } from "../db/client";
 import { atomic, q } from "../db/tx";
-import { encrypt } from "../core/crypto";
+import { decrypt, encrypt } from "../core/crypto";
 import { activeNativeSession, nativeHint } from "../native/session";
 import { bundledClaims, bundledSession } from "./bundled";
 import { AppError } from "../core/errors";
@@ -42,6 +42,29 @@ function sessionId(token: string, includePersonal: boolean) {
   return includePersonal
     ? or(staff, and(eq(sessions.id, personalHash(token)), eq(sessions.personal, true)))
     : staff;
+}
+
+/**
+ * The ID token as the session's row keeps it: encrypted, because it holds the
+ * person's name and email and is a valid token of the provider. The bundled
+ * sign-in keeps it readable: its recovery reads the claims of the approving
+ * session in SQL (bundled/recovery.sql, bundled/directory.sql).
+ */
+function storedToken(idToken: string): string {
+  return config().IAM_BUNDLED ? idToken : encrypt(idToken);
+}
+
+/** The ID token of a session's row; empty when no key can read it. */
+function readToken(stored: string): string {
+  if (config().IAM_NATIVE) return nativeHint(stored);
+  // A JWT has dots, an encrypted value has none: sessions from before external
+  // providers' tokens were encrypted keep their sign-out until they expire.
+  if (config().IAM_BUNDLED || stored.includes(".")) return stored;
+  try {
+    return decrypt(stored);
+  } catch {
+    return "";
+  }
 }
 
 export function secureCookies(): boolean {
@@ -85,7 +108,7 @@ export async function startSession(
       id: personal ? personalHash(token) : hash(token),
       userId: user.id,
       expiresAt,
-      idToken: config().IAM_NATIVE ? encrypt(idToken) : idToken,
+      idToken: storedToken(idToken),
       staffRevision: verification?.revision,
       personal,
     });
@@ -130,8 +153,8 @@ export async function currentSession(
       ),
     );
   if (!row) return null;
+  row.idToken = readToken(row.idToken);
   if (config().IAM_NATIVE) {
-    row.idToken = nativeHint(row.idToken);
     if (!(await activeNativeSession(row.idToken, row.user.oidcSubject))) return null;
   }
   if (config().IAM_BUNDLED) {
@@ -194,7 +217,7 @@ export async function endSession(c: Context): Promise<string> {
   // When the provider changes, never send a previous issuer's ID token
   // to the current provider as a sign-out hint.
   if (!row?.revision || row.revision !== (await activePolicy())?.id) return "";
-  return config().IAM_NATIVE ? nativeHint(row.idToken) : row.idToken;
+  return readToken(row.idToken);
 }
 
 // -- signed values (the sign-in's state cookie) ------------------------------------

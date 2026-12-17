@@ -3,12 +3,14 @@
 import {
   Adapter,
   AdapterError,
+  ConfigurationError,
   SYNC_INTERVAL_FIELD,
   displayName,
   ensureResult,
   externalAccount,
   externalGroup,
   field,
+  mayCarrySecrets,
   type AccountPlan,
   type AccountSpec,
   type AdapterOptions,
@@ -138,6 +140,14 @@ export class ScimAdapter extends Adapter {
       placeholder: "https://app.example.invalid/scim/v2",
       help: "The URL that /Users and /Groups follow.",
     }),
+    field("allow_http", "Allow plain HTTP", {
+      kind: "bool",
+      default: false,
+      destination: true,
+      help:
+        "Only for an app in the same private network, e.g. inside one Docker network. " +
+        "Everything else must use HTTPS.",
+    }),
     field("token", "Bearer token", { kind: "secret", required: true }),
     field("user_name_source", "User name", {
       kind: "choice",
@@ -179,7 +189,14 @@ export class ScimAdapter extends Adapter {
 
   private client(): HttpClient {
     this.require("base_url", "token");
-    return this.http(String(this.setting("base_url")).replace(/\/+$/, ""), {
+    const baseUrl = String(this.setting("base_url")).replace(/\/+$/, "");
+    const plainHttp = /^http:\/\//i.test(baseUrl) && flag(this.setting("allow_http"));
+    if (!plainHttp && !mayCarrySecrets(baseUrl)) {
+      throw new ConfigurationError(
+        "The SCIM base URL must use HTTPS: the token and user data travel over this connection.",
+      );
+    }
+    return this.http(baseUrl, {
       headers: {
         Authorization: `Bearer ${String(this.setting("token"))}`,
         Accept: "application/scim+json, application/json",

@@ -10,7 +10,7 @@ import { noteProgress } from "../worker/liveness";
  * would wait as long. Changes are never sent twice here: whether a change
  * landed is unknown, and the adapters handle a lost answer themselves.
  * Every answer counts as progress for the worker's watchdog. Redirects are
- * never followed.
+ * never followed. An answer over MAX_ANSWER_BYTES is not read to its end.
  */
 
 /** What the client sends requests with: `fetch`, or a fake in tests. */
@@ -26,6 +26,14 @@ export const RETRY_PAUSES = [1, 4];
  * gets it from the job's or the read's own retry, later.
  */
 export const MAX_RETRY_WAIT_SECONDS = 30;
+
+/**
+ * The most an answer may hold, unpacked. Far above any page the adapters ask
+ * for, and what the worker can still read and parse in its memory limit
+ * (512 MB in compose.yaml): without it, one endless or broken answer ends
+ * the process and every job in it.
+ */
+export const MAX_ANSWER_BYTES = 50 * 1024 * 1024;
 
 /** Replaced in tests, which record the pauses instead of waiting. */
 export const timing = {
@@ -49,6 +57,14 @@ export class HttpTransportError extends Error {
   ) {
     super(message);
     this.name = "HttpTransportError";
+  }
+}
+
+/** The answer is larger than MAX_ANSWER_BYTES; the rest was not read. */
+export class HttpTooLargeError extends HttpTransportError {
+  constructor() {
+    super("the answer is too large", false);
+    this.name = "HttpTooLargeError";
   }
 }
 
@@ -131,7 +147,10 @@ function isTimeout(error: unknown): boolean {
   );
 }
 
-/** The body as text; `onChunk` runs at every piece that arrives. Stops when `signal` aborts. */
+/**
+ * The body as text; `onChunk` runs at every piece that arrives. Stops when
+ * `signal` aborts, or once the body is larger than MAX_ANSWER_BYTES.
+ */
 async function readText(response: Response, signal: AbortSignal, onChunk: () => void): Promise<string> {
   if (!response.body) return "";
   const reader = response.body.getReader();
@@ -141,12 +160,18 @@ async function readText(response: Response, signal: AbortSignal, onChunk: () => 
   try {
     const decoder = new TextDecoder();
     let text = "";
+    let size = 0;
     for (;;) {
       if (signal.aborted) throw new DOMException("The answer took too long", "TimeoutError");
       const { done, value } = await reader.read();
       if (signal.aborted) throw new DOMException("The answer took too long", "TimeoutError");
       if (done) break;
       onChunk();
+      size += value.byteLength;
+      if (size > MAX_ANSWER_BYTES) {
+        stop();
+        throw new HttpTooLargeError();
+      }
       text += decoder.decode(value, { stream: true });
     }
     return text + decoder.decode();
@@ -277,6 +302,7 @@ export class HttpClient {
       try {
         text = await readText(response, controller.signal, restart);
       } catch (error) {
+        if (error instanceof HttpTooLargeError) throw error;
         if (timedOut || isTimeout(error)) throw new HttpTimeoutError();
         throw new HttpTransportError("the answer broke off", false);
       }

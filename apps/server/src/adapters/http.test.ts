@@ -1,5 +1,11 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { HttpClient, HttpTimeoutError, HttpTransportError } from "./http";
+import {
+  HttpClient,
+  HttpTimeoutError,
+  HttpTooLargeError,
+  HttpTransportError,
+  MAX_ANSWER_BYTES,
+} from "./http";
 import { noteProgress, secondsWithoutProgress } from "../worker/liveness";
 import {
   answer,
@@ -126,6 +132,35 @@ describe("the adapters' HTTP client", () => {
     expect((await steady.get(URL_)).text).toBe("xxxx");
     const stalled = new HttpClient({ timeoutSeconds: 0.1, fetch: mockFetch(() => slow(2, 250)) });
     await expect(stalled.get(URL_)).rejects.toBeInstanceOf(HttpTimeoutError);
+  });
+
+  it("stops reading an answer that is too large", async () => {
+    const piece = new Uint8Array(1024 * 1024).fill(0x20);
+    let sent = 0;
+    let cancelled = false;
+    const endless = () =>
+      new Response(
+        new ReadableStream({
+          pull(stream) {
+            // The end of a client without a limit, so that the test fails instead of running on.
+            if (sent > 2 * MAX_ANSWER_BYTES) return stream.close();
+            sent += piece.byteLength;
+            stream.enqueue(piece);
+          },
+          cancel() {
+            cancelled = true;
+          },
+        }),
+      );
+    const fetch = mockFetch(endless);
+    // Only the length: a failure would otherwise print the whole answer.
+    const read = client(fetch)
+      .get(URL_)
+      .then((response) => response.text.length);
+    await expect(read).rejects.toBeInstanceOf(HttpTooLargeError);
+    expect(cancelled).toBe(true);
+    expect(sent).toBeLessThanOrEqual(MAX_ANSWER_BYTES + 3 * piece.byteLength);
+    expect(fetch.requests).toHaveLength(1);
   });
 
   it("does not try a connection that timed out again", async () => {

@@ -41,15 +41,22 @@ export const authentication: { resolve: (c: Context<AppEnv>) => Promise<User | n
   resolve: async (c) => (await currentSession(c))?.user ?? null,
 };
 
+/**
+ * Changes that need a passkey check of the last five minutes, so that a
+ * session left open or stolen cannot make them. Deciding about jobs and
+ * workflows counts: it can release held removals or stop an offboarding.
+ * Tasks don't: closing them is everyday work. `admin/native` checks itself.
+ */
+const SENSITIVE_CHANGES =
+  /^\/api\/v1\/(admin\/bundled|access-groups|access-requests|applications|users|api-keys|identity-requests|connections|settings|teams|profiles|people|jobs|workflows|switcher|admin\/updates)(?:\/|$)/;
+
 export const authenticate: MiddlewareHandler<AppEnv> = async (c, next) => {
   c.set("user", await authentication.resolve(c));
   if (
     (config().IAM_NATIVE || config().IAM_BUNDLED) &&
     c.get("user") &&
     !SAFE_METHODS.has(c.req.method) &&
-    /^\/api\/v1\/(admin\/bundled|access-groups|access-requests|applications|users|api-keys|identity-requests|connections|settings|teams|profiles|people|switcher|admin\/updates)(?:\/|$)/.test(
-      c.req.path,
-    ) &&
+    SENSITIVE_CHANGES.test(c.req.path) &&
     !(await freshNativeSession(c))
   )
     throw new AppError(403, "native_reauth", "Verify your passkey again.");
@@ -107,9 +114,14 @@ export function queryOf<T extends z.ZodType, E extends Env>(c: Context<E>, schem
   return parseWith(schema, c.req.query());
 }
 
+/** A positive integer ID; null for anything else, also for a number too long for the database. */
+export function parseId(value: string | undefined): number | null {
+  return /^[1-9][0-9]{0,15}$/.test(value ?? "") ? Number(value) : null;
+}
+
 /** A route parameter that must be a positive integer ID (404 otherwise, like an unknown one). */
 export function idParam<E extends Env>(c: Context<E>, name = "id"): number {
-  const value = c.req.param(name) ?? "";
-  if (!/^[1-9][0-9]{0,15}$/.test(value)) throw new AppError(404, "not_found", "Not found");
-  return Number(value);
+  const id = parseId(c.req.param(name));
+  if (id === null) throw new AppError(404, "not_found", "Not found");
+  return id;
 }

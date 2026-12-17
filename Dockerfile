@@ -34,6 +34,11 @@ RUN --mount=type=secret,id=sentry_auth_token,env=SENTRY_AUTH_TOKEN \
 # The web app's source maps would be public under /assets: they stay out of
 # the image. The server's are never served.
 RUN find apps/web/dist -name '*.map' -delete
+# The image's files are readable for every user, also when the checkout is
+# not. Here and not with COPY --chmod=u=rwX,go=rX: an older BuildKit (seen with
+# 0.20) takes the x from subdirectories, and only root can open them then.
+RUN chmod -R u=rwX,go=rX THIRD_PARTY_NOTICES package.json apps/server/package.json \
+    apps/server/dist apps/server/drizzle apps/web/dist scripts/native-keys.mjs
 
 FROM base AS prod-deps
 # Optional packages here are build and test tools that libraries name as
@@ -49,16 +54,18 @@ ENV NODE_ENV=production \
     PORT=8000 \
     WORKER_ALIVE_FILE=/tmp/iam-worker-alive
 WORKDIR /app
-COPY --from=prod-deps --chown=iam:iam /app/node_modules ./node_modules
-COPY --from=build --chown=iam:iam /app/THIRD_PARTY_NOTICES ./THIRD_PARTY_NOTICES
-COPY --from=build --chmod=644 --chown=iam:iam /app/package.json ./package.json
-COPY --from=build --chown=iam:iam /app/apps/server/package.json ./apps/server/package.json
-COPY --from=build --chown=iam:iam /app/apps/server/dist ./apps/server/dist
-COPY --from=build --chown=iam:iam /app/apps/server/drizzle ./apps/server/drizzle
-COPY --from=build --chown=iam:iam /app/apps/web/dist ./apps/web/dist
-COPY --chmod=u=rwX,go=rX --chown=iam:iam bundled ./bundled
-COPY --chown=iam:iam scripts/native-keys.mjs ./scripts/native-keys.mjs
-COPY --chmod=755 --chown=iam:iam docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
+# The app's files belong to root: the app reads them and cannot change its own
+# code.
+COPY --from=prod-deps /app/node_modules ./node_modules
+COPY --from=build /app/THIRD_PARTY_NOTICES ./THIRD_PARTY_NOTICES
+COPY --from=build /app/package.json ./package.json
+COPY --from=build /app/apps/server/package.json ./apps/server/package.json
+COPY --from=build /app/apps/server/dist ./apps/server/dist
+COPY --from=build /app/apps/server/drizzle ./apps/server/drizzle
+COPY --from=build /app/apps/web/dist ./apps/web/dist
+COPY --chmod=u=rwX,go=rX bundled ./bundled
+COPY --from=build /app/scripts/native-keys.mjs ./scripts/native-keys.mjs
+COPY --chmod=755 docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 COPY --chmod=755 docker-cli.sh /usr/local/bin/cli
 # A server that the updater moves from the Django version (0.2) still has its
 # compose.yaml, which runs `python manage.py ...` and Python health checks.
