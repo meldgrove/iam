@@ -111,6 +111,11 @@ jobs:
       - name: The image runs as the user of the Django version
         run: test "$(docker run --rm --entrypoint id iam:ci -u)" = "10001"
 
+      - name: The app cannot change its own files
+        run: |
+          docker run --rm --entrypoint sh iam:ci -c \
+            'test -z "$(find /app /usr/local/bin ! -type l -writable | head -20 | tee /dev/stderr)"'
+
       # Production settings: the image refuses to start without its secrets,
       # migrates an empty database, and serves the sign-in page.
       - name: Start the production image

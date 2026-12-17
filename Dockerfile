@@ -49,16 +49,18 @@ ENV NODE_ENV=production \
     PORT=8000 \
     WORKER_ALIVE_FILE=/tmp/iam-worker-alive
 WORKDIR /app
-COPY --from=prod-deps --chown=iam:iam /app/node_modules ./node_modules
-COPY --from=build --chown=iam:iam /app/THIRD_PARTY_NOTICES ./THIRD_PARTY_NOTICES
-COPY --from=build --chmod=644 --chown=iam:iam /app/package.json ./package.json
-COPY --from=build --chown=iam:iam /app/apps/server/package.json ./apps/server/package.json
-COPY --from=build --chown=iam:iam /app/apps/server/dist ./apps/server/dist
-COPY --from=build --chown=iam:iam /app/apps/server/drizzle ./apps/server/drizzle
-COPY --from=build --chown=iam:iam /app/apps/web/dist ./apps/web/dist
-COPY --chmod=u=rwX,go=rX --chown=iam:iam bundled ./bundled
-COPY --chown=iam:iam scripts/native-keys.mjs ./scripts/native-keys.mjs
-COPY --chmod=755 --chown=iam:iam docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
+# The app's files belong to root: the app reads them and cannot change its own
+# code. --chmod keeps them readable when the checkout they come from is not.
+COPY --from=prod-deps /app/node_modules ./node_modules
+COPY --from=build --chmod=u=rwX,go=rX /app/THIRD_PARTY_NOTICES ./THIRD_PARTY_NOTICES
+COPY --from=build --chmod=u=rwX,go=rX /app/package.json ./package.json
+COPY --from=build --chmod=u=rwX,go=rX /app/apps/server/package.json ./apps/server/package.json
+COPY --from=build --chmod=u=rwX,go=rX /app/apps/server/dist ./apps/server/dist
+COPY --from=build --chmod=u=rwX,go=rX /app/apps/server/drizzle ./apps/server/drizzle
+COPY --from=build --chmod=u=rwX,go=rX /app/apps/web/dist ./apps/web/dist
+COPY --chmod=u=rwX,go=rX bundled ./bundled
+COPY --chmod=u=rwX,go=rX scripts/native-keys.mjs ./scripts/native-keys.mjs
+COPY --chmod=755 docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 COPY --chmod=755 docker-cli.sh /usr/local/bin/cli
 # A server that the updater moves from the Django version (0.2) still has its
 # compose.yaml, which runs `python manage.py ...` and Python health checks.
