@@ -4,7 +4,9 @@ import {
   HttpClient,
   type HttpResponse,
   HttpTimeoutError,
+  HttpTooLargeError,
   HttpTransportError,
+  MAX_ANSWER_BYTES,
   type FetchLike,
   type RequestOptions,
 } from "./http";
@@ -562,6 +564,13 @@ export abstract class Adapter {
     } catch (error) {
       if (error instanceof HttpTimeoutError) {
         throw new TransientError(`${this.label} did not answer in time (${what}).`, { cause: error });
+      }
+      // Not retried: the same request brings the same answer.
+      if (error instanceof HttpTooLargeError) {
+        const limit = MAX_ANSWER_BYTES / 1024 / 1024;
+        throw new AdapterError(`${this.label} sent an answer of more than ${limit} MB (${what}).`, {
+          cause: error,
+        });
       }
       if (error instanceof HttpTransportError) {
         throw new TransientError(`Could not reach ${this.label} (${what}).`, { cause: error });

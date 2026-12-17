@@ -12,6 +12,7 @@ import {
   type Adapter,
   type JobActionName,
 } from "./base";
+import { MAX_ANSWER_BYTES } from "./http";
 import { ScimAdapter } from "./scim";
 
 const BASE = "https://app.example.invalid/scim/v2";
@@ -336,6 +337,13 @@ describe("the SCIM adapter", () => {
   it("treats a server error as transient", async () => {
     const transport = transportFor(() => answer(503));
     await raises(adapter(transport).findAccount(spec()), TransientError);
+  });
+
+  it("treats an answer that is too large as permanent and says so", async () => {
+    const transport = transportFor(() => answer(200, " ".repeat(MAX_ANSWER_BYTES + 1)));
+    const error = await raises(adapter(transport).listAccounts(), AdapterError);
+    expect(error).not.toBeInstanceOf(TransientError);
+    expect(error.message).toMatch(/ sent an answer of more than 50 MB \(.+\)\.$/);
   });
 
   it("treats a client error as permanent", async () => {
