@@ -222,6 +222,20 @@ export function people(...args) {
   );
 }
 
+// The pilot's IAM is an ordinary OIDC client, so it encrypts the ID token of a
+// session (Fernet, apps/server/src/core/crypto.ts). The SQL under test belongs
+// to the bundled sign-in, which keeps the token readable: so does the trigger
+// in sessions.sql, with this function.
+function readableToken() {
+  const key = Buffer.from(env.IAM_KEY, "base64url").subarray(16).toString("hex");
+  return `CREATE EXTENSION pgcrypto;
+    CREATE FUNCTION pilot_token(stored text) RETURNS text LANGUAGE sql AS $$
+      SELECT convert_from(decrypt_iv(substring(raw FROM 26 FOR length(raw) - 57), '\\x${key}',
+        substring(raw FROM 10 FOR 16), 'aes-cbc/pad:pkcs'), 'UTF8')
+      FROM (SELECT decode(translate(stored, '-_', '+/'), 'base64') AS raw) AS token
+    $$;\n`;
+}
+
 export function sql(app, statement) {
   return compose(
     ["exec", "-T", app + "-db.example.invalid", "psql", "-XqAt", "-U", "postgres", "-v", "ON_ERROR_STOP=1"],
@@ -425,7 +439,7 @@ export async function start() {
       "\\set logout " +
         password +
         "\n" +
-        (app === "iam" ? "ALTER TABLE iam_session ADD COLUMN pilot_sid text;\n" : "") +
+        (app === "iam" ? "ALTER TABLE iam_session ADD COLUMN pilot_sid text;\n" + readableToken() : "") +
         schema,
     );
     return { app, client: env[app.toUpperCase() + "_ID"], password };
