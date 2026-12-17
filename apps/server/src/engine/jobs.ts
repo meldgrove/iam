@@ -667,20 +667,17 @@ async function change(job: JobState): Promise<EnsureResult | DisableResult> {
  * A new account's sign-in details reach the person after the commit.
  */
 export async function finish(claim: JobState, outcome: Outcome): Promise<JobState> {
-  let signIn: EnsureResult | DisableResult | null = null;
-  const job = await atomic(async () => {
+  return atomic(async () => {
     const current = await locked(claim);
     let left: Outcome | null = outcome;
     if (outcome.type === "changed") {
       const recorded = await recordChange(current, claim, outcome.result);
       left = recorded.left;
-      signIn = recorded.signIn;
+      if (recorded.signIn?.kind === "ensure") await prepareSignIn(current, recorded.signIn);
     }
     if (left !== null) await settleClaim(current, claim, left);
     return current;
   });
-  if (signIn !== null) await handOverSignIn(job, signIn);
-  return job;
 }
 
 /**
@@ -1226,7 +1223,9 @@ async function lockedTask(taskId: number): Promise<Task> {
   if (!ref) throw new ActionError("This task does not exist.");
   if (ref.personId !== null) await lockPerson(ref.personId);
   const [task] = await q().select().from(tasks).where(eq(tasks.id, taskId)).for("update");
-  return task!;
+  // Delivery may have cleared a sign-in task while we waited for the lock.
+  if (!task) throw new ActionError("This task does not exist.");
+  return task;
 }
 
 async function openJobOfTask(task: Task): Promise<JobState | null> {
@@ -1284,31 +1283,29 @@ export async function cancelTask(taskId: number, options: { actor: User; note?: 
 // -- email -----------------------------------------------------------------------------
 
 /**
- * Gets a new account's first sign-in to the person: emails the initial
- * password, or asks a person to arrange what the adapter could not.
+ * Commit a recovery task with the account, even if its groups need another
+ * attempt. Only the callback holds the password. If the worker stops after
+ * commit, the task stays open and nobody assumes the email went out.
  */
-export async function handOverSignIn(job: JobState, result: EnsureResult | DisableResult): Promise<void> {
-  if (result.kind !== "ensure") return;
-  if (result.initialPassword) await deliverInitialPassword(job, result.initialPassword);
-  else if (result.credentialsProblem) await openCredentialsTask(job, result.credentialsProblem);
+async function prepareSignIn(job: JobState, result: EnsureResult): Promise<void> {
+  const password = result.initialPassword;
+  const instructions = password
+    ? "Delivery of the initial password is not yet confirmed. If interrupted, check whether the person " +
+      "can sign in. If needed, set a new temporary password and hand it over securely."
+    : result.credentialsProblem;
+  if (!instructions) return;
+  const task = await openTask(
+    job,
+    "credentials",
+    `Hand over ${job.connection.name} sign-in details to ${fullName(job.person)}`,
+    instructions,
+  );
+  if (!task) return;
+  if (password) onCommit(() => deliverInitialPassword(job, task.id, password));
+  else notifyAfterCommit([task]);
 }
 
-async function openCredentialsTask(job: JobState, instructions: string): Promise<void> {
-  const [task] = await q()
-    .insert(tasks)
-    .values({
-      kind: "credentials",
-      title: `Hand over ${job.connection.name} sign-in details to ${fullName(job.person)}`.slice(0, 300),
-      instructions,
-      personId: job.personId,
-      jobId: job.id,
-      connectionId: job.connectionId,
-    })
-    .returning();
-  notifyAfterCommit([task!]);
-}
-
-export async function deliverInitialPassword(job: JobState, password: string): Promise<void> {
+async function deliverInitialPassword(job: JobState, taskId: number, password: string): Promise<void> {
   const person = job.person;
   const organization = (await loadSettings()).organizationName;
   const sent =
@@ -1326,22 +1323,32 @@ export async function deliverInitialPassword(job: JobState, password: string): P
         "You will be asked to choose a new password when you first sign in.",
       ].join("\n"),
     ));
+  const open = and(eq(tasks.id, taskId), eq(tasks.status, "open"));
   if (sent) {
-    await record(
-      "credentials.sent",
-      `Emailed the initial ${job.connection.name} password of ${fullName(person)} ` +
-        `to the personal address ${maskEmail(person.personalEmail)}`,
-      { personId: person.id, target: target(job) },
-    );
+    await atomic(async () => {
+      // Successful handovers are recorded in the audit log. Remove only
+      // our temporary open task, preserving any decision a person made.
+      await q().delete(tasks).where(open);
+      await record(
+        "credentials.sent",
+        `Emailed the initial ${job.connection.name} password of ${fullName(person)} ` +
+          `to the personal address ${maskEmail(person.personalEmail)}`,
+        { personId: person.id, target: target(job) },
+      );
+    });
     return;
   }
-  await openCredentialsTask(
-    job,
-    `The app created the ${job.connection.name} account but could not email the ` +
-      "initial password (no email connection or no personal email address). The " +
-      `password was not stored. Set a new temporary password in ${job.connection.name} ` +
-      "and give it to the person in a safe way.",
-  );
+  const [task] = await q()
+    .update(tasks)
+    .set({
+      instructions:
+        `The app created the ${job.connection.name} account but could not email the ` +
+        "initial password. The password was not stored. Set a new temporary password in " +
+        `${job.connection.name} and give it to the person in a safe way.`,
+    })
+    .where(open)
+    .returning();
+  if (task) notifyAfterCommit([task]);
 }
 
 /** Tells people about new tasks once the change commits. */
