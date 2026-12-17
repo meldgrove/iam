@@ -11,7 +11,7 @@ import { useRecordTitle } from "@/app/record-name";
 import { Empty, TextLink } from "@/components/lists";
 import { StatusBadge, ToneBadge } from "@/components/status";
 import { DeleteButton } from "@/components/delete-button";
-import { refreshPolicy, teamQuery } from "./api";
+import { teamQuery } from "./api";
 
 /** A team: its groups and members; admins edit or delete it. */
 export function TeamPage({ id }: { id: number }) {
@@ -57,7 +57,6 @@ export function TeamPage({ id }: { id: number }) {
                 onDeleted={async () => {
                   await navigate({ to: "/teams" });
                   client.removeQueries({ queryKey: ["teams", id] });
-                  await refreshPolicy(client);
                 }}
               />
             </>

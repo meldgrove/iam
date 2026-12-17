@@ -26,7 +26,7 @@ import { Empty, TextLink } from "@/components/lists";
 import { StatusBadge, ToneBadge } from "@/components/status";
 import { DeleteButton } from "@/components/delete-button";
 import { ConnectionState } from "./connection-parts";
-import { CONNECTION_QUERY_KEYS, connectionQuery, refresh, useActions } from "./api";
+import { connectionQuery, useActions } from "./api";
 
 type Actions = ReturnType<typeof useActions>;
 
@@ -54,7 +54,7 @@ function ActionButton(props: {
 /** A connection: its state, actions, settings, groups, accounts and recent reads. */
 export function ConnectionPage({ id }: { id: number }) {
   const query = useQuery(connectionQuery(id));
-  const actions = useActions(CONNECTION_QUERY_KEYS);
+  const actions = useActions();
   useRecordTitle(`/admin/connections/${id}`, query.data?.name);
   if (query.isPending) return <LoadingState />;
   if (query.isError) return <ErrorState error={query.error} onRetry={() => void query.refetch()} />;
@@ -436,7 +436,6 @@ function DeleteConnection({ connection }: { connection: ConnectionDetail }) {
         onDeleted={async () => {
           await navigate({ to: "/admin/connections" });
           client.removeQueries({ queryKey: ["connections", connection.id] });
-          await refresh(client, CONNECTION_QUERY_KEYS);
         }}
       />
     </div>

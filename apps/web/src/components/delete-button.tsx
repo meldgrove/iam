@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from "react";
+import { useMutation } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { Button } from "@meldgrove/ui/button";
 import { ConfirmDialog } from "@meldgrove/ui/confirm-dialog";
@@ -21,17 +22,16 @@ export function DeleteButton(props: {
 }) {
   const [open, setOpen] = useState(false);
   const label = props.label ?? "Delete";
-  const confirm = async () => {
-    let result: ActionResult;
-    try {
-      result = await api.delete<ActionResult>(props.path);
-    } catch (error) {
+  const remove = useMutation({
+    mutationFn: () => api.delete<ActionResult>(props.path),
+    onSuccess: async (result) => {
+      toast.success(result.message);
+      await props.onDeleted(result);
+    },
+    onError: (error) => {
       toast.error(errorMessage(error));
-      throw error;
-    }
-    toast.success(result.message);
-    await props.onDeleted(result);
-  };
+    },
+  });
   return (
     <>
       <Button type="button" variant="destructive" onClick={() => setOpen(true)}>
@@ -44,7 +44,7 @@ export function DeleteButton(props: {
         description={props.description}
         confirmLabel={label}
         destructive
-        onConfirm={confirm}
+        onConfirm={() => remove.mutateAsync()}
       />
     </>
   );

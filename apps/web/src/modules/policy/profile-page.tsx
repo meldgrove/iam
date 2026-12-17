@@ -12,7 +12,7 @@ import { useRecordTitle } from "@/app/record-name";
 import { Empty, TextLink } from "@/components/lists";
 import { StatusBadge, ToneBadge } from "@/components/status";
 import { DeleteButton } from "@/components/delete-button";
-import { profileQuery, refreshPolicy } from "./api";
+import { profileQuery } from "./api";
 
 /** An access profile: what it grants and who has it; admins edit or delete it. */
 export function ProfilePage({ id }: { id: number }) {
@@ -50,7 +50,6 @@ export function ProfilePage({ id }: { id: number }) {
                 onDeleted={async () => {
                   await navigate({ to: "/profiles" });
                   client.removeQueries({ queryKey: ["profiles", id] });
-                  await refreshPolicy(client);
                 }}
               />
             </>

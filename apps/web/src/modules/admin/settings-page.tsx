@@ -1,6 +1,6 @@
 import { SwitcherSettings } from "@/components/switching";
 import { useState, type FormEvent } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { Button } from "@meldgrove/ui/button";
 import { Card, CardContent } from "@meldgrove/ui/card";
@@ -20,7 +20,7 @@ import { PERSON_TYPE_LABELS, type PersonType } from "@iam/shared/labels";
 import { api, ApiError, errorMessage } from "@/lib/api";
 import { otherErrors, serverFieldErrors, validate, type FieldErrors } from "@/lib/form";
 import { CheckboxField, FormErrors, TextareaField, TextField } from "@/components/form-fields";
-import { refresh, settingsQuery } from "./api";
+import { settingsQuery } from "./api";
 
 /** Admin › Settings: lifecycle rules, notifications and identity requests, then the updates of the app. */
 export function SettingsPage() {
@@ -71,7 +71,6 @@ function SettingsForm({
   settings: Settings | LifecycleSettings;
   superadmin: boolean;
 }) {
-  const client = useQueryClient();
   const [organizationName, setOrganizationName] = useState(settings.organizationName);
   const [automaticOnboarding, setAutomaticOnboarding] = useState(settings.automaticOnboarding);
   const [onboardingLeadDays, setOnboardingLeadDays] = useState(String(settings.onboardingLeadDays));
@@ -90,9 +89,6 @@ function SettingsForm({
       api.put<(Settings | LifecycleSettings) & { message: string }>("/settings", input),
     onSuccess: async (result) => {
       toast.success(result.message);
-      client.setQueryData(settingsQuery.queryKey, result);
-      // The organization name is the app's name in the frame.
-      await refresh(client, [["settings"], ["audit"], ["me"]]);
     },
     onError: (error) => {
       setErrors(serverFieldErrors(error));

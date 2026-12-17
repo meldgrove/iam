@@ -36,6 +36,9 @@ labels). One image runs `migrate`, `web`, `worker` and the optional `login` proc
   values.
 - To refuse something, throw an `AppError` (`core/errors.ts`) where the rule is,
   also in the engine: pages and commands show its message untranslated.
+- The web app sends every change with `useMutation`: when one succeeds, the
+  query client (`apps/web/src/lib/query.ts`) marks everything loaded as out of
+  date, so pages keep no list of what to refresh.
 - The web app shows its pages in the app frame of `@meldgrove/ui`; the update
   button and the "Updates" card come from the package too. Secrets use its
   `SecretField`/`SecretInput`. Admin routes for updates: `/api/v1/admin/updates`,

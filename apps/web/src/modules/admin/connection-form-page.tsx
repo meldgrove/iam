@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { useNavigate } from "@tanstack/react-router";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@meldgrove/ui/card";
 import { Page, PageHeader } from "@meldgrove/ui/page";
@@ -29,7 +29,7 @@ import {
   TextareaField,
   TextField,
 } from "@/components/form-fields";
-import { CONNECTION_QUERY_KEYS, adapterQuery, connectionFormQuery, refresh } from "./api";
+import { adapterQuery, connectionFormQuery } from "./api";
 
 /** The hint of a saved secret, as in the Django version. */
 export const KEEP_SECRET_HELP = "Saved. Leave empty to keep it.";
@@ -87,7 +87,6 @@ function settingValue(field: AdapterField, value: unknown): SettingValue {
 
 function ConnectionFormView({ id, initial }: { id?: number; initial: ConnectionForm }) {
   const navigate = useNavigate();
-  const client = useQueryClient();
   const adapter = initial.adapter;
   const settingFields = adapter.fields.filter((field) => field.kind !== "secret");
   const secretFields = adapter.fields.filter((field) => field.kind === "secret");
@@ -114,7 +113,6 @@ function ConnectionFormView({ id, initial }: { id?: number; initial: ConnectionF
     onSuccess: async (result) => {
       toast.success(result.message);
       await navigate({ to: `/admin/connections/${result.id ?? id}` });
-      await refresh(client, CONNECTION_QUERY_KEYS);
     },
     onError: (error) => {
       const fields = serverFieldErrors(error);
