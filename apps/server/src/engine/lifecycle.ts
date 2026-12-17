@@ -27,8 +27,8 @@ import { protectedSuperadmin } from "../auth/policy";
 import { addDays, formatDate, today } from "../core/time";
 import { removableGroups } from "./accounts";
 import { isOperator, record, userIdOf, type Operator } from "./audit";
-import { lockPerson, openPersonTask, refreshWorkflow, startJobs, stopWorkflow, type JobState } from "./jobs";
-import { fullName } from "./people";
+import { openPersonTask, refreshWorkflow, startJobs, stopWorkflow, type JobState } from "./jobs";
+import { fullName, lockPerson } from "./people";
 import { desiredAccess, entitledAccess, managedGroupIds, provisioningConnections, snapshot } from "./policy";
 import { loadSettings } from "./settings";
 import { aRole, groupAndRole, staffGroupIn } from "./staff-groups";
@@ -165,6 +165,9 @@ export async function startWorkflow(
         // The end date may have changed since the schedule selected this person.
         if (!person.endDate || person.endDate >= today()) {
           throw new LifecycleError("The person's end date has not passed.");
+        }
+        if (!(await loadSettings()).automaticOffboarding) {
+          throw new LifecycleError("Automatic offboarding is paused.");
         }
         reason = `end date was ${formatDate(person.endDate)}`;
       }

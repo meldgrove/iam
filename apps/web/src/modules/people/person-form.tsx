@@ -105,6 +105,8 @@ export function PersonForm({
 }) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+  // Keep the version the form opened with, even if the detail query refreshes.
+  const [editVersion] = useState(person?.editVersion);
   const [values, setValues] = useState(() => ({ ...initialValues(person), ...request?.initial }));
   const [checked, setChecked] = useState<FieldErrors>({});
   const save = useMutation({
@@ -112,7 +114,7 @@ export function PersonForm({
       request
         ? api.post<ActionResult>(`/identity-requests/${request.id}/approve`, input)
         : person
-          ? api.put<ActionResult>(`/people/${person.id}`, input)
+          ? api.put<ActionResult>(`/people/${person.id}`, { ...input, editVersion })
           : api.post<ActionResult>("/people", input),
     onSuccess: async (result) => {
       toast.success(result.message);
@@ -318,7 +320,7 @@ export function EditPersonPage({ id }: { id: number }) {
         title={`Edit ${person.data.name}`}
         description="Accounts follow the access profile and teams. Onboarding starts from the person page."
       />
-      <PersonForm person={person.data} options={options.data} />
+      <PersonForm key={person.data.id} person={person.data} options={options.data} />
     </Page>
   );
 }

@@ -1,4 +1,4 @@
-import { and, asc, eq, ne, notInArray, or, sql } from "drizzle-orm";
+import { and, asc, eq, isNull, lte, ne, notInArray, or, sql, type SQL } from "drizzle-orm";
 import type { DisableResult, EnsureResult, ExternalAccount } from "../adapters/base";
 import {
   accounts,
@@ -121,7 +121,7 @@ export async function recordJobResult(job: JobContext, result: EnsureResult | Di
     if (existing !== null) {
       await q()
         .update(accounts)
-        .set({ status: "missing", appliedGroups: [], observedAt: new Date() })
+        .set({ status: "missing", appliedGroups: [], observedAt: sql`clock_timestamp()` })
         .where(eq(accounts.id, existing.id));
     }
     return;
@@ -199,7 +199,6 @@ export async function recordManualChange(
   const values: Partial<Account> = {
     status: ensuring ? "active" : "disabled",
     appliedGroups: ensuring ? sorted(job.groups) : [],
-    observedAt: new Date(),
   };
   if (ensuring) values.observedGroups = sorted(job.groups);
   // Locked: a comparison may be replacing this row with the account it listed.
@@ -219,17 +218,26 @@ export async function recordManualChange(
         observed_groups, applied_groups, observed_at, created_by_app, updated_at)
       values (${job.connectionId}, ${job.personId}, '', '', '', '', ${values.status},
         ${values.observedGroups ? JSON.stringify(values.observedGroups) : null}::jsonb,
-        ${JSON.stringify(values.appliedGroups)}::jsonb, now(), false, now())
+        ${JSON.stringify(values.appliedGroups)}::jsonb, clock_timestamp(), false, now())
       on conflict (connection_id, person_id) where person_id is not null do nothing
       returning id
     `);
     if (inserted.rows.length > 0) return;
     [existing] = await current();
   }
-  await q().update(accounts).set(values).where(eq(accounts.id, existing!.id));
+  await q()
+    .update(accounts)
+    .set({ ...values, observedAt: sql`clock_timestamp()` })
+    .where(eq(accounts.id, existing!.id));
 }
 
 export type ListingSummary = { accounts: number; new_links: number; missing: number };
+
+/** Use the writers' database clock. Text keeps microseconds across the adapter call. */
+export async function listingStart(): Promise<string> {
+  const { rows } = await q().execute<{ at: string }>(sql`select clock_timestamp()::text as at`);
+  return rows[0]!.at;
+}
 
 /**
  * Records an account comparison: updates the accounts the app lists, links
@@ -239,8 +247,10 @@ export type ListingSummary = { accounts: number; new_links: number; missing: num
 export async function recordListing(
   connection: Pick<Connection, "id">,
   listed: ExternalAccount[],
+  startedAt?: string,
 ): Promise<ListingSummary> {
-  const now = new Date();
+  const start = sql<Date>`${startedAt ?? (await listingStart())}::timestamptz`;
+  const newer = sql<boolean>`${accounts.observedAt} > ${start}`;
   const seen = new Set<string>();
   let newLinks = 0;
   let missing = 0;
@@ -249,34 +259,35 @@ export async function recordListing(
     // the groups it applied) meanwhile. Every row, placeholders too, in
     // primary-key order, as a job locks the rows it changes.
     const locked = await q()
-      .select()
+      .select({ account: accounts, newer })
       .from(accounts)
       .where(eq(accounts.connectionId, connection.id))
       .orderBy(asc(accounts.id))
       .for("update", { of: accounts });
-    const byId = new Map(
-      locked.filter((account) => account.externalId).map((account) => [account.externalId, account]),
-    );
+    const byId = new Map(locked.map((row) => [row.account.externalId, row]));
     for (const external of listed) {
       // A listing paged by offset can list an account twice.
       if (!external.externalId || seen.has(external.externalId)) continue;
       seen.add(external.externalId);
-      const account: Partial<Account> = byId.get(external.externalId)
-        ? { ...byId.get(external.externalId)! }
+      const existing = byId.get(external.externalId);
+      if (existing?.newer) continue;
+      let observedAt = start;
+      const account: Partial<Account> = existing
+        ? { ...existing.account }
         : {
             connectionId: connection.id,
             externalId: external.externalId,
             appliedGroups: [],
             createdByApp: false,
           };
-      observe(account, external, now);
+      observe(account, external);
       if (account.personId === null || account.personId === undefined) {
         const person = await accountSeams.matchPerson(connection.id, external);
         if (person !== null) {
           // Read again: a completed manual task may have added the person's
           // placeholder since the rows were locked.
-          const [placeholder] = await q()
-            .select()
+          const [row] = await q()
+            .select({ placeholder: accounts, newer, at: sql<string>`${accounts.observedAt}::text` })
             .from(accounts)
             .where(
               and(
@@ -287,7 +298,13 @@ export async function recordListing(
             )
             .limit(1)
             .for("update", { of: accounts });
-          if (placeholder) {
+          if (row) {
+            const { placeholder } = row;
+            if (row.newer) {
+              account.status = placeholder.status;
+              account.observedGroups = placeholder.observedGroups;
+              observedAt = sql<Date>`${row.at}::timestamptz`;
+            }
             account.appliedGroups = sorted([...(account.appliedGroups ?? []), ...placeholder.appliedGroups]);
             account.createdByApp = Boolean(account.createdByApp || placeholder.createdByApp);
             await q().delete(accounts).where(eq(accounts.id, placeholder.id));
@@ -296,37 +313,43 @@ export async function recordListing(
           newLinks += 1;
         }
       }
-      await saveAccount(account);
+      await saveAccount(account, observedAt);
     }
+    // A second absence must also supersede older listings still in flight.
+    const alreadyMissing = new Set(
+      locked.filter(({ account }) => account.status === "missing").map(({ account }) => account.id),
+    );
     const gone = await q()
       .update(accounts)
-      .set({ status: "missing", observedAt: now })
+      .set({ status: "missing", observedAt: start })
       .where(
         and(
           eq(accounts.connectionId, connection.id),
           ne(accounts.externalId, ""),
           seen.size > 0 ? notInArray(accounts.externalId, [...seen]) : undefined,
-          ne(accounts.status, "missing"),
+          or(isNull(accounts.observedAt), lte(accounts.observedAt, start)),
         ),
       )
       .returning({ id: accounts.id });
-    missing = gone.length;
+    missing = gone.filter(({ id }) => !alreadyMissing.has(id)).length;
   });
   return { accounts: seen.size, new_links: newLinks, missing };
 }
 
 /** Copies what the app reported into the row; values it does not report keep their old value. */
-function observe(account: Partial<Account>, external: ExternalAccount, now: Date = new Date()): void {
+function observe(account: Partial<Account>, external: ExternalAccount): void {
   account.externalId = external.externalId || account.externalId || "";
   account.username = (external.username || account.username || "").slice(0, 255);
   account.email = (external.email || account.email || "").slice(0, 255);
   account.displayName = (external.displayName || account.displayName || "").slice(0, 255);
   account.status = external.active ? "active" : "disabled";
   if (external.groups !== null) account.observedGroups = sorted(external.groups);
-  account.observedAt = now;
 }
 
-async function saveAccount(account: Partial<Account>): Promise<void> {
+async function saveAccount(
+  account: Partial<Account>,
+  observedAt: SQL<Date> = sql`clock_timestamp()`,
+): Promise<void> {
   const values = {
     externalId: account.externalId ?? "",
     username: account.username ?? "",
@@ -335,7 +358,7 @@ async function saveAccount(account: Partial<Account>): Promise<void> {
     status: account.status ?? "unknown",
     observedGroups: account.observedGroups ?? null,
     appliedGroups: account.appliedGroups ?? [],
-    observedAt: account.observedAt ?? null,
+    observedAt,
     createdByApp: account.createdByApp ?? false,
     connectionId: account.connectionId!,
     personId: account.personId ?? null,

@@ -17,7 +17,7 @@ import {
 import { atomic, q } from "../db/tx";
 import { record, type Actor, type AuditActor } from "./audit";
 import { buildAdapter } from "./connections";
-import { fullName } from "./people";
+import { fullName, lockPerson } from "./people";
 
 /**
  * Teams and their members.
@@ -258,6 +258,8 @@ export async function takeMembersFromGroups(actor: Actor): Promise<TakeMembersSu
       for (const { team, group } of rows) {
         if (!groups.has(group.externalId)) continue;
         await atomic(async () => {
+          // An edit checks and replaces memberships under the same lock.
+          await lockPerson(person.id);
           if (!(await addToTeam(person.id, team.id))) return;
           const count = added.get(team.id) ?? { team: team.name, people: 0 };
           count.people += 1;
