@@ -1,9 +1,19 @@
 import { asc, count, desc, eq, type SQL } from "drizzle-orm";
 import type { PgTable } from "drizzle-orm/pg-core";
-import type { EventRow, JobRow, Paged, TaskRow, WorkflowRow } from "@iam/shared/api/iam";
-import { auditEvents, connections, jobs, people, tasks, users, workflows } from "../db/schema";
+import type { EventRow, JobRow, Paged, PersonRow, TaskRow, WorkflowRow } from "@iam/shared/api/iam";
+import {
+  accessProfiles,
+  auditEvents,
+  connections,
+  jobs,
+  people,
+  tasks,
+  users,
+  workflows,
+} from "../db/schema";
 import { q } from "../db/tx";
 import { fullName } from "../engine/people";
+import { teamNames, teamsOf } from "../engine/teams";
 
 /** How lists turn rows into what the web app shows. */
 
@@ -133,5 +143,30 @@ export async function workflowRows(
     finishedAt: iso(workflow.finishedAt),
     person: { id: person.id, name: fullName(person) },
     createdBy: creator ? creator.displayName || creator.email : null,
+  }));
+}
+
+/** People by name, with their teams and access profile. */
+export async function personRows(where: SQL | undefined, limit?: number, offset = 0): Promise<PersonRow[]> {
+  let query = q()
+    .select({ person: people, profile: accessProfiles.name })
+    .from(people)
+    .leftJoin(accessProfiles, eq(accessProfiles.id, people.accessProfileId))
+    .where(where)
+    .orderBy(asc(people.lastName), asc(people.firstName), asc(people.id))
+    .$dynamic();
+  if (limit !== undefined) query = query.limit(limit).offset(offset) as typeof query;
+  const rows = await query;
+  const memberships = await teamsOf(rows.map((row) => row.person.id));
+  return rows.map(({ person, profile }) => ({
+    id: person.id,
+    name: fullName(person),
+    workEmail: person.workEmail,
+    personType: person.personType,
+    status: person.status,
+    team: teamNames(memberships.get(person.id)),
+    accessProfile: profile,
+    startDate: person.startDate,
+    endDate: person.endDate,
   }));
 }

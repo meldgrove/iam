@@ -1,14 +1,14 @@
-import { asc, eq, ne } from "drizzle-orm";
+import { ne } from "drizzle-orm";
 import { personInputSchema, WORKFLOW_KINDS } from "@iam/shared/api/iam";
 import { WORKFLOW_KIND_LABELS } from "@iam/shared/labels";
-import { accessProfiles, people, type WorkflowKind } from "../db/schema";
-import { q } from "../db/tx";
+import { people, type WorkflowKind } from "../db/schema";
 import { operator } from "../engine/audit";
 import { startWorkflow } from "../engine/lifecycle";
-import { fullName } from "../engine/people";
-import { teamIdsOf, teamNames, teamsOf } from "../engine/teams";
+import { fullName, personOr404 } from "../engine/people";
+import { addPerson, updatePerson } from "../engine/person-form";
+import { teamIdsOf } from "../engine/teams";
 import { AppError, parseWith } from "../core/errors";
-import { addPerson, cleanPerson, personOr404, updatePerson } from "../modules/people";
+import { personRows } from "../modules/rows";
 import { idOption, json, parseArgs, readJsonBody, run, UsageError, type Io } from "./command";
 
 /**
@@ -29,28 +29,6 @@ async function found<T>(id: number, work: () => Promise<T>): Promise<T> {
       throw new AppError(404, "not_found", `No person has the ID ${id}.`);
     throw error;
   }
-}
-
-/** Everyone not archived, with team and access profile by name. */
-async function rows() {
-  const selected = await q()
-    .select({ person: people, profile: accessProfiles.name })
-    .from(people)
-    .leftJoin(accessProfiles, eq(accessProfiles.id, people.accessProfileId))
-    .where(ne(people.status, "archived"))
-    .orderBy(asc(people.lastName), asc(people.firstName), asc(people.id));
-  const memberships = await teamsOf(selected.map((row) => row.person.id));
-  return selected.map(({ person, profile }) => ({
-    id: person.id,
-    name: fullName(person),
-    workEmail: person.workEmail,
-    personType: person.personType,
-    status: person.status,
-    team: teamNames(memberships.get(person.id)),
-    accessProfile: profile,
-    startDate: person.startDate,
-    endDate: person.endDate,
-  }));
 }
 
 /** The edit form of a person: the body for `apply --id`. */
@@ -77,7 +55,7 @@ async function personForm(id: number) {
 
 async function list(args: string[], io: Io) {
   const parsed = parseArgs(args, { positionals: 0, flags: ["--json"] });
-  const all = await rows();
+  const all = await personRows(ne(people.status, "archived"));
   if (parsed.flags.has("--json")) {
     io.out(json(all));
     return;
@@ -104,13 +82,12 @@ async function apply(args: string[], io: Io) {
   const actor = operator(`cli people apply${id === undefined ? "" : ` --id ${id}`}`);
   const input = parseWith(personInputSchema, await readJsonBody(io));
   if (id === undefined) {
-    const person = await addPerson(await cleanPerson(input, null), actor);
+    const person = await addPerson(input, actor);
     io.err(`Added ${fullName(person)}. ID: ${person.id}\n`);
     io.out(json(await personForm(person.id)));
     return;
   }
-  await found(id, () => personOr404(id));
-  const { message } = await updatePerson(id, input, actor);
+  const { message } = await found(id, () => updatePerson(id, input, actor));
   io.err(`${message}\n`);
   io.out(json(await personForm(id)));
 }
