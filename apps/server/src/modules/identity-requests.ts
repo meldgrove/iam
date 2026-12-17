@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import type { z } from "zod";
-import { and, desc, eq, isNull, ne, sql, type SQL } from "drizzle-orm";
+import { and, desc, eq, isNull, type SQL } from "drizzle-orm";
 import {
   apiKeyInputSchema,
   linkRequestSchema,
@@ -27,7 +27,8 @@ import type { AppEnv } from "../http/env";
 import { idParam, jsonBody, requireRole } from "../http/middleware";
 import { conflict, notFound, validationError } from "../core/errors";
 import { isOperator, record, type Actor } from "../engine/audit";
-import { fullName } from "../engine/people";
+import { fullName, managerByEmail } from "../engine/people";
+import { addPerson } from "../engine/person-form";
 import {
   approveRequest,
   newApiKey,
@@ -36,7 +37,6 @@ import {
   rejectRequest,
   requestName,
 } from "../engine/identity-requests";
-import { addPerson, cleanPerson } from "./people";
 import { countOf, iso, pageNumber, paginate } from "./rows";
 
 /** Identity requests (everyone reads, approvers decide) and the API keys other apps send them with (admins). */
@@ -105,21 +105,7 @@ router.get("/identity-requests/:id", async (c) => {
       : await one(
           q().select({ id: teams.id, name: teams.name }).from(teams).where(eq(teams.id, request.teamId)),
         );
-  const manager = request.managerEmail
-    ? await one(
-        q()
-          .select()
-          .from(people)
-          // As the person form: an archived person is no manager.
-          .where(
-            and(
-              sql`lower(${people.workEmail}) = ${request.managerEmail.toLowerCase()}`,
-              ne(people.status, "archived"),
-            ),
-          )
-          .limit(1),
-      )
-    : null;
+  const manager = request.managerEmail ? await managerByEmail(request.managerEmail) : null;
   const key =
     request.apiKeyId === null
       ? null
@@ -163,7 +149,7 @@ router.post("/identity-requests/:id/approve", async (c) => {
     id,
     user,
     async () => {
-      const person = await addPerson(await cleanPerson(input, null), user);
+      const person = await addPerson(input, user);
       personId = person.id;
       return person;
     },

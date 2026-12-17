@@ -1,4 +1,4 @@
-import { and, eq } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { OPEN_WORKFLOW_STATUSES } from "@iam/shared/labels";
 import { getDb, getPool } from "../db/client";
@@ -106,6 +106,43 @@ describe("people", () => {
         ),
       );
     expect(events).toHaveLength(1);
+  });
+
+  it("counts the access profile as changed when the person gets another one, not by what the form sent", async () => {
+    const { person, profile } = await standardSetup();
+    const approver = await makeUser("approver");
+    await getDb()
+      .update(people)
+      .set({ accessProfileId: null, status: "active" })
+      .where(eq(people.id, person.id));
+    const save = async () => {
+      // An empty choice stands for the default profile.
+      const body = edited(await personById(person.id), { accessProfileId: null });
+      const response = await request("PUT", `/api/v1/people/${person.id}`, { user: approver, body });
+      const [event] = await getDb()
+        .select()
+        .from(auditEvents)
+        .where(eq(auditEvents.action, "person.updated"))
+        .orderBy(desc(auditEvents.id))
+        .limit(1);
+      return [response.body.message, event!.details];
+    };
+    expect(await save()).toEqual([
+      "Access changed. Start an access update to apply it in the connected apps. Saved Ada Lovelace.",
+      { fields: ["access_profile"] },
+    ]);
+    expect((await personById(person.id)).accessProfileId).toBe(profile.id);
+    expect(await save()).toEqual(["Saved Ada Lovelace.", { fields: [] }]);
+  });
+
+  it("finds a taken work email whatever its case", async () => {
+    const approver = await makeUser("approver");
+    await makePerson({ workEmail: "Grace@Example.invalid" });
+    const response = await request("POST", "/api/v1/people", {
+      user: approver,
+      body: { ...NEW_PERSON, firstName: "Grace", lastName: "Hopper", workEmail: "grace@example.invalid" },
+    });
+    expect([response.status, Object.keys(response.body.error.fields)]).toEqual([422, ["workEmail"]]);
   });
 
   it("refuses an end date before the start date", async () => {

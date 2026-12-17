@@ -4,7 +4,6 @@ import { AdapterError, AdapterKind, type Adapter, type HRRecord } from "../adapt
 import { SecretUnreadable } from "../core/crypto";
 import { today } from "../core/time";
 import {
-  accessProfiles,
   accounts,
   connections,
   people,
@@ -23,7 +22,17 @@ import { logger } from "../logger";
 import { listingStart, recordListing } from "./accounts";
 import { record, userIdOf, type AuditActor as Actor } from "./audit";
 import { adapterClassOf, buildAdapter, kindOf, syncIntervalMinutes } from "./connections";
-import { fullName, hasAccess } from "./people";
+import {
+  changePerson,
+  defaultProfileFor,
+  fieldName,
+  fullName,
+  hasAccess,
+  hasWorkEmail,
+  managerByEmail,
+  workEmailTaken,
+  type PersonValues,
+} from "./people";
 import { grantingProfiles } from "./policy";
 import { teamsFromGroups } from "./teams";
 
@@ -476,21 +485,6 @@ const IMPORTED_FIELDS = [
   "lastDayAtWork",
   "department",
 ] as const;
-const FIELD_NAMES: Record<string, string> = {
-  firstName: "first_name",
-  lastName: "last_name",
-  personalEmail: "personal_email",
-  jobTitle: "job_title",
-  personType: "person_type",
-  startDate: "start_date",
-  endDate: "end_date",
-  contractEndDate: "contract_end_date",
-  terminationDate: "termination_date",
-  lastDayAtWork: "last_day_at_work",
-  department: "department",
-};
-
-const iexact = (column: typeof people.workEmail, value: string) => sql`lower(${column}) = lower(${value})`;
 
 /** Imports one HR record; importPeople runs each in its own transaction (exported for tests). */
 export async function importRecord(
@@ -513,7 +507,7 @@ export async function importRecord(
     [person] = await q()
       .select()
       .from(people)
-      .where(and(iexact(people.workEmail, email), eq(people.sourceId, "")))
+      .where(and(hasWorkEmail(email), eq(people.sourceId, "")))
       .orderBy(asc(people.lastName), asc(people.firstName), asc(people.id))
       .limit(1)
       .for("no key update");
@@ -534,14 +528,7 @@ export async function importRecord(
     // Suggests a team; an approver puts the person in it (src/engine/teams.ts).
     department: (item.team || "").trim().slice(0, 200),
   };
-  const [manager] = item.managerEmail
-    ? await q()
-        .select()
-        .from(people)
-        .where(and(iexact(people.workEmail, item.managerEmail), ne(people.status, "archived")))
-        .orderBy(asc(people.lastName), asc(people.firstName), asc(people.id))
-        .limit(1)
-    : [];
+  const manager = item.managerEmail ? await managerByEmail(item.managerEmail) : null;
   if (person === undefined) {
     if (!item.active || (item.endDate && item.endDate < today())) return;
     if (email && (await workEmailTaken(email))) {
@@ -568,63 +555,40 @@ export async function importRecord(
     });
     return;
   }
-  const changed: Record<string, [string, string]> = {};
-  const update: Partial<Person> = {};
+  const update: Partial<PersonValues> = {};
   for (const name of IMPORTED_FIELDS) {
-    const before = person[name] ?? null;
-    const after = values[name] ?? null;
-    if (before !== after && !(name === "personalEmail" && !after)) {
-      changed[FIELD_NAMES[name]!] = [String(before ?? ""), String(after ?? "")];
-      Object.assign(update, { [name]: after });
-    }
+    if (name !== "personalEmail" || values[name]) Object.assign(update, { [name]: values[name] });
   }
-  if (manager !== undefined && manager.id !== person.id && person.managerId !== manager.id) {
-    changed.manager = [await personName(person.managerId), fullName(manager)];
-    update.managerId = manager.id;
-  }
+  if (manager && manager.id !== person.id) update.managerId = manager.id;
   if (!person.sourceId) {
     update.sourceConnectionId = connection.id;
     update.sourceId = item.externalId;
-    changed.source = ["", connection.name];
   }
   // Somebody else may have the address, e.g. the same person added by hand: the
   // other fields count all the same, above all the end date.
   if (email && !person.workEmail && !(await workEmailTaken(email))) {
     update.workEmail = email;
-    changed.work_email = ["", email];
   } else if (email && person.workEmail?.toLowerCase() !== email) {
     summary.work_email_differs.push({ id: person.id, name: fullName(person), email });
   }
   if (!item.active && !item.endDate) {
     summary.inactive_without_end_date.push({ id: person.id, name: fullName(person) });
   }
-  if ("start_date" in changed) update.onboardingPaused = false;
-  if (Object.keys(changed).length > 0) {
-    await q().update(people).set(update).where(eq(people.id, person.id));
-    const saved = { ...person, ...update };
-    summary.updated.push({ id: person.id, name: fullName(saved), fields: Object.keys(changed).sort() });
-    await record("person.updated", `Updated ${fullName(saved)} from ${connection.name}`, {
-      actor,
-      personId: person.id,
-      target: { type: "person", id: person.id },
-      details: { changes: changed },
-    });
+  const { saved, changed } = await changePerson(person, update);
+  if (changed.length === 0) return;
+  const changes: Record<string, [string, string]> = {};
+  for (const field of changed) {
+    if (field === "managerId") changes.manager = [await personName(person.managerId), fullName(manager!)];
+    else if (field === "sourceId" || field === "sourceConnectionId") changes.source = ["", connection.name];
+    else changes[fieldName(field)] = [String(person[field] ?? ""), String(saved[field] ?? "")];
   }
-}
-
-async function workEmailTaken(email: string): Promise<boolean> {
-  const taken = await q()
-    .select({ id: people.id })
-    .from(people)
-    .where(iexact(people.workEmail, email))
-    .limit(1);
-  return taken.length > 0;
-}
-
-/** The access profile that is the default for a person type, if any. */
-export async function defaultProfileFor(personType: string): Promise<number | null> {
-  const profiles = await q().select().from(accessProfiles).orderBy(asc(accessProfiles.name));
-  return profiles.find((profile) => (profile.defaultFor ?? []).includes(personType))?.id ?? null;
+  summary.updated.push({ id: person.id, name: fullName(saved), fields: Object.keys(changes).sort() });
+  await record("person.updated", `Updated ${fullName(saved)} from ${connection.name}`, {
+    actor,
+    personId: person.id,
+    target: { type: "person", id: person.id },
+    details: { changes },
+  });
 }
 
 async function personName(id: number | null): Promise<string> {
