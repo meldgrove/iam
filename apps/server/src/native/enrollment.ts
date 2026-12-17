@@ -4,7 +4,7 @@ import type { Enrollment } from "@iam/shared/api/native";
 import { nativeCredentials, nativeIdentities, people, sessions, users, type User } from "../db/schema";
 import { atomic, q } from "../db/tx";
 import { isOperator, record, type Actor, type AuditActor } from "../engine/audit";
-import { conflict, forbidden, notFound } from "../http/errors";
+import { conflict, forbidden, notFound } from "../core/errors";
 import { digest, nativeAccount } from "./directory";
 
 type Identity = typeof nativeIdentities.$inferSelect;

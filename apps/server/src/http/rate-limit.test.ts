@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { AppError } from "./errors";
+import { AppError } from "../core/errors";
 import { rateLimit } from "./rate-limit";
 
 /** The rate limit on its own: a small app with a tiny limit, like the real routes use it. */

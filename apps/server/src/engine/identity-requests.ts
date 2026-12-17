@@ -15,7 +15,7 @@ import {
 } from "../db/schema";
 import { atomic, onCommit, q } from "../db/tx";
 import { runInBackground } from "../core/background";
-import { AppError, conflict, notFound, validationError } from "../http/errors";
+import { AppError, conflict, notFound, validationError } from "../core/errors";
 import { record } from "./audit";
 import { sendEmail } from "./email";
 import { fullName } from "./people";

@@ -4,7 +4,7 @@ import { activate } from "../auth/staff";
 import { nativeIdentities, people, staffRevisions, users, type User } from "../db/schema";
 import { atomic, q } from "../db/tx";
 import { record } from "../engine/audit";
-import { conflict, forbidden } from "../http/errors";
+import { conflict, forbidden } from "../core/errors";
 import { isPrivileged } from "./enrollment";
 
 /** An additive review of one exact subject. Replacing a prior mapping

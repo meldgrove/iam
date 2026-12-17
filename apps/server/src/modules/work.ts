@@ -21,32 +21,14 @@ import {
 import { q } from "../db/tx";
 import type { AppEnv } from "../http/env";
 import { idParam, jsonBody, requireRole } from "../http/middleware";
-import { AppError, notFound } from "../http/errors";
-import {
-  ActionError,
-  approveJob,
-  cancelTask,
-  completeTask,
-  loadJob,
-  rejectJob,
-  retryJob,
-} from "../engine/jobs";
-import { higherRoleAppUser, cancelWorkflow, LifecycleError, tooLateFor } from "../engine/lifecycle";
+import { AppError, notFound } from "../core/errors";
+import { approveJob, cancelTask, completeTask, loadJob, rejectJob, retryJob } from "../engine/jobs";
+import { higherRoleAppUser, cancelWorkflow, tooLateFor } from "../engine/lifecycle";
 import { countOf, eventRows, iso, jobRows, pageNumber, paginate, taskRows, workflowRows } from "./rows";
 
 /** Workflows, jobs, tasks and the audit log. */
 const router = new Hono<AppEnv>();
 const PER_PAGE = 50;
-
-async function actionOr409<T>(run: () => Promise<T>): Promise<T> {
-  try {
-    return await run();
-  } catch (error) {
-    if (error instanceof ActionError || error instanceof LifecycleError)
-      throw new AppError(409, "action", error.message);
-    throw error;
-  }
-}
 
 // -- workflows ----------------------------------------------------------------------
 
@@ -93,7 +75,7 @@ router.post("/workflows/:id/cancel", async (c) => {
   const id = idParam(c);
   const [workflow] = await q().select({ id: workflows.id }).from(workflows).where(eq(workflows.id, id));
   if (!workflow) throw notFound();
-  const running = await actionOr409(() => cancelWorkflow(id, { actor: user }));
+  const running = await cancelWorkflow(id, { actor: user });
   const tooLate = running.length > 0 ? ` ${tooLateFor(running)}` : "";
   return c.json({ id, message: `Cancelled the workflow.${tooLate}` });
 });
@@ -153,7 +135,7 @@ for (const [path, role, run, message] of [
     if (!job) throw notFound();
     if ((await higherRoleAppUser({ id: job.personId }, user))?.role === "superadmin")
       throw new AppError(403, "forbidden", "Only superadmins can manage a superadmin's jobs.");
-    await actionOr409(() => run(id, { actor: user }));
+    await run(id, { actor: user });
     return c.json({ id, message });
   });
 }
@@ -207,7 +189,7 @@ for (const [path, run, message] of [
     if (task.personId && (await higherRoleAppUser({ id: task.personId }, user))?.role === "superadmin")
       throw new AppError(403, "forbidden", "Only superadmins can manage a superadmin's tasks.");
     const { note } = await jsonBody(c, taskCloseSchema);
-    await actionOr409(() => run(id, { actor: user, note: (note ?? "").trim() }));
+    await run(id, { actor: user, note: (note ?? "").trim() });
     return c.json({ id, message });
   });
 }

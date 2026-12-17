@@ -7,7 +7,7 @@ import { activate } from "../auth/staff";
 import { ROLES, staffRevisions, users, type StaffBinding, type StaffPolicy } from "../db/schema";
 import { atomic, q } from "../db/tx";
 import { operator, record } from "../engine/audit";
-import { AppError } from "../http/errors";
+import { AppError } from "../core/errors";
 import { json, readJsonBody, run, UsageError, type Io } from "./command";
 
 const commands = z.union([

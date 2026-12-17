@@ -12,7 +12,7 @@ import { users, staffRevisions, sessions, ROLES } from "../db/schema";
 import { atomic, q } from "../db/tx";
 import { record } from "../engine/audit";
 import type { AppEnv } from "../http/env";
-import { AppError, notFound } from "../http/errors";
+import { AppError, notFound } from "../core/errors";
 import { idParam, jsonBody, requireRole } from "../http/middleware";
 
 export const bundledStatus = new Hono<AppEnv>();

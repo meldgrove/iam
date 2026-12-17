@@ -1,5 +1,5 @@
 import type { Context, Env, MiddlewareHandler } from "hono";
-import { AppError } from "./errors";
+import { AppError } from "../core/errors";
 import { logger } from "../logger";
 
 /**

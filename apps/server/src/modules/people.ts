@@ -32,16 +32,9 @@ import {
 import { atomic, q } from "../db/tx";
 import type { AppEnv } from "../http/env";
 import { idParam, jsonBody, requireRole } from "../http/middleware";
-import { AppError, conflict, notFound, validationError } from "../http/errors";
+import { AppError, conflict, notFound, validationError } from "../core/errors";
 import { isOperator, record, type Operator } from "../engine/audit";
-import {
-  archivePerson,
-  canArchive,
-  canStart,
-  higherRoleAppUser,
-  LifecycleError,
-  startWorkflow,
-} from "../engine/lifecycle";
+import { archivePerson, canArchive, canStart, higherRoleAppUser, startWorkflow } from "../engine/lifecycle";
 import { fullName, lockPerson, loginName } from "../engine/people";
 import { entitledAccess } from "../engine/policy";
 import { refusedAssignment } from "../engine/staff-groups";
@@ -522,28 +515,18 @@ router.post("/people/:id/start/:kind", async (c) => {
   const kind = c.req.param("kind") as WorkflowKind;
   if (!WORKFLOW_KINDS.includes(kind)) throw notFound();
   const { reason } = await jsonBody(c, startWorkflowSchema);
-  try {
-    const workflow = await startWorkflow(id, kind, { actor: user, reason: (reason ?? "").trim() });
-    return c.json({
-      id: workflow.id,
-      message: `Started ${WORKFLOW_KIND_LABELS[workflow.kind].toLowerCase()}.`,
-    });
-  } catch (error) {
-    if (error instanceof LifecycleError) throw new AppError(409, "lifecycle", error.message);
-    throw error;
-  }
+  const workflow = await startWorkflow(id, kind, { actor: user, reason: (reason ?? "").trim() });
+  return c.json({
+    id: workflow.id,
+    message: `Started ${WORKFLOW_KIND_LABELS[workflow.kind].toLowerCase()}.`,
+  });
 });
 
 router.post("/people/:id/archive", async (c) => {
   const user = requireRole(c, "approver");
   const id = idParam(c);
   const person = await personOr404(id);
-  try {
-    await archivePerson(id, { actor: user });
-  } catch (error) {
-    if (error instanceof LifecycleError) throw new AppError(409, "lifecycle", error.message);
-    throw error;
-  }
+  await archivePerson(id, { actor: user });
   return c.json({ id, message: `Archived ${fullName(person)}.` });
 });
 

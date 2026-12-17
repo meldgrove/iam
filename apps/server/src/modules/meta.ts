@@ -7,7 +7,7 @@ import { identityRequests, jobs, tasks, users } from "../db/schema";
 import { q } from "../db/tx";
 import type { AppEnv } from "../http/env";
 import { hasRole, jsonBody, requireRole } from "../http/middleware";
-import { notFound } from "../http/errors";
+import { notFound } from "../core/errors";
 import { accountUrl, providerLogoutUrl } from "../auth/oidc";
 import { activePolicy, devLoginEnabled } from "../auth/policy";
 import { endSession, startSession } from "../auth/session";

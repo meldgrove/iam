@@ -5,7 +5,7 @@ import { identityRequestCreateSchema, type IdentityRequestOptions } from "@iam/s
 import { PERSON_TYPE_LABELS } from "@iam/shared/labels";
 import { identityRequests, teams, type ApiKey } from "../db/schema";
 import { q } from "../db/tx";
-import { AppError, notFound } from "../http/errors";
+import { AppError, notFound } from "../core/errors";
 import { idParam, jsonBody } from "../http/middleware";
 import { rateLimit } from "../http/rate-limit";
 import { apiKeyFrom, cancelRequest, receiveRequest, requestView } from "../engine/identity-requests";

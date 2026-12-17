@@ -48,6 +48,42 @@ describe("work", () => {
     expect(approved!.status).toBe("queued");
   });
 
+  it("answers 409 with the reason when an action no longer fits", async () => {
+    const { person } = await standardSetup();
+    const admin = await makeUser("admin");
+    const workflow = await startWorkflow(person.id, "onboarding", { actor: admin });
+    const [job] = await getDb().select().from(jobs).where(eq(jobs.workflowId, workflow.id));
+    const [task] = await getDb()
+      .insert(tasks)
+      .values({ kind: "change", title: "Do something", personId: person.id, status: "done" })
+      .returning();
+    const refusal = async (path: string) => {
+      const { status, body } = await request("POST", `/api/v1${path}`, { user: admin, body: {} });
+      return [status, body.error.code, body.error.message];
+    };
+    expect(await refusal(`/jobs/${job!.id}/approve`)).toEqual([
+      409,
+      "action",
+      "This job is not waiting for approval.",
+    ]);
+    expect(await refusal(`/tasks/${task!.id}/complete`)).toEqual([
+      409,
+      "action",
+      "This task is already closed.",
+    ]);
+    expect(await refusal(`/people/${person.id}/archive`)).toEqual([
+      409,
+      "lifecycle",
+      "Only planned or offboarded people can be archived.",
+    ]);
+    await cancelWorkflow(workflow.id, { actor: admin });
+    expect(await refusal(`/workflows/${workflow.id}/cancel`)).toEqual([
+      409,
+      "lifecycle",
+      "This workflow is already finished.",
+    ]);
+  });
+
   it("never claims that a cancel stopped a job that was already running", async () => {
     const { person } = await standardSetup();
     const approver = await makeUser("approver");

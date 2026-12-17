@@ -5,7 +5,7 @@ import { accessProfiles, teams } from "../db/schema";
 import { q } from "../db/tx";
 import { operator } from "../engine/audit";
 import { takeMembersFromGroups } from "../engine/teams";
-import { AppError, parseWith } from "../http/errors";
+import { AppError, parseWith } from "../core/errors";
 import {
   deleteProfile,
   deleteTeam,

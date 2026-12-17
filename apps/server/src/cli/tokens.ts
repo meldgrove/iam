@@ -1,6 +1,6 @@
 import { apiKeyInputSchema } from "@iam/shared/api/iam";
 import { operator } from "../engine/audit";
-import { AppError, parseWith } from "../http/errors";
+import { AppError, parseWith } from "../core/errors";
 import { createApiKey, keyRows, revokeApiKey } from "../modules/identity-requests";
 import { json, parseArgs, run, UsageError, type Io } from "./command";
 

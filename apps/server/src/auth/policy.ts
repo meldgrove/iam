@@ -3,7 +3,7 @@ import { and, eq, inArray, sql } from "drizzle-orm";
 import { config } from "../config";
 import { users, staffRevisions, type StaffPolicy, type User } from "../db/schema";
 import { q } from "../db/tx";
-import { AppError } from "../http/errors";
+import { AppError } from "../core/errors";
 
 // An identity used by another app has no IAM data access by default.
 // Reuse this predicate for login, live sessions and switcher decisions.

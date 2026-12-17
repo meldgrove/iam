@@ -24,6 +24,7 @@ import {
 import { atomic, q } from "../db/tx";
 import { revokeForOffboarding } from "../native/enrollment";
 import { protectedSuperadmin } from "../auth/policy";
+import { AppError } from "../core/errors";
 import { addDays, formatDate, today } from "../core/time";
 import { removableGroups } from "./accounts";
 import { isOperator, record, userIdOf, type Operator } from "./audit";
@@ -46,10 +47,10 @@ import { aRole, groupAndRole, staffGroupIn } from "./staff-groups";
  * or a workflow after that.
  */
 
-/** A workflow cannot start; the message explains why. */
-export class LifecycleError extends Error {
+/** A workflow cannot start, or be cancelled; the message explains why. */
+export class LifecycleError extends AppError {
   constructor(message: string) {
-    super(message);
+    super(409, "lifecycle", message);
     this.name = "LifecycleError";
   }
 }

@@ -7,7 +7,7 @@ import { q } from "../db/tx";
 import { operator } from "../engine/audit";
 import { adapterClassOf, testConnection } from "../engine/connections";
 import { readConnection, regularRead } from "../engine/sync";
-import { AppError, parseWith } from "../http/errors";
+import { AppError, parseWith } from "../core/errors";
 import {
   adapterInfo,
   connectionForm,

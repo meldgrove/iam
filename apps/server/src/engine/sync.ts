@@ -18,7 +18,7 @@ import {
 import { isConcurrentChange } from "../db/errors";
 import { exclusive, SYNC_LOCK_ID } from "../db/lock";
 import { atomic, q } from "../db/tx";
-import { AppError } from "../http/errors";
+import { AppError } from "../core/errors";
 import { logger } from "../logger";
 import { listingStart, recordListing } from "./accounts";
 import { record, userIdOf, type AuditActor as Actor } from "./audit";

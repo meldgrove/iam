@@ -6,7 +6,7 @@ import { encrypt } from "../core/crypto";
 import { accessProfiles, nativeClients, teams, type User } from "../db/schema";
 import { atomic, q } from "../db/tx";
 import { record } from "../engine/audit";
-import { conflict, notFound, validationError } from "../http/errors";
+import { conflict, notFound, validationError } from "../core/errors";
 
 async function checkRegistration(input: ClientInput) {
   for (const key of ["redirectUri", "logoutUri", "backchannelUri"] as const) {
