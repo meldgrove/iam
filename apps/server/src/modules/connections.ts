@@ -507,11 +507,14 @@ router.post("/connections/:id/toggle", async (c) => {
   const user = requireRole(c, "superadmin");
   const connection = await connectionOr404(idParam(c));
   const enabled = !connection.enabled;
-  await q().update(connections).set({ enabled }).where(eq(connections.id, connection.id));
   const state = enabled ? "on" : "off";
-  await record("connection.toggled", `Turned ${connection.name} ${state}`, {
-    actor: user,
-    target: { type: "connection", id: connection.id },
+  // Together, so that no change goes without its audit event.
+  await atomic(async () => {
+    await q().update(connections).set({ enabled }).where(eq(connections.id, connection.id));
+    await record("connection.toggled", `Turned ${connection.name} ${state}`, {
+      actor: user,
+      target: { type: "connection", id: connection.id },
+    });
   });
   return c.json({ message: `Turned ${connection.name} ${state}.` });
 });
@@ -544,17 +547,20 @@ router.post("/connections/:id/groups", async (c) => {
   const name = parsed.data.name.slice(0, 255);
   // Lowercasing can lengthen a name; the ID must fit in 255 characters.
   const externalId = `manual:${name.toLowerCase().slice(0, 248)}`;
-  const [created] = await q()
-    .insert(providerGroups)
-    .values({ connectionId: connection.id, externalId, name, manual: true })
-    .onConflictDoNothing()
-    .returning();
-  if (created) {
-    await record("group.added", `Added ${name} to ${connection.name}`, {
-      actor: user,
-      target: { type: "providergroup", id: created.id },
-    });
-  }
+  const created = await atomic(async () => {
+    const [group] = await q()
+      .insert(providerGroups)
+      .values({ connectionId: connection.id, externalId, name, manual: true })
+      .onConflictDoNothing()
+      .returning();
+    if (group) {
+      await record("group.added", `Added ${name} to ${connection.name}`, {
+        actor: user,
+        target: { type: "providergroup", id: group.id },
+      });
+    }
+    return group;
+  });
   return c.json({ message: created ? `Added ${name}.` : `${name} is already there.` });
 });
 
@@ -587,8 +593,10 @@ router.delete("/connections/:id/groups/:groupId", async (c) => {
     throw new AppError(409, "in_use", "This group is still in an access group.");
   if (inGrant || inTeam)
     throw new AppError(409, "in_use", `${group.name} is still used by an access profile or team.`);
-  await q().delete(providerGroups).where(eq(providerGroups.id, group.id));
-  await record("group.removed", `Removed ${group.name}`, { actor: user });
+  await atomic(async () => {
+    await q().delete(providerGroups).where(eq(providerGroups.id, group.id));
+    await record("group.removed", `Removed ${group.name}`, { actor: user });
+  });
   return c.json({ message: `Removed ${group.name}.` });
 });
 
