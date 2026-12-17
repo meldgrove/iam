@@ -8,6 +8,7 @@ const settings = {
   allowExternalIdp: false,
   allowDomainDiscovery: false,
   hidePasswordReset: true,
+  // IAM sets the username to the email address. Keep lookup by the separate email field disabled.
   disableLoginWithEmail: true,
   disableLoginWithPhone: true,
   forceMfa: true,

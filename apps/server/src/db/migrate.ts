@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import path from "node:path";
 import pg from "pg";
 import { drizzle } from "drizzle-orm/node-postgres";
@@ -32,7 +33,10 @@ export async function runMigrations() {
       const { rows } = await client.query(
         "SELECT to_regclass('public.bundled_clients') IS NOT NULL AS installed",
       );
-      if (rows[0].installed) await client.query("SELECT public.bundled_refresh_runtime()");
+      if (rows[0].installed) {
+        await client.query(await readFile(path.resolve(SERVER_ROOT, "../../bundled/passkeys.sql"), "utf8"));
+        await client.query("SELECT public.bundled_refresh_runtime()");
+      }
     }
   } finally {
     // Ending the session also releases the lock.

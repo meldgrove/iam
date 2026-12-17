@@ -1,34 +1,85 @@
 import { createHash, randomBytes } from "node:crypto";
-import { challenge } from "./provider.mjs";
+import { challenge, passkeyIds, verifiedPasskey } from "./provider.mjs";
 
 export const digest = (value) => createHash("sha256").update(value).digest("hex");
 export const random = () => randomBytes(32).toString("base64url");
 
-export async function provision(api, organizationId, email, name) {
+async function readLogin(api, organizationId, subject, email) {
+  if (!/^\d{1,32}$/.test(subject)) throw new Error("Missing subject");
+  const { user } = await api("GET", "/v2/users/" + subject);
+  if (
+    user.userId !== subject ||
+    user.details.resourceOwner !== organizationId ||
+    user.human?.email?.email !== email ||
+    !user.username ||
+    user.preferredLoginName !== user.username
+  )
+    throw new Error("Identity mismatch");
+  return user.username;
+}
+
+export async function provision(api, organizationId, email, name, { pending = false } = {}) {
+  // Keep the address free until IAM has durably saved the member's subject.
+  // A lost create response must never force a lookup or a link by email.
+  const login = pending ? "member-" + randomBytes(12).toString("hex") : email;
   const { id } = await api("POST", "/v2/users/new", {
     organizationId,
-    username: "member-" + randomBytes(12).toString("hex"),
+    username: login,
     human: {
       profile: { givenName: name || "Meldgrove", familyName: "Member" },
       email: { email, returnCode: {} },
     },
   });
-  if (!/^\d{1,32}$/.test(id)) throw new Error("Missing subject");
-  const { user } = await api("GET", "/v2/users/" + id);
-  if (user.userId !== id || user.details.resourceOwner !== organizationId || !user.preferredLoginName)
-    throw new Error("Identity mismatch");
-  return { subject: id, login: user.preferredLoginName };
+  if ((await readLogin(api, organizationId, id, email)) !== login) throw new Error("Unexpected login");
+  return { subject: id, login };
 }
 
-export async function issue(db, subject, grant) {
+// Also handles a retry after the provider accepted a rename but IAM lost
+// the reply. Only change the generated name on the exact saved identity.
+export async function useEmailLogin(api, organizationId, { subject, login, email }) {
+  const current = await readLogin(api, organizationId, subject, email);
+  if (current !== email) {
+    if (current !== login || !/^member-[a-f0-9]{24}$/.test(login)) throw new Error("Unexpected login");
+    await api("PATCH", "/v2/users/" + subject, { username: email, human: {} });
+    if ((await readLogin(api, organizationId, subject, email)) !== email)
+      throw new Error("Login change not confirmed");
+  }
+  return { subject, login: email };
+}
+
+export async function issue(db, subject, grant, ownerSession = null) {
   const code = random();
   await db.query(
-    `INSERT INTO bundled_codes (subject,passkey,options,code) VALUES ($1,$2,$3,$4)
+    `INSERT INTO bundled_codes (subject,passkey,options,code,owner_session) VALUES ($1,$2,$3,$4,$5)
     ON CONFLICT(subject) DO UPDATE SET passkey=excluded.passkey,options=excluded.options,
-    code=excluded.code,ticket=NULL,expires=excluded.expires`,
-    [subject, grant.passkeyId, grant.options, digest(code)],
+    code=excluded.code,ticket=NULL,expires=excluded.expires,owner_session=excluded.owner_session`,
+    [subject, grant.passkeyId, grant.options, digest(code), ownerSession],
   );
   return code;
+}
+
+// The account owner authorizes a spare with an existing key. This operation
+// cannot provision an identity, delete a key or approve a recovery.
+export async function additional(db, api, issuer, client, session, subject) {
+  if (typeof subject !== "string" || !/^\d{1,32}$/.test(subject)) return { denied: "iam" };
+  await db.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", [subject]);
+  const ownerSession = digest(session);
+  const {
+    rows: [owner],
+  } = await db.query("SELECT * FROM bundled_key_owner($1,$2)", [ownerSession, subject]);
+  if (!owner || owner.issuer !== issuer || owner.client !== client) return { denied: "iam" };
+  const { iss, sub, sid } = JSON.parse(Buffer.from(owner.claims, "base64url").toString());
+  if (iss !== issuer || sub !== subject || typeof sid !== "string" || !/^\d{1,32}$/.test(sid))
+    return { denied: "iam" };
+  if (!owner.recent || !(await verifiedPasskey(api, sid, sub, 300_000))) return { denied: "passkey" };
+  const keys = await passkeyIds(api, subject);
+  if (!keys.length) return { denied: "missing" };
+  if (keys.length >= 10) return { denied: "limit" };
+  const grant = await challenge(api, issuer, subject);
+  // Exclusions come from registration state, which may be ahead of search.
+  if (keys.includes(grant.passkeyId) || grant.options.excludeCredentials?.length !== keys.length)
+    return { denied: "changed" };
+  return { code: await issue(db, subject, grant, ownerSession) };
 }
 
 export async function initial(db, api, issuer, subject) {

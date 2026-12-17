@@ -49,7 +49,7 @@ document.querySelector("form").onsubmit = async (event) => {
       field.disabled = true;
       timer = setTimeout(() => {
         clearTicket();
-        status.textContent = "Enrollment expired. Ask the administrator for a new code.";
+        status.textContent = "Enrollment expired. Get a new code from IAM or your administrator.";
       }, pending.remaining);
     }
     const challenge = pending;
@@ -57,9 +57,12 @@ document.querySelector("form").onsubmit = async (event) => {
     try {
       const publicKey = PublicKeyCredential.parseCreationOptionsFromJSON(challenge.options);
       credential = await navigator.credentials.create({ publicKey });
-    } catch {
+    } catch (error) {
       if (pending === challenge) {
-        status.textContent = "Passkey setup was interrupted. Try again on this page before the code expires.";
+        status.textContent =
+          error.name === "InvalidStateError"
+            ? "A passkey is already saved here. Try a different security key or passkey manager."
+            : "Passkey setup was interrupted. Try again on this page before the code expires.";
         button.textContent = "Try again";
       }
       return;
@@ -68,10 +71,10 @@ document.querySelector("form").onsubmit = async (event) => {
     clearTicket();
     await post("/enroll/finish", { ticket: challenge.ticket, credential: credential.toJSON() });
     field.form.hidden = true;
-    status.textContent = "Passkey created. Return to the app to sign in.";
+    status.textContent = `Passkey created. Return to the app and enter ${challenge.options.user.name} as your username.`;
   } catch {
     clearTicket();
-    status.textContent = "Could not confirm setup. Check with the administrator before trying a new code.";
+    status.textContent = "Could not confirm setup. Try signing in before requesting a new code.";
   } finally {
     button.disabled = false;
   }

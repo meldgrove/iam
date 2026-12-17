@@ -6,6 +6,7 @@ import { useThemePreference } from "@meldgrove/ui/theme";
 import { useMe } from "@/hooks/use-me";
 import { useT } from "@/i18n";
 import { REPOSITORY_URL } from "@/lib/repository";
+import { Passkeys } from "./passkeys";
 import { messages } from "./messages";
 
 function AccountCard({ url, native }: { url: string; native: boolean }) {
@@ -33,6 +34,7 @@ export function PreferencesPage() {
   return (
     <Page className="max-w-3xl">
       <PageHeader title={t("title")} description={t("description")} />
+      {me.bundledIssuer && <Passkeys issuer={me.bundledIssuer} />}
       {me.accountUrl ? <AccountCard url={me.accountUrl} native={!!me.nativeSignIn} /> : null}
       <AppearanceCard value={theme} onChange={setTheme} />
       <KeyboardShortcutsCard />

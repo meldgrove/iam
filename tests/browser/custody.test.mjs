@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import pg from "pg";
 import { approvals, custodians, custody, permit } from "../../bundled/custody.mjs";
+import { additional, digest, random } from "../../bundled/registration.mjs";
 
 const holders = [generateKeyPairSync("ed25519"), generateKeyPairSync("ed25519")];
 const pem = ({ publicKey }) => publicKey.export({ type: "spki", format: "pem" });
@@ -81,14 +82,15 @@ test("arming, a single approved recovery and enforced expiry on PostgreSQL", { s
   try {
     // All DDL, role creation and test data are rolled back, including on failure.
     await db.query(`BEGIN;
-      CREATE TABLE iam_user(id bigint PRIMARY KEY, oidc_subject text UNIQUE, role text,
+      CREATE TABLE iam_person(id bigint PRIMARY KEY, status text);
+      CREATE TABLE iam_user(id bigint PRIMARY KEY, person_id bigint, oidc_subject text UNIQUE, role text,
         role_source text DEFAULT 'local', is_active boolean DEFAULT true, email text, display_name text);
       CREATE TABLE iam_staff_revision(id uuid DEFAULT gen_random_uuid(), active boolean DEFAULT true, policy jsonb, links jsonb);
-      CREATE TABLE iam_session(id text, user_id bigint, staff_revision uuid, id_token text,
+      CREATE TABLE iam_session(id text, personal boolean DEFAULT false, user_id bigint, staff_revision uuid, id_token text,
         created_at timestamptz DEFAULT now(), expires_at timestamptz DEFAULT now()+interval '1 day');
       CREATE TABLE iam_auditevent(actor_label text, action text, summary text, target_type text,
         target_id text, details jsonb, created_at timestamptz);`);
-    for (const name of ["access", "recovery", "directory", "reserve"]) {
+    for (const name of ["access", "recovery", "directory", "reserve", "passkeys"]) {
       const file = readFileSync(new URL("../../bundled/" + name + ".sql", import.meta.url), "utf8");
       await db.query(file.replace(/:'[a-z]+'/g, () => "'" + randomBytes(32).toString("hex") + "'"));
     }
@@ -103,6 +105,26 @@ test("arming, a single approved recovery and enforced expiry on PostgreSQL", { s
     ]);
     const flush = () => db.query("SET CONSTRAINTS ALL IMMEDIATE; SET CONSTRAINTS ALL DEFERRED");
     await flush();
+    // Even the credential service needs the owner's current cookie and
+    // a recent sign-in. A reserve ceases to qualify once it is armed.
+    const cookie = random();
+    const claims = Buffer.from(JSON.stringify({ iss: issuer, sub: subject, sid: "444" })).toString(
+      "base64url",
+    );
+    await db.query(
+      `UPDATE iam_session SET id=$1,id_token=$2,staff_revision=(SELECT id FROM iam_staff_revision),
+       created_at=now()-interval '6 minutes' WHERE user_id=1`,
+      [digest(cookie), "header." + claims + ".signature"],
+    );
+    const deniedAddition = async (token, sub, reason) => {
+      const unexpected = () => assert.fail("Unapproved passkey request reached provider");
+      assert.deepEqual(await additional(db, unexpected, issuer, client, token, sub), { denied: reason });
+    };
+    await db.query("SET LOCAL ROLE bundled_recovery");
+    await deniedAddition(random(), subject, "iam");
+    await deniedAddition(cookie, target, "iam");
+    await deniedAddition(cookie, subject, "passkey");
+    await db.query("RESET ROLE");
     let sessions = [{ id: "444", factors: { user: { id: subject } } }];
     const api = async (method, path) => {
       if (path === "/v2/users/101" && method === "GET")
@@ -137,6 +159,7 @@ test("arming, a single approved recovery and enforced expiry on PostgreSQL", { s
     await denied(() => act("arm"));
     await db.query("DELETE FROM bundled_assignments");
     await act("arm");
+    await deniedAddition(cookie, subject, "iam");
     assert.equal(sessions.length, 0);
     assert.equal(await first("SELECT FROM iam_session WHERE user_id=1"), undefined);
     assert.equal(await first("SELECT FROM bundled_revocations"), undefined);
@@ -184,6 +207,7 @@ test("arming, a single approved recovery and enforced expiry on PostgreSQL", { s
     );
     const approver = (sub) =>
       db.query("SELECT * FROM bundled_approve($1,$2,'cookie',$3)", [issuer, client, sub]);
+    assert.equal((await db.query("SELECT FROM bundled_key_owner('cookie','101')")).rowCount, 0);
     assert.equal((await approver(target)).rowCount, 0);
     await db.query("UPDATE iam_user SET is_active=false WHERE id=3");
     await flush();

@@ -1,4 +1,5 @@
 import access from "./access";
+import { bundledSelf } from "./bundled";
 import switcher from "./switcher/routes";
 import connections from "./connections";
 import dashboard from "./dashboard";
@@ -13,6 +14,7 @@ import work from "./work";
 
 /** Routers mounted under /api/v1. */
 export const API_MODULES = [
+  bundledSelf,
   switcher,
   meta,
   dashboard,

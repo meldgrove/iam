@@ -12,6 +12,7 @@ import type { ActionResult } from "@iam/shared/api/iam";
 import { api, errorMessage } from "@/lib/api";
 import { Section } from "@/components/detail";
 import { Empty } from "@/components/lists";
+import { Passkeys } from "@/modules/preferences/passkeys";
 import { useMe } from "@/hooks/use-me";
 
 function useChange() {
@@ -43,7 +44,6 @@ export function MyAccessPage() {
     retry: false,
     gcTime: 0,
   });
-  const change = useChange();
   const logout = async () => {
     const { redirect } = await api.post<{ redirect: string }>("/auth/logout");
     window.location.assign(redirect);
@@ -62,6 +62,16 @@ export function MyAccessPage() {
           Sign out
         </Button>
       </header>
+      {data.bundledIssuer && <Passkeys issuer={data.bundledIssuer} />}
+      {!data.passkeysOnly && <PersonalAccess data={data} />}
+    </main>
+  );
+}
+
+function PersonalAccess({ data }: { data: Exclude<MyAccess, { passkeysOnly: true }> }) {
+  const change = useChange();
+  return (
+    <>
       <Section
         title="Current permissions"
         description="What IAM grants. Account changes in connected apps can take time."
@@ -127,7 +137,7 @@ export function MyAccessPage() {
           )}
         </Section>
       ))}
-    </main>
+    </>
   );
 }
 

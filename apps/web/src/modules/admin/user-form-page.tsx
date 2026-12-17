@@ -104,7 +104,7 @@ function UserForm({ user, people }: { user: UserRow | null; people: Ref[] }) {
               hint={
                 bundledIssuer
                   ? !user && superadmin
-                    ? "Save to continue to passkey enrollment. IAM access needs separate approval."
+                    ? "This address will be the username. Save to set up a passkey. IAM access needs separate approval."
                     : "A superadmin approves IAM access separately from other apps."
                   : nativeSignIn
                     ? "Choose a person below. A superadmin must link the exact sign-in identity under Passkeys and apps."

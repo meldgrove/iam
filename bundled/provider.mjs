@@ -48,6 +48,20 @@ export async function challenge(api, issuer, sub) {
   return { passkeyId, path: path + "/" + passkeyId, options: publicKeyCredentialCreationOptions.publicKey };
 }
 
+// v4.22 lists only verified keys. Neither addition nor recovery should
+// make a decision from a partial list.
+export async function passkeyIds(api, subject) {
+  const { result = [], details } = await api("POST", "/v2/users/" + subject + "/passkeys/_search", {});
+  const ids = result.map(({ id }) => id);
+  if (
+    !ids.every((id) => typeof id === "string" && /^\d{1,32}$/.test(id)) ||
+    ids.length !== Number(details.totalResult ?? 0) ||
+    new Set(ids).size !== ids.length
+  )
+    throw new Error("Incomplete provider key list");
+  return ids;
+}
+
 // A missing session is a definitive denial, even during an app's outage grace.
 // Other provider errors propagate so that a caller cannot mistake them for approval.
 export async function verifiedPasskey(api, sid, subject, lifetime, after) {

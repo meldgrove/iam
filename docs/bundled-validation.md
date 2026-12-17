@@ -15,8 +15,13 @@ records. A failed or missing check keeps rollout on hold.
 2. On each supported browser, test a physical platform passkey and a
    roaming security key with user verification. Use independent devices
    and disable passkey sync for the lost-device test. Dismiss one prompt
-   and retry in the same page. Confirm that enrollment by itself grants
-   no session. Reject expired and reused codes. For a retained native
+   and retry in the same page. [Add two spares](bundled.md#add-a-spare-passkey)
+   and sign in with the IAM email address and each of the three keys in
+   separate sessions. On an upgrade, [switch a generated username to
+   email](bundled.md#switch-existing-generated-usernames-to-email) and verify
+   the original security key still signs in to the same account. Check
+   that signing out invalidates a pending addition. Confirm that enrollment
+   by itself grants no session. Reject expired and reused codes. For a retained native
    hostname, test the old key alone, then enroll a new one with the old
    credential still on the device. Only the new key may sign in. Verify
    cached clients refresh discovery and reject the retired signing keys.

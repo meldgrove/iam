@@ -207,9 +207,64 @@ device and enter the code. It works once for five minutes. After a
 dismissed passkey prompt, choose **Try again** on the same page before
 that deadline. Closing or reloading the page loses the ticket. Repeating
 `first` replaces an outstanding code and stops working after enrollment.
-Sign in separately at IAM with the printed sign-in name and passkey.
-Keep the numeric subject for app role assignments. No password,
-mailbox or provider console is needed.
+Return to IAM. In **Username**, enter the administrator's IAM email
+address, then use the passkey. The enrollment page shows the exact
+username. You do not need access to the mailbox. IAM and connected
+apps still use the issuer and numeric subject for access decisions.
+
+On a new browser, enter the email address first. When ZITADEL remembers
+your account, select it and use your passkey without typing the address
+again. Clearing cookies or explicitly verifying a passkey for a sensitive
+change can bring back the username prompt.
+
+## Switch existing generated usernames to email
+
+New bundled accounts use their IAM email address as the username.
+Existing accounts keep their `member-…` name until the operator changes it.
+This only changes the username. It does not enable email codes, password
+resets or account linking by email.
+
+After upgrading the bundle, notify users and pause traffic during a
+maintenance window. Leave PostgreSQL and ZITADEL running. From the
+release checkout, run the following command as the installation owner.
+
+```sh
+python3 -B bundled/install.py email-logins /srv/iam/state
+```
+
+The command changes generated names on active linked accounts. It skips
+the offline reserve and accounts with a pending withdrawal, recovery or
+unexpired enrollment code. Run it again after those operations finish.
+If the provider identity differs or a username is taken, the command
+stops. Investigate the conflict and rerun it. Completed changes are kept.
+
+The old username stops working and users must sign in again. Enter the
+IAM email address and use the same passkey, even if a device still shows
+the old label. Verify the same numeric subject and app access before
+reopening traffic.
+
+## Add a spare passkey
+
+You can register up to ten passkeys for the same account. Each one can
+sign in independently. Use a different device, passkey manager or security
+key for each spare.
+
+1. In IAM, open **My settings**. If you only use connected apps, choose
+   **My access** on the IAM sign-in page. You do not need IAM staff access.
+2. Choose **Add a passkey**. If asked, verify an existing passkey and
+   choose **Add a passkey** again.
+3. Stay signed in. Open the displayed enrollment address on the device
+   where you want to save the spare. Enter the private one-time code
+   within five minutes and choose **Create passkey**. Anyone with the
+   code could register a key for your account. Never share it.
+4. Test the new key in a separate browser session. Repeat for each spare.
+   A new code invalidates any unfinished setup. Signing out of the
+   session that issued the code also cancels it.
+
+If you lose a device, [recover the account](#withdraw-or-recover-access).
+Recovery replaces **all** previous passkeys. Add spares again after
+the replacement is confirmed. The [emergency reserve](bundled-custody.md)
+keeps its single offline key.
 
 ## Add staff and approve apps
 
@@ -218,7 +273,8 @@ mailbox or provider console is needed.
    The approving superadmin needs a fresh IAM session and a verified
    passkey assertion, each less than five minutes old.
 2. Choose **Issue first enrollment code**. Verify the person's identity
-   independently and give them their sign-in name and code privately.
+   independently and give them the code privately. Tell them to enter
+   their IAM email address in **Username** when signing in.
    Use the same enrollment page as above. Never put a code in a URL,
    issue, screenshot or log. A new code invalidates an unfinished
    enrollment. Enrollment alone grants no session. If the first account

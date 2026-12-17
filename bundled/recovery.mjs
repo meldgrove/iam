@@ -6,7 +6,7 @@ import { json } from "node:stream/consumers";
 import { setTimeout as sleep } from "node:timers/promises";
 import pg from "pg";
 import { issue } from "./registration.mjs";
-import { challenge, provider, verifiedPasskey } from "./provider.mjs";
+import { challenge, passkeyIds, provider, verifiedPasskey } from "./provider.mjs";
 
 const { ISSUER, IAM_ID, RECOVERY_DB } = process.env;
 
@@ -126,18 +126,7 @@ async function decide(db, { session, subject, confirm = false }, handoff) {
 export async function replaceKeys({ api, issuer, subject, previous, confirm, record }) {
   const path = "/v2/users/" + subject;
   const state = async () => (await api("GET", path)).user.state;
-  async function keys() {
-    // v4.22 lists only verified keys. Reject a partial list before deleting any.
-    const { result = [], details } = await api("POST", path + "/passkeys/_search", {});
-    const ids = result.map(({ id }) => id);
-    if (
-      !ids.every(numeric) ||
-      ids.length !== Number(details.totalResult ?? 0) ||
-      new Set(ids).size !== ids.length
-    )
-      throw new Error("Incomplete provider key list");
-    return ids;
-  }
+  const keys = () => passkeyIds(api, subject);
   const status = await state();
   const active = status === "USER_STATE_ACTIVE";
   if (confirm) {

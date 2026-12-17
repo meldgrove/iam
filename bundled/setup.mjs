@@ -5,7 +5,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import pg from "pg";
 import { drainSessions, provider } from "./provider.mjs";
 import { harden } from "./policy.mjs";
-import { digest, provision, initial } from "./registration.mjs";
+import { digest, provision, initial, useEmailLogin } from "./registration.mjs";
 import { inspect, replace } from "./transfer.mjs";
 import { add, createClient, credentialsFile, redirects, reserve } from "./clients.mjs";
 import { rotate } from "./rotate.mjs";
@@ -172,6 +172,47 @@ async function first(db) {
   process.stdout.write(JSON.stringify({ login, subject, code }));
 }
 
+// Operator opt-in. Commit each rename separately so an interrupted run can
+// reconcile the current subject and skip previously completed accounts.
+async function emailLogins(db) {
+  const api = provider(issuer, read("recovery.pat"));
+  const { MEMBERS, OIDC_CLIENT_ID } = process.env;
+  const { rows } = await db.query(
+    "SELECT subject FROM bundled_accounts WHERE login ~ '^member-[0-9a-f]{24}$' ORDER BY user_id",
+  );
+  let changed = 0;
+  for (const { subject } of rows) {
+    await db.query("BEGIN");
+    await db.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", [subject]);
+    const {
+      rows: [account],
+    } = await db.query(
+      `SELECT b.subject,b.login,u.id,u.email FROM bundled_accounts b
+       JOIN iam_user u ON u.id=b.user_id AND u.oidc_subject=b.subject
+       JOIN bundled_access a ON a.subject=b.subject
+       JOIN iam_staff_revision r ON r.active AND r.policy->>'bundled'=$4
+       WHERE b.subject=$1 AND a.issuer=$2 AND a.client=$3
+         AND NOT EXISTS (SELECT FROM bundled_open_recoveries WHERE subject=b.subject)
+         AND NOT EXISTS (SELECT FROM bundled_codes WHERE subject=b.subject AND expires>clock_timestamp())
+       FOR UPDATE OF b,u FOR SHARE OF r`,
+      [subject, issuer, OIDC_CLIENT_ID, APP_URL],
+    );
+    if (account) {
+      await useEmailLogin(api, MEMBERS, account);
+      await db.query("UPDATE bundled_accounts SET login=$1 WHERE subject=$2", [account.email, subject]);
+      await db.query("DELETE FROM iam_session WHERE user_id=$1", [account.id]);
+      await db.query(
+        `INSERT INTO iam_auditevent (actor_label,action,summary,target_type,target_id,details,created_at)
+         VALUES ('operator','bundled.email_login','Changed sign-in name to account email','user',$1,'{}',now())`,
+        [account.id],
+      );
+      changed++;
+    }
+    await db.query("COMMIT");
+  }
+  process.stdout.write(JSON.stringify({ changed, skipped: rows.length - changed }));
+}
+
 // Only the installer runs this with the public listeners stopped. Include
 // previously unlinked and withdrawn subjects, not only active staff.
 async function closeSessions(db) {
@@ -196,6 +237,7 @@ try {
     else if (action === "add" || action === "cancel-add")
       await add({ db, dir, issuer, iam: APP_URL, ready, read, cancel: action === "cancel-add" });
     else if (action === "close-sessions") await closeSessions(db);
+    else if (action === "email-logins") await emailLogins(db);
     else if (action === "first") await first(db);
     else throw new Error("Unknown operation");
   }

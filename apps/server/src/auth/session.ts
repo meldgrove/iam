@@ -33,10 +33,17 @@ const hash = (token: string) => createHash("sha256").update(token).digest("hex")
 
 // A personal cookie must not be usable as an approval credential, including
 // by an earlier release or the bundled recovery service.
-const personalHash = (token: string) =>
-  createHmac("sha256", config().AUTH_SECRET)
-    .update("my-access:" + token)
-    .digest("hex");
+// The credential service can verify this proof against the stored digest
+// without receiving AUTH_SECRET. Only the add-passkey action accepts it.
+export function personalProof(token: string) {
+  return (
+    "my-access:" +
+    createHmac("sha256", config().AUTH_SECRET)
+      .update("my-access:" + token)
+      .digest("hex")
+  );
+}
+const personalHash = (token: string) => hash(personalProof(token));
 function sessionId(token: string, includePersonal: boolean) {
   const staff = and(eq(sessions.id, hash(token)), eq(sessions.personal, false));
   return includePersonal

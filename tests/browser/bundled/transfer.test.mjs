@@ -76,7 +76,7 @@ for (const mode of ["local", "groups"]) {
         },
         JSON.stringify(links),
       ]);
-      for (const name of ["access", "recovery", "directory", "reserve"]) {
+      for (const name of ["access", "recovery", "directory", "reserve", "passkeys"]) {
         const file = readFileSync(new URL("../../../bundled/" + name + ".sql", import.meta.url), "utf8");
         await db.query(file.replace(/:'[a-z]+'/g, () => "'" + randomBytes(32).toString("hex") + "'"));
       }

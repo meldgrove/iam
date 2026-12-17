@@ -5,15 +5,15 @@ import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { getCookie } from "hono/cookie";
 import { z } from "zod";
-import { identifier, identityService, passkey } from "../auth/bundled";
-import { cookieName } from "../auth/session";
+import { bundledSession, identifier, identityService, passkey } from "../auth/bundled";
+import { cookieName, currentSession, personalProof } from "../auth/session";
 import { activePolicy, lockBundledEditor } from "../auth/policy";
 import { config } from "../config";
 import { users, staffRevisions, sessions, ROLES } from "../db/schema";
 import { atomic, q } from "../db/tx";
 import { record } from "../engine/audit";
 import type { AppEnv } from "../http/env";
-import { AppError, notFound } from "../core/errors";
+import { AppError, notFound, unauthorized } from "../core/errors";
 import { idParam, jsonBody, requireRole } from "../http/middleware";
 
 export const bundledStatus = new Hono<AppEnv>();
@@ -109,6 +109,37 @@ const refused = () =>
     "identity",
     "Check the account, withdrawal and passkey status. Verify your passkey again before retrying.",
   );
+
+export const bundledSelf = new Hono<AppEnv>();
+bundledSelf.post("/me/passkeys", async (c) => {
+  if (!config().IAM_BUNDLED) throw notFound();
+  const personal = !c.get("user");
+  const session = await currentSession(c, personal);
+  const cookie = getCookie(c, cookieName("iam_session"));
+  if (!session || !cookie) throw unauthorized();
+  await jsonBody(c, z.strictObject({}));
+  const actor = session.user;
+  const subject = actor.oidcSubject;
+  const reauth = () => new AppError(403, "native_reauth", "Verify your passkey again.");
+  if (!(await bundledSession(session.idToken, subject, true))) throw reauth();
+  const result = response.parse(
+    await identityService("/control/actions", {
+      action: "add",
+      session: personal ? personalProof(cookie) : cookie,
+      subject,
+    }).catch(() => {
+      throw new AppError(503, "identity_unavailable", "Passkey setup is unavailable. Try again later.");
+    }),
+  );
+  if (result.denied === "passkey") throw reauth();
+  if (result.denied === "limit") throw new AppError(409, "passkey_limit", "You already have 10 passkeys.");
+  if (result.denied || !result.code) throw refused();
+  await record("bundled.add_passkey", "Issued a code for an additional passkey", {
+    actor,
+    target: { type: "user", id: actor.id },
+  });
+  return c.json({ code: result.code });
+});
 
 bundledAdmin.get("/:id", async (c) => {
   requireRole(c, "superadmin");
@@ -237,7 +268,7 @@ bundledAdmin.post("/:id", async (c) => {
       throw refused();
     if (!subject) {
       const { subject: sub, login } = result;
-      if (!sub || !login) throw refused();
+      if (!sub || login !== target.email) throw refused();
       const consumed = await q().execute(sql`DELETE FROM bundled_provisions
         WHERE user_id=${id} AND subject=${sub} AND email=${target.email}`);
       if (consumed.rowCount !== 1) throw refused();

@@ -228,7 +228,7 @@ def finish(state, values, *, transfer=False):
     sql = "".join(f"\\set {role} {values[role.upper()]}\n" for role in ROLES)
     sql += "\n".join(
         (HERE / name).read_text()
-        for name in ("access.sql", "recovery.sql", "directory.sql", "reserve.sql")
+        for name in ("access.sql", "recovery.sql", "directory.sql", "reserve.sql", "passkeys.sql")
     )
     compose(
         state,
@@ -381,7 +381,7 @@ def guide(version):
 def main():
     os.umask(0o077)
     cli = argparse.ArgumentParser(description=__doc__)
-    cli.add_argument("action", choices=("install", "start", "first", "rotate", "add", "guide"))
+    cli.add_argument("action", choices=("install", "start", "first", "email-logins", "rotate", "add", "guide"))
     cli.add_argument("state", type=Path)
     cli.add_argument("config", nargs="?")
     cli.add_argument("origin", nargs="?")
@@ -462,6 +462,9 @@ def main():
         add_app(state, values, str(args.config), args.origin)
     elif args.action == "start":
         start(state)
+    elif args.action == "email-logins":
+        result = json.loads(operation(state, "email-logins"))
+        print("Changed sign-in names", result["changed"], "Skipped", result["skipped"])
     elif args.action == "first":
         if not sys.stdout.isatty():
             raise ValueError("Open a private interactive terminal for the first enrollment")

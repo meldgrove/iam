@@ -466,6 +466,14 @@ router.on(["GET", "POST"], "/my-access", async (c) => {
   if (config().IAM_NATIVE) throw notFound();
   const user = config().IAM_BUNDLED ? (await currentSession(c, true))?.user : c.get("user");
   if (!user) throw unauthorized();
+  // Independent accounts can manage their own keys without a person record.
+  const bundledIssuer = config().IAM_BUNDLED ? config().oidcIssuer : undefined;
+  if (bundledIssuer && !user.personId && c.req.method === "GET")
+    return c.json({
+      name: user.displayName || user.email,
+      bundledIssuer,
+      passkeysOnly: true,
+    } satisfies MyAccess);
   if (!user.personId) throw forbidden("My access requires a linked person.");
   const personId = user.personId;
   return atomic(async () => {
@@ -476,6 +484,7 @@ router.on(["GET", "POST"], "/my-access", async (c) => {
       const current = await overview(person, await signIns(personId));
       const body: MyAccess = {
         name: fullName(person),
+        bundledIssuer,
         access: current.labels,
         memberships: current.memberships,
         requests: await requestRows(personId),
