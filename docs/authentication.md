@@ -219,6 +219,11 @@ the user's previous sessions immediately. Local role changes, disabling the
 user and offboarding their linked person also revoke sessions. A provider
 login never reactivates a disabled user.
 
+For sign-out at the provider, the session keeps the ID token, encrypted with
+`ENCRYPTION_KEY`. With the [bundled login](bundled.md) it stays readable in the
+database, because the recovery of a passkey checks its claims there. Treat
+the database and its backups as personal data.
+
 IAM teams and access profiles control grants to connected apps. Assign them
 explicitly on a managed person, then apply access. Use the connected app's
 comparison to check for drift.

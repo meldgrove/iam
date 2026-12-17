@@ -2,7 +2,8 @@ import { createSecretKey } from "node:crypto";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
+import { Hono } from "hono";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { config, overrideConfigForTests, resetConfigForTests } from "../config";
 import { getDb } from "../db/client";
@@ -21,7 +22,7 @@ import {
   type FakeProvider,
 } from "../test/fake-provider";
 import { discovery, providerLogoutUrl, ProviderUnavailable, resetDiscoveryCache } from "./oidc";
-import { unsign } from "./session";
+import { startSession, unsign } from "./session";
 
 /**
  * Port of tests/test_auth.py, the provider side: discovery, the sign-in
@@ -423,6 +424,53 @@ describe("sign-in with OpenID Connect", () => {
     expect(redirect.href.startsWith(DISCOVERY.end_session_endpoint)).toBe(true);
     expect(redirect.searchParams.get("id_token_hint")!.split(".")).toHaveLength(3);
     expect((await request("GET", "/api/v1/me", { headers: sessionCookie(session!) })).status).toBe(401);
+  });
+
+  it("stores the ID token encrypted and still signs out with it", async () => {
+    await mappedUser("viewer", "ada@example.invalid");
+    const { session } = await signIn(provider);
+    const [row] = await getDb().select().from(sessions);
+    expect(row!.idToken).not.toBe("");
+    // No part of a JWT: its dots, or a header or claims that decode to JSON.
+    expect(row!.idToken).not.toMatch(/\.|eyJ/);
+    const response = await request("POST", "/api/v1/auth/logout", { headers: sessionCookie(session!) });
+    const hint = new URL(response.body.redirect).searchParams.get("id_token_hint")!;
+    const claims = JSON.parse(Buffer.from(hint.split(".")[1]!, "base64url").toString("utf8"));
+    expect(claims.sub).toBe("subject-1");
+  });
+
+  it("signs out of the provider in a session from before the ID token was encrypted", async () => {
+    await mappedUser("viewer", "ada@example.invalid");
+    const { session } = await signIn(provider);
+    await getDb().update(sessions).set({ idToken: "header.claims.signature" });
+    const headers = sessionCookie(session!);
+    expect((await request("GET", "/api/v1/me", { headers })).status).toBe(200);
+    const response = await request("POST", "/api/v1/auth/logout", { headers });
+    const hint = new URL(response.body.redirect).searchParams.get("id_token_hint");
+    expect(hint).toBe("header.claims.signature");
+  });
+
+  it("keeps the ID token readable for the recovery of the bundled sign-in", async () => {
+    const user = await mappedUser("superadmin", "ada@example.invalid");
+    await getDb().execute(
+      sql`CREATE TABLE bundled_accounts AS SELECT ${user.id}::bigint AS user_id, 'subject-1' AS subject, true AS iam_access`,
+    );
+    try {
+      overrideConfigForTests({ IAM_BUNDLED: true });
+      const app = new Hono().get("/", async (c) => {
+        const verification = { revision: crypto.randomUUID(), expiresAt: new Date(Date.now() + 60_000) };
+        await startSession(c, user, "header.claims.signature", verification);
+        return c.body(null, 204);
+      });
+      expect((await app.request("/")).status).toBe(204);
+      // As bundled/recovery.sql and bundled/directory.sql read it.
+      const { rows } = await getDb().execute(
+        sql`SELECT split_part(id_token, '.', 2) AS claims FROM iam_session`,
+      );
+      expect(rows).toEqual([{ claims: "claims" }]);
+    } finally {
+      await getDb().execute(sql`DROP TABLE bundled_accounts`);
+    }
   });
 
   it("keeps the provider's own query in the sign-out URL", async () => {
