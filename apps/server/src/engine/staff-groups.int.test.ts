@@ -57,13 +57,13 @@ const FORM = {
 describe("groups that give a role in this app", () => {
   useEngineFixtures();
   let restore: () => void;
-  const { adminGroups, approverGroups } = config();
+  const { adminGroups, approverGroups, superadminGroups } = config();
   beforeAll(() => {
     restore = signInWithTestHeader();
   });
   afterAll(() => {
     restore();
-    overrideConfigForTests({ adminGroups, approverGroups });
+    overrideConfigForTests({ adminGroups, approverGroups, superadminGroups });
   });
 
   let keycloak: Connection;
@@ -98,7 +98,11 @@ describe("groups that give a role in this app", () => {
   }
 
   beforeEach(async () => {
-    overrideConfigForTests({ adminGroups: ["/iam/admins"], approverGroups: ["/iam/approvers"] });
+    overrideConfigForTests({
+      adminGroups: ["/iam/admins"],
+      approverGroups: ["/iam/approvers"],
+      superadminGroups: ["/iam/superadmins"],
+    });
     await signInMode("groups");
     // An internal address: the realm is the one this app signs in with.
     keycloak = await makeConnection({
@@ -285,5 +289,106 @@ describe("groups that give a role in this app", () => {
     // Local roles: no group gives one.
     await signInMode("local");
     expect(await assign(team)).toBe(201);
+  });
+
+  describe("put into a team or profile by an admin", () => {
+    let superadmins: ProviderGroup;
+    let superadmin: User;
+    const SUPERADMINS = "the group /iam/superadmins, whose members are superadmins of this app.";
+    const teamBody = (groupIds: number[], name = "Everyone") => ({ name, description: "", groupIds });
+    const profileBody = (groupIds: number[], values = {}) => ({
+      name: "Contractors",
+      description: "",
+      defaultFor: [] as string[],
+      grants: [{ connectionId: keycloak.id, groupIds }],
+      ...values,
+    });
+    /** Saves, and confirms the review of the affected people when there is one. */
+    async function save(user: User, method: string, path: string, body: unknown) {
+      const first = await request(method, `/api/v1${path}`, { user, body });
+      const review = first.body.error?.review;
+      return review ? request(method, `/api/v1${path}?review=${review}`, { user, body }) : first;
+    }
+
+    beforeEach(async () => {
+      superadmins = await group(keycloak, "/iam/superadmins");
+      superadmin = await makeUser("superadmin");
+    });
+
+    it("are refused above the admin's role, so that the schedule cannot apply them", async () => {
+      const everyone = await makeTeam([], "Everyone");
+      const planned = await grace({ startDate: today() });
+      await getDb().insert(personTeams).values({ personId: planned.id, teamId: everyone.id });
+      const refused = { groupIds: `Only a superadmin can give a team ${SUPERADMINS}` };
+
+      const edited = await save(admin, "PUT", `/teams/${everyone.id}`, teamBody([superadmins.id]));
+      expect([edited.status, edited.body.error.fields]).toEqual([422, refused]);
+      const added = await save(admin, "POST", "/teams", teamBody([superadmins.id], "New"));
+      expect([added.status, added.body.error.fields]).toEqual([422, refused]);
+      const profile = await save(admin, "POST", "/profiles", profileBody([superadmins.id]));
+      expect([profile.status, profile.body.error.fields]).toEqual([
+        422,
+        { grants: `Only a superadmin can give an access profile ${SUPERADMINS}` },
+      ]);
+      const own = await save(
+        admin,
+        "PUT",
+        `/profiles/${staff.id}`,
+        profileBody([superadmins.id], { name: staff.name }),
+      );
+      expect(Object.keys(own.body.error.fields)).toEqual(["grants"]);
+
+      await startDueOnboarding();
+      expect((await getDb().select().from(jobs)).map((job) => job.groups)).toEqual([[]]);
+    });
+
+    it("are allowed up to the admin's role, and above it for a superadmin", async () => {
+      expect((await save(admin, "POST", "/teams", teamBody([admins.id]))).status).toBe(201);
+      expect((await save(superadmin, "POST", "/teams", teamBody([superadmins.id], "Owners"))).status).toBe(
+        201,
+      );
+      expect((await save(superadmin, "POST", "/profiles", profileBody([superadmins.id]))).status).toBe(201);
+    });
+
+    it("stay when an admin edits the rest, but do not become a default", async () => {
+      const owners = await makeTeam([superadmins], "Owners");
+      const renamed = await save(admin, "PUT", `/teams/${owners.id}`, teamBody([superadmins.id], "Owner"));
+      expect(renamed.status, renamed.text).toBe(200);
+
+      const lead = await makeProfile(keycloak, [superadmins], { name: "Lead" });
+      const edit = (user: User, defaultFor: string[]) =>
+        save(
+          user,
+          "PUT",
+          `/profiles/${lead.id}`,
+          profileBody([superadmins.id], { name: "Lead", defaultFor }),
+        );
+      expect((await edit(admin, [])).status).toBe(200);
+      // The people import gives new people their default profile, without an actor.
+      const made = await edit(admin, ["freelancer"]);
+      expect([made.status, made.body.error.fields]).toEqual([
+        422,
+        { defaultFor: `Only a superadmin can make this profile a default: it gives ${SUPERADMINS}` },
+      ]);
+      expect((await edit(superadmin, ["freelancer"])).status).toBe(200);
+      expect((await edit(admin, ["freelancer"])).status).toBe(200);
+    });
+
+    it("are not activated by an account an admin adds to the profile of a planned person", async () => {
+      const [none] = await getDb()
+        .insert(accessProfiles)
+        .values({ name: "None", defaultFor: [] })
+        .returning();
+      const owners = await makeTeam([superadmins], "Owners");
+      const planned = await grace({ accessProfileId: none!.id, startDate: today() });
+      await getDb().insert(personTeams).values({ personId: planned.id, teamId: owners.id });
+      const body = profileBody([], { name: "None" });
+      const refused = await save(admin, "PUT", `/profiles/${none!.id}`, body);
+      expect([refused.status, refused.body.error.message]).toEqual([
+        403,
+        `Only a superadmin can apply this change: it gives Grace Hopper ${SUPERADMINS}`,
+      ]);
+      expect((await save(superadmin, "PUT", `/profiles/${none!.id}`, body)).status).toBe(200);
+    });
   });
 });

@@ -237,8 +237,17 @@ For an approver, IAM refuses
   such an assignment, because the group would reach another account;
 - to start an onboarding or access update that gives the group.
 
-Admins can do this on purpose for admin and approver groups. The schedule
-applies what they assigned. IAM compares the group's path and its name with
+Admins can do this on purpose for admin and approver groups. For an admin,
+IAM refuses
+
+- to put a superadmin group into a team or profile;
+- to make a profile that has one the default for a person type;
+- to change a profile so that a person gets the superadmin group of a team
+  they are in.
+
+A superadmin group that a superadmin put into a team or profile stays there
+when an admin edits the rest. The schedule and the people import apply what
+was saved. IAM compares the group's path and its name with
 the configured groups, since a provider may send either. It recognizes the
 provider's connection by the Keycloak realm, or else by the host of its URL.
 Local roles and native sign-in are not affected.

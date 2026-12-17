@@ -29,10 +29,11 @@ import { atomic, q } from "../db/tx";
 import type { AppEnv } from "../http/env";
 import { idParam, jsonBody, requireRole } from "../http/middleware";
 import { AppError, notFound, validationError } from "../core/errors";
-import { record, type Operator } from "../engine/audit";
+import { isOperator, record, type Operator } from "../engine/audit";
 import { adapterClassOf, isProvisioning, supportsGroups } from "../engine/connections";
 import { fullName } from "../engine/people";
 import { groupLabel } from "../engine/policy";
+import { aRole, groupAndRole, staffGroupAmong } from "../engine/staff-groups";
 import { teamNames, teamsOf } from "../engine/teams";
 
 /**
@@ -43,7 +44,7 @@ import { teamNames, teamsOf } from "../engine/teams";
 const router = new Hono<AppEnv>();
 
 /** Who saves a team or profile: an admin, or the operator. */
-type Actor = Pick<User, "id" | "email"> | Operator;
+type Actor = Pick<User, "id" | "email" | "role"> | Operator;
 
 export const teamRoster = (id: number) =>
   sql`${people.id} IN (SELECT person_id FROM iam_person_teams WHERE team_id=${id})`;
@@ -220,6 +221,24 @@ export async function saveTeam(
       name: `The name comes from the group ${source.label} at ${source.connection}. Rename the group there.`,
     });
   }
+  if (!isOperator(actor)) {
+    // The schedule applies a team's groups without an actor, so a group that
+    // gives a role above the admin's own must be refused here. Groups the team
+    // has already stay: someone with that role put them there.
+    const held =
+      id === null
+        ? []
+        : await q()
+            .select({ id: teamGroups.providerGroupId })
+            .from(teamGroups)
+            .where(eq(teamGroups.teamId, id));
+    const added = input.groupIds.filter((groupId) => !held.some((group) => group.id === groupId));
+    const refused = await staffGroupAmong(added, actor);
+    if (refused)
+      throw validationError({
+        groupIds: `Only ${aRole(refused.role)} can give a team ${groupAndRole(refused)}.`,
+      });
+  }
   // The group a team is made from stays one of its groups.
   const groupIds = source ? [...new Set([...input.groupIds, source.id])] : input.groupIds;
   return atomic(async () => {
@@ -393,6 +412,38 @@ router.get("/profiles/:id", async (c) => {
   return c.json(await profileDetail(idParam(c)));
 });
 
+/**
+ * Refuses to put a group into a profile that gives a role above the actor's,
+ * and to make a profile with such a group a default: the schedule and the
+ * people import apply both without an actor. What the profile has stays.
+ */
+async function checkStaffGroups(
+  id: number | null,
+  defaultFor: PersonType[],
+  groupIds: number[],
+  actor: Pick<User, "role">,
+): Promise<void> {
+  const held = new Set(
+    id === null ? [] : (await grantsOf([id])).flatMap((row) => row.groups.map((group) => group.id)),
+  );
+  const added = await staffGroupAmong(
+    groupIds.filter((groupId) => !held.has(groupId)),
+    actor,
+  );
+  if (added)
+    throw validationError({
+      grants: `Only ${aRole(added.role)} can give an access profile ${groupAndRole(added)}.`,
+    });
+  const [current] =
+    id === null ? [] : await q().select().from(accessProfiles).where(eq(accessProfiles.id, id));
+  if (defaultFor.every((type) => (current?.defaultFor ?? []).includes(type))) return;
+  const kept = await staffGroupAmong(groupIds, actor);
+  if (kept)
+    throw validationError({
+      defaultFor: `Only ${aRole(kept.role)} can make this profile a default: it gives ${groupAndRole(kept)}.`,
+    });
+}
+
 export async function saveProfile(
   id: number | null,
   input: ReturnType<typeof profileInputSchema.parse>,
@@ -427,6 +478,7 @@ export async function saveProfile(
   const granted = new Map<number, number[]>();
   for (const grant of input.grants)
     if (allowed.has(grant.connectionId)) granted.set(grant.connectionId, grant.groupIds);
+  if (!isOperator(actor)) await checkStaffGroups(id, input.defaultFor, [...granted.values()].flat(), actor);
   return atomic(async () => {
     let profileId = id;
     const values = {
