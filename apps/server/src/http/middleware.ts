@@ -114,9 +114,14 @@ export function queryOf<T extends z.ZodType, E extends Env>(c: Context<E>, schem
   return parseWith(schema, c.req.query());
 }
 
+/** A positive integer ID; null for anything else, also for a number too long for the database. */
+export function parseId(value: string | undefined): number | null {
+  return /^[1-9][0-9]{0,15}$/.test(value ?? "") ? Number(value) : null;
+}
+
 /** A route parameter that must be a positive integer ID (404 otherwise, like an unknown one). */
 export function idParam<E extends Env>(c: Context<E>, name = "id"): number {
-  const value = c.req.param(name) ?? "";
-  if (!/^[1-9][0-9]{0,15}$/.test(value)) throw new AppError(404, "not_found", "Not found");
-  return Number(value);
+  const id = parseId(c.req.param(name));
+  if (id === null) throw new AppError(404, "not_found", "Not found");
+  return id;
 }

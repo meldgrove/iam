@@ -32,7 +32,7 @@ import {
 } from "../db/schema";
 import { q } from "../db/tx";
 import type { AppEnv } from "../http/env";
-import { idParam, jsonBody, requireRole } from "../http/middleware";
+import { idParam, jsonBody, parseId, requireRole } from "../http/middleware";
 import { notFound } from "../core/errors";
 import { archivePerson, canArchive, canStart, startWorkflow } from "../engine/lifecycle";
 import { canManage, fullName, loginName, personOr404 } from "../engine/people";
@@ -60,7 +60,7 @@ router.get("/people", async (c) => {
   requireRole(c, "viewer");
   const search = (c.req.query("q") ?? "").trim();
   const status = c.req.query("status") ?? "";
-  const team = c.req.query("team") ?? "";
+  const team = parseId(c.req.query("team"));
   const filters: (SQL | undefined)[] = [];
   if (search) {
     const pattern = like(search);
@@ -77,9 +77,9 @@ router.get("/people", async (c) => {
   }
   if (status) filters.push(eq(people.status, status as PersonStatus));
   else if (!search) filters.push(ne(people.status, "archived"));
-  if (/^[0-9]+$/.test(team)) {
+  if (team !== null) {
     filters.push(
-      sql`exists (select 1 from ${personTeams} where ${personTeams.personId} = ${people.id} and ${personTeams.teamId} = ${Number(team)})`,
+      sql`exists (select 1 from ${personTeams} where ${personTeams.personId} = ${people.id} and ${personTeams.teamId} = ${team})`,
     );
   }
   const where = and(...filters);
