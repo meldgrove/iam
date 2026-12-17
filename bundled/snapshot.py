@@ -320,8 +320,13 @@ WHERE EXISTS (SELECT FROM iam_staff_revision WHERE active AND policy->>'issuer'=
                   WHERE closed IS NULL AND (opened IS NOT NULL OR deadline > clock_timestamp()))
   AND NOT EXISTS (SELECT FROM bundled_revocations WHERE pending)
   AND NOT EXISTS (SELECT FROM bundled_open_recoveries)
-  AND NOT EXISTS (SELECT FROM bundled_codes WHERE expires > clock_timestamp());
+  AND NOT EXISTS (SELECT FROM bundled_codes c WHERE expires > clock_timestamp()
+                  AND to_jsonb(c)->>'owner_session' IS NULL);
 """
+# Only a code from an administrator or the operator holds up a snapshot. Any
+# account holder can ask for a spare passkey code at any time. It works only
+# with that person's own session, and a restore deletes both. Reading the
+# column from the row also works before the migration that adds it.
 
 # Hash each ordered event first. Do not copy event contents into logs or into
 # the manifest. An empty event store or an unrelated projection is a failure.

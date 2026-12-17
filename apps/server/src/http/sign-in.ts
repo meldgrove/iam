@@ -1,4 +1,3 @@
-import { config } from "../config";
 import { Hono, type Context } from "hono";
 import { getCookie, setCookie, deleteCookie } from "hono/cookie";
 import { bodyLimit } from "hono/body-limit";
@@ -12,7 +11,7 @@ import {
   ProviderUnavailable,
   type SignInState,
 } from "../auth/oidc";
-import { userForClaims } from "../auth/claims";
+import { userForSignIn } from "../auth/claims";
 import { activePolicy } from "../auth/policy";
 import { atomic } from "../db/tx";
 import { cookieName, secureCookies, sign, startSession, unsign } from "../auth/session";
@@ -132,10 +131,9 @@ export function signInRoutes() {
       return toSignIn(c, "denied");
     }
     const session = await atomic(async () => {
-      const personal = config().IAM_BUNDLED && state.next === "/my-access";
-      const verified = await userForClaims(signedIn.claims, state.revision, personal);
+      const verified = await userForSignIn(signedIn.claims, state.revision, state.next === "/my-access");
       if (!verified) return null;
-      return startSession(c, verified.user, signedIn.idToken, verified, personal);
+      return startSession(c, verified.user, signedIn.idToken, verified, verified.personal);
     });
     if (!session) return toSignIn(c, "denied");
     return c.redirect(state.next, 302);

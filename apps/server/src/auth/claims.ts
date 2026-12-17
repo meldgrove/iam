@@ -107,3 +107,16 @@ export async function userForClaims(claims: Claims, revision: string, personal =
     return { user: { ...user, role, displayName }, revision, expiresAt };
   });
 }
+
+/**
+ * The user of a sign-in and the kind of session it starts. "My access" of the
+ * bundled sign-in also serves staff, who verify their passkey there to add a
+ * spare one. They keep a staff session, so the rest of IAM stays open to them.
+ * Everyone else gets a personal session, which opens only that page.
+ */
+export async function userForSignIn(claims: Claims, revision: string, myAccess: boolean) {
+  const staff = await userForClaims(claims, revision);
+  if (staff || !myAccess || !config().IAM_BUNDLED) return staff && { ...staff, personal: false };
+  const own = await userForClaims(claims, revision, true);
+  return own && { ...own, personal: true };
+}

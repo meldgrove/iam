@@ -4,10 +4,11 @@ import { json } from "node:stream/consumers";
 import pg from "pg";
 import { provider, verifiedPasskey } from "./provider.mjs";
 import { recover } from "./recovery.mjs";
-import { additional, digest, initial, provision, useEmailLogin } from "./registration.mjs";
+import { additional, digest, initial, limited, provision, useEmailLogin } from "./registration.mjs";
 
 const { ISSUER, IAM_ID, RECOVERY_DB, MEMBERS } = process.env;
 const api = provider(ISSUER, readFileSync("/recovery.pat", "utf8"));
+const adding = limited(16);
 
 async function enroll({ action, session, userId, subject }, resume = false) {
   const db = new pg.Client({ connectionString: RECOVERY_DB });
@@ -85,9 +86,11 @@ createServer(async (req, res) => {
     )
       return res.writeHead(400).end();
     const result =
-      action === "enroll" || action === "add"
-        ? await enroll({ action, session, userId, subject })
-        : await recover({ session, subject, confirm: action === "confirm" }, true);
+      action === "add"
+        ? await adding(String(subject), () => enroll({ action, session, subject }))
+        : action === "enroll"
+          ? await enroll({ action, session, userId, subject })
+          : await recover({ session, subject, confirm: action === "confirm" }, true);
     res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(result));
   } catch (e) {
     console.warn("Credential operation refused", e.code ?? e.name);

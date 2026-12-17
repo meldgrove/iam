@@ -1,7 +1,7 @@
 import { assignments } from "../engine/access-groups";
 import { createHash } from "node:crypto";
 import { sql, eq } from "drizzle-orm";
-import { Hono } from "hono";
+import { Hono, type MiddlewareHandler } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { getCookie } from "hono/cookie";
 import { z } from "zod";
@@ -9,12 +9,13 @@ import { bundledSession, identifier, identityService, passkey } from "../auth/bu
 import { cookieName, currentSession, personalProof } from "../auth/session";
 import { activePolicy, lockBundledEditor } from "../auth/policy";
 import { config } from "../config";
-import { users, staffRevisions, sessions, ROLES } from "../db/schema";
+import { users, staffRevisions, sessions, ROLES, type User } from "../db/schema";
 import { atomic, q } from "../db/tx";
 import { record } from "../engine/audit";
 import type { AppEnv } from "../http/env";
 import { AppError, notFound, unauthorized } from "../core/errors";
 import { idParam, jsonBody, requireRole } from "../http/middleware";
+import { rateLimit } from "../http/rate-limit";
 
 export const bundledStatus = new Hono<AppEnv>();
 const access = z.object({
@@ -110,36 +111,53 @@ const refused = () =>
     "Check the account, withdrawal and passkey status. Verify your passkey again before retrying.",
   );
 
-export const bundledSelf = new Hono<AppEnv>();
-bundledSelf.post("/me/passkeys", async (c) => {
+/** The session that asks for a spare passkey: staff, or "My access". */
+type Own = { user: User; idToken: string; proof: string };
+type SelfEnv = { Variables: AppEnv["Variables"] & { own: Own } };
+const ownSession: MiddlewareHandler<SelfEnv> = async (c, next) => {
   if (!config().IAM_BUNDLED) throw notFound();
   const personal = !c.get("user");
   const session = await currentSession(c, personal);
   const cookie = getCookie(c, cookieName("iam_session"));
   if (!session || !cookie) throw unauthorized();
-  await jsonBody(c, z.strictObject({}));
-  const actor = session.user;
-  const subject = actor.oidcSubject;
-  const reauth = () => new AppError(403, "native_reauth", "Verify your passkey again.");
-  if (!(await bundledSession(session.idToken, subject, true))) throw reauth();
-  const result = response.parse(
-    await identityService("/control/actions", {
-      action: "add",
-      session: personal ? personalProof(cookie) : cookie,
-      subject,
-    }).catch(() => {
-      throw new AppError(503, "identity_unavailable", "Passkey setup is unavailable. Try again later.");
-    }),
-  );
-  if (result.denied === "passkey") throw reauth();
-  if (result.denied === "limit") throw new AppError(409, "passkey_limit", "You already have 10 passkeys.");
-  if (result.denied || !result.code) throw refused();
-  await record("bundled.add_passkey", "Issued a code for an additional passkey", {
-    actor,
-    target: { type: "user", id: actor.id },
-  });
-  return c.json({ code: result.code });
-});
+  c.set("own", { ...session, proof: personal ? personalProof(cookie) : cookie });
+  await next();
+};
+
+export const bundledSelf = new Hono<AppEnv>();
+bundledSelf.post(
+  "/me/passkeys",
+  ownSession,
+  // Every request opens a registration at the provider. The limit leaves room
+  // to add all ten passkeys in a row. Count by account: one person can hold
+  // several sessions.
+  rateLimit<SelfEnv>({
+    name: "own-passkeys",
+    limit: 20,
+    windowSeconds: 60,
+    keyOf: (c) => String(c.get("own").user.id),
+  }),
+  async (c) => {
+    await jsonBody(c, z.strictObject({}));
+    const { user: actor, idToken, proof } = c.get("own");
+    const subject = actor.oidcSubject;
+    const reauth = () => new AppError(403, "native_reauth", "Verify your passkey again.");
+    if (!(await bundledSession(idToken, subject, true))) throw reauth();
+    const result = response.parse(
+      await identityService("/control/actions", { action: "add", session: proof, subject }).catch(() => {
+        throw new AppError(503, "identity_unavailable", "Passkey setup is unavailable. Try again later.");
+      }),
+    );
+    if (result.denied === "passkey") throw reauth();
+    if (result.denied === "limit") throw new AppError(409, "passkey_limit", "You already have 10 passkeys.");
+    if (result.denied || !result.code) throw refused();
+    await record("bundled.add_passkey", "Issued a code for an additional passkey", {
+      actor,
+      target: { type: "user", id: actor.id },
+    });
+    return c.json({ code: result.code });
+  },
+);
 
 bundledAdmin.get("/:id", async (c) => {
   requireRole(c, "superadmin");
@@ -239,19 +257,34 @@ bundledAdmin.post("/:id", async (c) => {
     });
     return c.json({ cancelled: true });
   }
-  const result = response.parse(
+  // The credential service changes the account at the provider before it
+  // answers: a recovery removes the old passkeys first. When no result
+  // reaches IAM, the log still shows who tried.
+  const failed = (reason: string) =>
+    record("bundled." + op.action + "_failed", "Passkey operation without a result: " + op.action, {
+      actor,
+      target: { type: "user", id },
+      details: { reason: reason.slice(0, 40) },
+    });
+  const answer = response.safeParse(
     await identityService("/control/actions", { action: op.action, session, userId: id, subject }).catch(
-      () => {
-        throw new AppError(
-          503,
-          "identity_unavailable",
-          "Could not verify the result. Check the account before retrying with a fresh passkey sign-in.",
-        );
-      },
+      () => null,
     ),
   );
-  if (result.denied || (op.action === "confirm" ? !result.confirmed : !result.code)) throw refused();
-  await atomic(async () => {
+  if (!answer.success) {
+    await failed("unavailable");
+    throw new AppError(
+      503,
+      "identity_unavailable",
+      "Could not verify the result. Check the account before retrying with a fresh passkey sign-in.",
+    );
+  }
+  const result = answer.data;
+  if (result.denied || (op.action === "confirm" ? !result.confirmed : !result.code)) {
+    await failed(result.denied ?? "incomplete");
+    throw refused();
+  }
+  const linked = atomic(async () => {
     const [active] = await q()
       .select()
       .from(staffRevisions)
@@ -287,6 +320,10 @@ bundledAdmin.post("/:id", async (c) => {
       actor,
       target: { type: "user", id },
     });
+  });
+  await linked.catch(async (error: unknown) => {
+    await failed("changed").catch(() => undefined);
+    throw error;
   });
   return c.json({ code: result.code, login: result.login, confirmed: !!result.confirmed });
 });

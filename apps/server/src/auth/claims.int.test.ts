@@ -1,9 +1,9 @@
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { startWorkflow } from "../engine/lifecycle";
 import { makePerson } from "../test/fixtures";
 import { runStaff } from "../cli/staff";
-import { overrideConfigForTests, resetConfigForTests } from "../config";
+import { config, overrideConfigForTests, resetConfigForTests } from "../config";
 import { getDb } from "../db/client";
 import { auditEvents, sessions, staffRevisions, users } from "../db/schema";
 import { createUser, request, resetDatabase, testApp } from "../test/helpers";
@@ -18,7 +18,7 @@ import {
 } from "../test/fake-provider";
 import { resetDiscoveryCache } from "./oidc";
 import { expiredSwitchGroups, switchAccess, switchIdentity } from "../switch-access";
-import { userForClaims } from "./claims";
+import { userForClaims, userForSignIn } from "./claims";
 
 const policy = { issuer: ISSUER, clientId: "iam", mode: "local", maxAgeSeconds: 120 };
 const bootstrap = { email: "ada@example.invalid", subject: "subject-1" };
@@ -416,5 +416,44 @@ describe("reviewed staff identities", () => {
       linked: true,
     });
     expect(await getDb().$count(auditEvents, eq(auditEvents.action, "staff.rollback"))).toBe(1);
+  });
+
+  it("keeps a staff session for staff who sign in to My access of the bundled sign-in", async () => {
+    const approved = await createUser("admin", "ada@example.invalid", { oidcSubject: "101" });
+    const member = await createUser("viewer", "ben@example.invalid", { oidcSubject: "102" });
+    overrideConfigForTests({ IAM_BUNDLED: true });
+    const [revision] = await getDb()
+      .insert(staffRevisions)
+      .values({
+        policy: { ...policy, mode: "local", directory: null, bundled: config().APP_URL },
+        links: [
+          { userId: approved.id, subject: "101", role: "admin" },
+          { userId: member.id, subject: "102", role: "viewer" },
+        ],
+      })
+      .returning();
+    await getDb().execute(
+      sql`CREATE TABLE bundled_accounts(user_id bigint,subject text,iam_access boolean);CREATE TABLE bundled_access(subject text,issuer text,client text)`,
+    );
+    try {
+      await getDb().execute(
+        sql`INSERT INTO bundled_accounts VALUES (${approved.id},'101',true),(${member.id},'102',false)`,
+      );
+      await getDb().execute(
+        sql`INSERT INTO bundled_access SELECT subject,${config().oidcIssuer},${config().OIDC_CLIENT_ID} FROM bundled_accounts`,
+      );
+      const now = Math.floor(Date.now() / 1000);
+      const signedIn = (sub: string, myAccess: boolean) =>
+        userForSignIn({ iss: ISSUER, sub, iat: now, exp: now + 60 }, revision!.id, myAccess);
+      // Verifying a passkey on My access must not cost staff the rest of IAM.
+      expect(await signedIn("101", true)).toMatchObject({ personal: false, user: { id: approved.id } });
+      expect(await signedIn("101", false)).toMatchObject({ personal: false, user: { id: approved.id } });
+      // Without approval for IAM, a person reaches My access and nothing else.
+      expect(await signedIn("102", true)).toMatchObject({ personal: true, user: { id: member.id } });
+      expect(await signedIn("102", false)).toBeNull();
+      expect(await getDb().$count(auditEvents)).toBe(0);
+    } finally {
+      await getDb().execute(sql`DROP TABLE bundled_accounts,bundled_access`);
+    }
   });
 });
