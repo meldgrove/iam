@@ -36,7 +36,7 @@ import { notifyTasks, sendEmail } from "./email";
 import { claimNextJob, runJob } from "./jobs";
 import { startWorkflow } from "./lifecycle";
 import { loadSettings } from "./settings";
-import { compareAccounts, importGroups } from "./sync";
+import { readConnection } from "./sync";
 
 /**
  * Port of tests/test_read_only.py. Read-only mode (READ_ONLY=1): the app
@@ -386,8 +386,8 @@ describe("read-only mode", () => {
   it("still reads from connections", async () => {
     const { connection, person } = await standardSetup();
     addAccount({ groups: ["g-staff"] });
-    expect((await importGroups(connection)).status).toBe("succeeded");
-    const run = await compareAccounts(connection);
+    expect((await readConnection(connection, "groups")).status).toBe("succeeded");
+    const run = await readConnection(connection, "accounts");
     expect(run.status, run.error).toBe("succeeded");
     const [account] = await getDb().select().from(accounts).where(eq(accounts.externalId, "u-ada"));
     expect(account!.personId).toBe(person.id);

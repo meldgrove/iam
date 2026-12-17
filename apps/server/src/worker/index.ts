@@ -4,7 +4,8 @@ import { workerHeartbeats } from "../db/schema";
 import { getDb } from "../db/client";
 import { logger } from "../logger";
 import { claimNextJob, recoverStaleJobs, runJob } from "../engine/jobs";
-import { runDueConnectionCheck, runDueSync, runSchedule } from "../engine/schedule";
+import { runDueConnectionCheck, runSchedule } from "../engine/schedule";
+import { runDueSync } from "../engine/sync";
 import { noteProgress, secondsWithoutProgress, startWatchdog } from "./liveness";
 
 /**

@@ -11,7 +11,7 @@ import {
   syncRuns,
   type AuditEvent,
 } from "../db/schema";
-import { exclusive, SYNC_LOCK_ID } from "../engine/schedule";
+import { exclusive, SYNC_LOCK_ID } from "../db/lock";
 import { secretsOf } from "../engine/connections";
 import { apiKeyFrom, hashApiKey } from "../engine/identity-requests";
 import { logger } from "../logger";

@@ -8,7 +8,7 @@ import { makeUser, standardSetup, useEngineFixtures } from "../test/fixtures";
 import { recordJobResult } from "./accounts";
 import { completeTask, loadJob } from "./jobs";
 import { startWorkflow } from "./lifecycle";
-import { compareAccounts } from "./sync";
+import { readConnection } from "./sync";
 
 /** Port of tests/test_accounts.py. */
 
@@ -38,7 +38,7 @@ describe("accounts", () => {
     expect((await accountOf(person.id)).appliedGroups).toEqual(["g-eng", "g-staff"]);
     // Someone created the account by hand; the comparison finds it.
     STORE.accounts.set("x1", listed({ username: "ada", email: "ada@example.invalid" }));
-    await compareAccounts(connection);
+    await readConnection(connection, "accounts");
     const account = await accountOf(person.id);
     expect(account.externalId).toBe("x1");
     expect(account.appliedGroups).toEqual(["g-eng", "g-staff"]);
@@ -48,24 +48,24 @@ describe("accounts", () => {
     const { connection, person } = await standardSetup();
     await getDb().update(people).set({ workEmail: null, username: "asmith" }).where(eq(people.id, person.id));
     STORE.accounts.set("x1", listed({ username: "asmith", email: "alan.smith@example.invalid" }));
-    await compareAccounts(connection);
+    await readConnection(connection, "accounts");
     expect(await accountOf(person.id)).toBeUndefined();
     // Linked already, or without an email: the account stays, or becomes, theirs.
     STORE.accounts.get("x1")!.email = "";
     await getDb().delete(accounts);
-    await compareAccounts(connection);
+    await readConnection(connection, "accounts");
     expect((await accountOf(person.id)).externalId).toBe("x1");
     STORE.accounts.get("x1")!.email = "alan.smith@example.invalid";
-    await compareAccounts(connection);
+    await readConnection(connection, "accounts");
     expect((await accountOf(person.id)).externalId).toBe("x1");
   });
 
   it("keeps values the app does not report", async () => {
     const { connection, person } = await standardSetup();
     STORE.accounts.set("x1", listed({ username: "ada", email: "ada@example.invalid" }));
-    await compareAccounts(connection);
+    await readConnection(connection, "accounts");
     STORE.accounts.get("x1")!.email = "";
-    await compareAccounts(connection);
+    await readConnection(connection, "accounts");
     const [account] = await getDb().select().from(accounts).where(eq(accounts.externalId, "x1"));
     expect(account!.personId).toBe(person.id);
     expect(account!.email).toBe("ada@example.invalid");

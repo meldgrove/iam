@@ -6,8 +6,8 @@ import { accounts, connections } from "../db/schema";
 import { atomic } from "../db/tx";
 import { FakeAdapter } from "../test/fake-adapter";
 import { makePerson, standardSetup, useEngineFixtures } from "../test/fixtures";
-import { recordJobResult, recordListing, recordManualChange } from "./accounts";
-import { compareAccounts, drift } from "./sync";
+import { listingStart, recordJobResult, recordListing, recordManualChange } from "./accounts";
+import { drift, readConnection } from "./sync";
 
 describe("account comparison", () => {
   useEngineFixtures();
@@ -72,7 +72,10 @@ describe("account comparison", () => {
       return [listed];
     });
 
-    expect(await compareAccounts(connection)).toMatchObject({ status: "succeeded", summary: { missing: 0 } });
+    expect(await readConnection(connection, "accounts")).toMatchObject({
+      status: "succeeded",
+      summary: { missing: 0 },
+    });
     expect(await getDb().select().from(accounts).orderBy(asc(accounts.id))).toMatchObject([
       { externalId: "first", status: "disabled", observedGroups: [] },
       { externalId: "second", status: "active", createdByApp: true },
@@ -99,7 +102,7 @@ describe("account comparison", () => {
       );
       return [externalAccount("linked", { email: person.workEmail!, groups: new Set(["old"]) })];
     });
-    expect(await compareAccounts(connection)).toMatchObject({
+    expect(await readConnection(connection, "accounts")).toMatchObject({
       status: "succeeded",
       summary: { new_links: 1 },
     });
@@ -109,40 +112,17 @@ describe("account comparison", () => {
   });
 
   it.each(["older", "newer"])(
-    "uses the later fetch start when the %s request finishes first",
+    "uses the later fetch start when the %s listing is recorded first",
     async (first) => {
       const { connection } = await standardSetup();
       await recordListing(connection, [externalAccount("account")]);
-      const oldStarted = Promise.withResolvers<void>();
-      const newStarted = Promise.withResolvers<void>();
-      const releaseOld = Promise.withResolvers<void>();
-      const releaseNew = Promise.withResolvers<void>();
-      vi.spyOn(FakeAdapter.prototype, "listAccounts")
-        .mockImplementationOnce(async () => {
-          oldStarted.resolve();
-          await releaseOld.promise;
-          return [externalAccount("account")];
-        })
-        .mockImplementationOnce(async () => {
-          newStarted.resolve();
-          await releaseNew.promise;
-          return [externalAccount("account", { active: false })];
-        });
-      const older = compareAccounts(connection);
-      await oldStarted.promise;
-      const newer = compareAccounts(connection);
-      await newStarted.promise;
-      if (first === "older") {
-        releaseOld.resolve();
-        await older;
-        releaseNew.resolve();
-      } else {
-        releaseNew.resolve();
-        await newer;
-        releaseOld.resolve();
-      }
-      expect((await older).status).toBe("succeeded");
-      expect((await newer).status).toBe("succeeded");
+      const older = { startedAt: await listingStart(), listed: [externalAccount("account")] };
+      const newer = {
+        startedAt: await listingStart(),
+        listed: [externalAccount("account", { active: false })],
+      };
+      for (const { listed, startedAt } of first === "older" ? [older, newer] : [newer, older])
+        await recordListing(connection, listed, startedAt);
       expect(await getDb().select().from(accounts)).toMatchObject([{ status: "disabled" }]);
     },
   );
@@ -156,7 +136,7 @@ describe("account comparison", () => {
       expect(await recordListing(connection, [])).toMatchObject({ missing: 0 });
       return [listed];
     });
-    expect(await compareAccounts(connection)).toMatchObject({ status: "succeeded" });
+    expect(await readConnection(connection, "accounts")).toMatchObject({ status: "succeeded" });
     expect(await getDb().select().from(accounts)).toMatchObject([{ status: "missing" }]);
   });
 });

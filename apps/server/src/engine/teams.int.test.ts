@@ -17,7 +17,7 @@ import {
 import { request, signInWithTestHeader } from "../test/helpers";
 import { operator } from "./audit";
 import { entitledAccess } from "./policy";
-import { importGroups } from "./sync";
+import { readConnection } from "./sync";
 import { takeMembersFromGroups, teamIdsOf } from "./teams";
 
 /** Teams made from groups, several teams per person, and taking the starting members. */
@@ -56,7 +56,7 @@ describe("teams from groups", () => {
     teamGroupsInStore();
     const connection = await makeConnection({ settings: { team_root: "/teams" } });
     const actor = operator(`cli settings import-groups connections --id ${connection.id}`);
-    const run = await importGroups(connection, actor);
+    const run = await readConnection(connection, "groups", actor);
     expect(run.status).toBe("succeeded");
     const events = await getDb().select().from(auditEvents).where(eq(auditEvents.action, "team.saved"));
     expect(events).toHaveLength(2);
@@ -74,14 +74,14 @@ describe("teams from groups", () => {
     teamGroupsInStore();
     const connection = await makeConnection({ settings: { team_root: "/teams" } });
     const byHand = await makeTeam([], "Design");
-    await importGroups(connection);
+    await readConnection(connection, "groups");
     const [linked] = await getDb().select().from(teams).where(eq(teams.id, byHand.id));
     expect(linked!.sourceGroupId).toBe(await groupId("g-design"));
 
     STORE.groups.set("g-design", "Product Design");
     STORE.groupPaths.set("g-design", "/teams/Product Design");
     STORE.groups.delete("g-sales");
-    const run = await importGroups(connection);
+    const run = await readConnection(connection, "groups");
     expect(run.summary).toMatchObject({ teams: { created: 0, renamed: 1, linked: 0 } });
     expect((await allTeams()).map((team) => team.name)).toEqual(["Product Design", "Sales"]);
     const events = await getDb().select().from(auditEvents).where(eq(auditEvents.action, "team.saved"));
@@ -92,7 +92,7 @@ describe("teams from groups", () => {
 
   it("makes no teams without the setting", async () => {
     teamGroupsInStore();
-    const run = await importGroups(await makeConnection());
+    const run = await readConnection(await makeConnection(), "groups");
     expect(run.summary).not.toHaveProperty("teams");
     expect(await allTeams()).toEqual([]);
   });
@@ -100,14 +100,14 @@ describe("teams from groups", () => {
   it("makes the teams in read-only mode too: they are this app's own records", async () => {
     overrideConfigForTests({ READ_ONLY: true });
     teamGroupsInStore();
-    const run = await importGroups(await makeConnection({ settings: { team_root: "/teams" } }));
+    const run = await readConnection(await makeConnection({ settings: { team_root: "/teams" } }), "groups");
     expect(run.status).toBe("succeeded");
     expect((await allTeams()).map((team) => team.name)).toEqual(["Design", "Sales"]);
   });
 
   it("refuses renaming a team made from a group", async () => {
     teamGroupsInStore();
-    await importGroups(await makeConnection({ settings: { team_root: "/teams" } }));
+    await readConnection(await makeConnection({ settings: { team_root: "/teams" } }), "groups");
     const [design] = await getDb().select().from(teams).where(eq(teams.name, "Design"));
     const response = await request("PUT", `/api/v1/teams/${design!.id}`, {
       user: await makeUser("admin"),
@@ -159,7 +159,7 @@ describe("taking members from groups", () => {
   async function setUp() {
     teamGroupsInStore();
     const connection = await makeConnection({ settings: { team_root: "/teams" } });
-    await importGroups(connection);
+    await readConnection(connection, "groups");
     STORE.accounts.set("u-ada", {
       username: "ada",
       email: "ada@example.invalid",

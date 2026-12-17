@@ -1,4 +1,4 @@
-import { and, asc, eq, isNull, ne, notInArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, isNull, ne, notInArray, sql } from "drizzle-orm";
 import { PERSON_TYPE_LABELS, SYNC_KIND_LABELS, SYNC_STATUS_LABELS } from "@iam/shared/labels";
 import { AdapterError, AdapterKind, type Adapter, type HRRecord } from "../adapters/base";
 import { SecretUnreadable } from "../core/crypto";
@@ -16,18 +16,22 @@ import {
   type SyncRun,
 } from "../db/schema";
 import { isConcurrentChange } from "../db/errors";
+import { exclusive, SYNC_LOCK_ID } from "../db/lock";
 import { atomic, q } from "../db/tx";
+import { AppError } from "../http/errors";
 import { logger } from "../logger";
 import { listingStart, recordListing } from "./accounts";
 import { record, userIdOf, type AuditActor as Actor } from "./audit";
-import { adapterClassOf, buildAdapter, kindOf } from "./connections";
+import { adapterClassOf, buildAdapter, kindOf, syncIntervalMinutes } from "./connections";
 import { fullName, hasAccess } from "./people";
 import { grantingProfiles } from "./policy";
 import { teamsFromGroups } from "./teams";
 
 /**
  * Reads from connections: group import, account comparison and people
- * import.
+ * import. `readConnection` runs one for a person, `runDueSync` the one the
+ * schedule owes. Both hold the same lock, so one read runs at a time, and a
+ * read nobody finished is always one whose process stopped.
  *
  * None of these change anything in a connected app. The account comparison
  * records what the app lists (src/engine/accounts.ts links accounts to
@@ -90,24 +94,23 @@ async function run(
 }
 
 /**
- * Closes scheduled reads whose worker stopped midway (a crash, the watchdog)
- * as failed, and starts their connection's pause after a failure now: a read
- * that keeps stopping its worker then waits its turn instead of coming first
- * again and holding up every other read. Only call it while holding the read
- * lock (src/engine/schedule.ts runDueSync), when no scheduled read runs.
+ * Closes reads whose process stopped midway (a restart, a crash, the
+ * watchdog) as failed, and starts their connection's pause after a failure
+ * now: a read that keeps stopping its worker then waits its turn instead of
+ * coming first again and holding up every other read. Only while holding the
+ * read lock: then no read runs.
  */
-export async function recoverStoppedReads(): Promise<number> {
+async function recoverStoppedReads(): Promise<void> {
   const now = new Date();
   const stopped = await q()
     .select({ run: syncRuns, connectionName: connections.name })
     .from(syncRuns)
     .innerJoin(connections, eq(connections.id, syncRuns.connectionId))
-    .where(and(eq(syncRuns.status, "running"), isNull(syncRuns.triggeredById)))
+    .where(eq(syncRuns.status, "running"))
     .orderBy(asc(syncRuns.startedAt), asc(syncRuns.id));
-  let count = 0;
   for (const { run: stoppedRun, connectionName } of stopped) {
     await atomic(async () => {
-      const error = "The worker stopped during this read.";
+      const error = "The app stopped during this read.";
       await q()
         .update(syncRuns)
         .set({ status: "failed", error, finishedAt: now })
@@ -125,14 +128,99 @@ export async function recoverStoppedReads(): Promise<number> {
         },
       );
     });
-    count += 1;
   }
-  return count;
+}
+
+const READS: Record<SyncKind, (connection: Connection, actor: Actor) => Promise<SyncRun>> = {
+  groups: importGroups,
+  accounts: compareAccounts,
+  people: importPeople,
+};
+
+/** How long a person's read waits for another one, such as a connection check, to end. */
+const READ_WAIT_MS = 5_000;
+
+/**
+ * Runs a read a person starts, or the operator. A read that fails is
+ * reported in its run, not thrown; only one that could not start is refused.
+ */
+export async function readConnection(
+  connection: Connection,
+  kind: SyncKind,
+  actor: Actor = null,
+): Promise<SyncRun> {
+  const done = await exclusive(SYNC_LOCK_ID, () => READS[kind](connection, actor), { waitMs: READ_WAIT_MS });
+  if (done === null)
+    throw new AppError(409, "busy", "Another connection read is running. Try again in a minute.");
+  return done;
+}
+
+// -- the schedule's reads --------------------------------------------------------------
+
+/**
+ * A failed read comes again sooner than its interval: after 15 minutes, then
+ * 30, 60 and so on, never later than the interval.
+ */
+export const SYNC_RETRY_MINUTES = 15;
+
+/** The read that keeps a connection up to date, which the schedule repeats. */
+export function regularRead(connection: Connection): SyncKind {
+  return kindOf(connection) === AdapterKind.HR_SOURCE ? "people" : "accounts";
+}
+
+/** When the connection's next read is due; null when it never ran. */
+async function syncDueAt(connection: Connection, kind: SyncKind): Promise<Date | null> {
+  if (connection.lastSyncAt === null) return null;
+  const interval = syncIntervalMinutes(connection);
+  // Enough runs for the pause after failures to reach the interval.
+  const history = Math.max(Math.floor(interval / SYNC_RETRY_MINUTES), 1).toString(2).length + 1;
+  const runs = await q()
+    .select({ status: syncRuns.status })
+    .from(syncRuns)
+    .where(and(eq(syncRuns.connectionId, connection.id), eq(syncRuns.kind, kind)))
+    .orderBy(desc(syncRuns.startedAt), desc(syncRuns.id))
+    .limit(history);
+  let failures = 0;
+  for (const run of runs) {
+    if (run.status !== "failed") break;
+    failures += 1;
+  }
+  const minutes = failures > 0 ? Math.min(interval, SYNC_RETRY_MINUTES * 2 ** (failures - 1)) : interval;
+  return new Date(connection.lastSyncAt.getTime() + minutes * 60_000);
+}
+
+/** The reads that are due, the most overdue first. */
+async function dueSyncs(): Promise<{ connection: Connection; kind: SyncKind }[]> {
+  const now = new Date();
+  const due: { dueAt: Date; connection: Connection; kind: SyncKind }[] = [];
+  for (const connection of await q().select().from(connections).where(eq(connections.enabled, true))) {
+    if (syncIntervalMinutes(connection) <= 0) continue;
+    const kind = regularRead(connection);
+    if (kind === "accounts" && !canCompareAccounts(connection)) continue;
+    const dueAt = (await syncDueAt(connection, kind)) ?? new Date(0);
+    if (dueAt <= now) due.push({ dueAt, connection, kind });
+  }
+  due.sort((a, b) => a.dueAt.getTime() - b.dueAt.getTime() || a.connection.id - b.connection.id);
+  return due.map(({ connection, kind }) => ({ connection, kind }));
+}
+
+/**
+ * Runs the most overdue people import or account comparison. One read per
+ * call: a slow connection then holds up the worker's jobs for one read, not
+ * for all of them.
+ */
+export async function runDueSync(): Promise<SyncRun | null> {
+  return exclusive(SYNC_LOCK_ID, async () => {
+    await recoverStoppedReads();
+    const [first] = await dueSyncs();
+    if (!first) return null;
+    return READS[first.kind](first.connection, null);
+  });
 }
 
 // -- groups ------------------------------------------------------------------------
 
-export async function importGroups(connection: Connection, actor: Actor = null): Promise<SyncRun> {
+async function importGroups(connection: Connection, actor: Actor): Promise<SyncRun> {
   return run(connection, "groups", actor, async (adapter) => {
     if (!adapter.supportsGroups) throw new SyncError(`${connection.name} has no groups to import.`);
     const groups = await adapter.listGroups();
@@ -210,7 +298,7 @@ export function canCompareAccounts(connection: Connection): boolean {
  */
 export const VANISHED_LIMIT = 10;
 
-export async function compareAccounts(connection: Connection, actor: Actor = null): Promise<SyncRun> {
+async function compareAccounts(connection: Connection, actor: Actor): Promise<SyncRun> {
   return run(connection, "accounts", actor, async (adapter) => {
     if (!canCompareAccounts(connection)) throw new SyncError(`${connection.name} cannot list accounts.`);
     const startedAt = await listingStart();
@@ -313,7 +401,7 @@ type RecordSummary = Pick<
   "created" | "updated" | "work_email_differs" | "inactive_without_end_date"
 >;
 
-export async function importPeople(connection: Connection, actor: Actor = null): Promise<SyncRun> {
+async function importPeople(connection: Connection, actor: Actor): Promise<SyncRun> {
   return run(connection, "people", actor, async (adapter) => {
     if (kindOf(connection) !== AdapterKind.HR_SOURCE)
       throw new SyncError(`${connection.name} does not import people.`);
