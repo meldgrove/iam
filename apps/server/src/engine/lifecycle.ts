@@ -1,3 +1,4 @@
+import { config } from "../config";
 import { and, asc, eq, gte, inArray, isNull, notInArray, sql } from "drizzle-orm";
 import {
   OPEN_WORKFLOW_STATUSES,
@@ -7,6 +8,8 @@ import {
 } from "@iam/shared/labels";
 import {
   accounts,
+  accessSources,
+  accessRequests,
   connections,
   jobs,
   people,
@@ -28,7 +31,7 @@ import { AppError } from "../core/errors";
 import { addDays, formatDate, today } from "../core/time";
 import { removableGroups } from "./accounts";
 import { isOperator, record, userIdOf, type Operator } from "./audit";
-import { openPersonTask, refreshWorkflow, startJobs, stopWorkflow, type JobState } from "./jobs";
+import { replaceJobs, openPersonTask, refreshWorkflow, startJobs, stopWorkflow, type JobState } from "./jobs";
 import { fullName, lockPerson } from "./people";
 import { desiredAccess, entitledAccess, managedGroupIds, provisioningConnections, snapshot } from "./policy";
 import { loadSettings } from "./settings";
@@ -113,7 +116,7 @@ async function hasOpenWorkflow(personId: number): Promise<boolean> {
 export async function startWorkflow(
   personId: number,
   requested: WorkflowKind,
-  options: { actor?: Actor; automatic?: boolean; reason?: string } = {},
+  options: { actor?: Actor; automatic?: boolean; reason?: string; connections?: number[] } = {},
 ): Promise<Workflow> {
   const actor = options.actor ?? null;
   const automatic = options.automatic ?? false;
@@ -176,7 +179,10 @@ export async function startWorkflow(
     if (kind === "onboarding" && person.accessProfileId === null) {
       throw new LifecycleError("Choose an access profile before onboarding.");
     }
-    const superseded = await supersedeOpenWorkflows(person.id);
+    const scope = options.connections && kind === "access_update" ? new Set(options.connections) : undefined;
+    const superseded = scope
+      ? await replaceJobs(person.id, [...scope], actor)
+      : await supersedeOpenWorkflows(person.id);
     const during = STATUS_DURING[kind];
     if (during) {
       await q()
@@ -189,7 +195,9 @@ export async function startWorkflow(
     if (kind === "offboarding") {
       await deactivateAppUser(person, actor);
       await askAboutUnlinkedAppUsers(person);
-      await revokeForOffboarding(person.id, actor);
+      // Bundled identities are withdrawn on deactivation by bundled_change.
+      // The bundled runtime has no access to legacy passkey identities.
+      if (!config().IAM_BUNDLED) await revokeForOffboarding(person.id, actor);
     }
     const [workflow] = await q()
       .insert(workflows)
@@ -202,7 +210,24 @@ export async function startWorkflow(
         createdById: userIdOf(actor),
       })
       .returning();
-    const planned = await planJobs(workflow!, person, actor);
+    const planned = await planJobs(workflow!, person, actor, scope);
+    if (kind === "offboarding") {
+      const removed = await q()
+        .delete(accessSources)
+        .where(eq(accessSources.personId, person.id))
+        .returning({ id: accessSources.groupId });
+      const cancelled = await q()
+        .update(accessRequests)
+        .set({ status: "cancelled", decision: "Offboarding started." })
+        .where(and(eq(accessRequests.personId, person.id), eq(accessRequests.status, "open")))
+        .returning({ id: accessRequests.id });
+      if (removed.length || cancelled.length)
+        await record("access.withdrawn", "Removed direct access groups and cancelled open requests", {
+          actor,
+          personId: person.id,
+          details: { removed, cancelled },
+        });
+    }
     const cancelledTasks = await startJobs(person.id, planned, { actor });
     await record(
       `workflow.${kind}`,
@@ -330,13 +355,25 @@ async function deactivateAppUser(person: Person, actor: Actor): Promise<void> {
   );
 }
 
-async function planJobs(workflow: Workflow, person: Person, actor: Actor): Promise<JobState[]> {
+async function planJobs(
+  workflow: Workflow,
+  person: Person,
+  actor: Actor,
+  scope?: Set<number>,
+): Promise<JobState[]> {
   const offboarding = workflow.kind === "offboarding";
-  const desired = await desiredAccess(person);
+  const desired = scope
+    ? await entitledAccess(person, { includeDisabled: true })
+    : await desiredAccess(person);
   // The schedule and the operator apply what is assigned; everyone else only
   // groups that give no role above their own.
   const staffGroup =
-    actor !== null && !isOperator(actor) ? await staffGroupIn(desired.values(), actor) : null;
+    actor !== null && !isOperator(actor)
+      ? await staffGroupIn(
+          [...desired.values()].filter((g) => !scope || scope.has(g.connection.id)),
+          actor,
+        )
+      : null;
   if (staffGroup) {
     throw new LifecycleError(
       `Only ${aRole(staffGroup.role)} can start the ${WORKFLOW_KIND_LABELS[workflow.kind].toLowerCase()} of ` +
@@ -366,7 +403,8 @@ async function planJobs(workflow: Workflow, person: Person, actor: Actor): Promi
   }
   const settings = await loadSettings();
   const planned: JobState[] = [];
-  for (const connection of await provisioningConnections({ includeDisabled: offboarding })) {
+  for (const connection of await provisioningConnections({ includeDisabled: offboarding || !!scope })) {
+    if (scope && !scope.has(connection.id)) continue;
     const account = byConnection.get(connection.id);
     const managed = [
       ...(await removableGroups(connection.id, person.id, await managedGroupIds(connection.id))),
@@ -384,7 +422,7 @@ async function planJobs(workflow: Workflow, person: Person, actor: Actor): Promi
       };
     } else {
       const hasAccount = account !== undefined && known.includes(account.status);
-      if (!hasAccount && !entitled.has(connection.id) && !creating.has(connection.id)) continue;
+      if (!scope && !hasAccount && !entitled.has(connection.id) && !creating.has(connection.id)) continue;
       values = {
         workflowId: workflow.id,
         personId: person.id,

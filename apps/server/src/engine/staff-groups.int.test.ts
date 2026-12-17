@@ -113,6 +113,28 @@ describe("groups that give a role in this app", () => {
     admin = await makeUser("admin");
   });
 
+  it("does not grant a dormant team admin role through an ordinary group account", async () => {
+    const p = await makePerson({ status: "active", teamId: team.id });
+    const group = {
+      name: "Ordinary",
+      description: "",
+      profiles: [],
+      teams: [team.id],
+      members: [],
+      requestable: true,
+      apps: [],
+      accounts: [{ connectionId: keycloak.id, groupIds: [admins.id] }],
+    };
+    const path = "/api/v1/access-groups";
+    expect((await request("POST", path, { user: admin, body: { group } })).status).toBe(403);
+    const body = { group: { ...group, accounts: [{ connectionId: keycloak.id, groupIds: [] }] } };
+    const review = await request("POST", path, { user: admin, body });
+    expect(review.status, review.text).toBe(409);
+    const saved = await request("POST", path + "?review=" + review.body.error.review, { user: admin, body });
+    expect(saved.status, saved.text).toBe(200);
+    expect((await getDb().select().from(jobs).where(eq(jobs.personId, p.id)))[0]?.groups).toEqual([]);
+  });
+
   const create = (user: User, changes: Partial<typeof FORM>) =>
     request("POST", "/api/v1/people", { user, body: { ...FORM, ...changes } });
   const edit = (user: User, person: Person, changes: Partial<typeof FORM>) =>

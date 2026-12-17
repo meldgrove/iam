@@ -1,3 +1,4 @@
+import { useReview } from "../access/review";
 import { useState, type FormEvent } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { useMutation, useQuery } from "@tanstack/react-query";
@@ -63,10 +64,11 @@ function ProfileForm({
   );
   const [errors, setErrors] = useState<FieldErrors>({});
 
+  const review = useReview();
   const save = useMutation({
     mutationFn: (input: ProfileInput) =>
       profile
-        ? api.put<ActionResult>(`/profiles/${profile.id}`, input)
+        ? review.run((query) => api.put<ActionResult>(`/profiles/${profile.id}` + query, input))
         : api.post<ActionResult>("/profiles", input),
     onSuccess: async (result) => {
       toast.success(result.message);
@@ -108,10 +110,8 @@ function ProfileForm({
   const title = profile ? `Edit ${profile.name}` : "Add access profile";
   return (
     <Page className="max-w-4xl">
-      <PageHeader
-        title={title}
-        description="Changes apply to people when an access update, onboarding or offboarding runs."
-      />
+      <PageHeader title={title} description="Review changes for affected people before applying them." />
+      {review.dialog}
       <form onSubmit={submit} noValidate className="grid gap-4">
         <Card>
           <CardContent className="grid gap-5">

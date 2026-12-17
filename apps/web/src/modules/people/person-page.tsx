@@ -205,7 +205,7 @@ function ShouldHave({ grant }: { grant: AccessRow["grant"] }) {
   if (!grant) return <span className="text-muted-foreground">No access</span>;
   return (
     <>
-      Account
+      Account{grant.sources?.length ? " · " + grant.sources.join(", ") : null}
       {grant.groups.length > 0 ? (
         <div className="text-muted-foreground text-xs">
           {grant.groups.map((group, index) => (
@@ -225,7 +225,7 @@ function AccessCard({ rows }: { rows: AccessRow[] }) {
   return (
     <Section
       title="Access"
-      description="What the access profile and teams grant, next to the accounts the app last saw."
+      description="What the person should have alongside the last account and group observations."
     >
       {rows.length === 0 ? (
         <Empty>No access granted and no accounts known.</Empty>
@@ -247,7 +247,15 @@ function AccessCard({ rows }: { rows: AccessRow[] }) {
                 <TableCell className="whitespace-normal">
                   <ShouldHave grant={row.grant} />
                 </TableCell>
-                <TableCell className="font-mono text-xs">{row.account?.label || "—"}</TableCell>
+                <TableCell className="font-mono text-xs">
+                  {row.account?.label || "—"}
+                  {row.account && (
+                    <p className="text-muted-foreground font-sans whitespace-normal">
+                      {row.account.groups?.join(", ") ||
+                        (row.account.groups ? "No groups" : "Groups unknown")}
+                    </p>
+                  )}
+                </TableCell>
                 <TableCell>
                   {row.account ? (
                     <StatusBadge value={row.account.status} labels={ACCOUNT_STATUS_LABELS} />
@@ -321,6 +329,16 @@ export function PersonPage({ id }: { id: number }) {
           <JobsTable jobs={person.openJobs} showPerson={false} />
         </Section>
       </div>
+      {person.accessGroups?.length || person.signIns?.length ? (
+        <Section title="Access groups and sign-in">
+          {person.accessGroups?.map((label) => (
+            <p key={label}>{label}</p>
+          ))}
+          {person.signIns?.map((label) => (
+            <p key={label}>Sign in · {label}</p>
+          ))}
+        </Section>
+      ) : null}
       <AccessCard rows={person.accessRows} />
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <Section title="Workflows">

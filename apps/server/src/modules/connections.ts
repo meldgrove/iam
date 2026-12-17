@@ -23,6 +23,7 @@ import {
   connections,
   jobs,
   people,
+  accessTargets,
   profileGrants,
   providerGroups,
   syncRuns,
@@ -582,6 +583,8 @@ router.delete("/connections/:id/groups/:groupId", async (c) => {
     .from(teamGroups)
     .where(eq(teamGroups.providerGroupId, group.id))
     .limit(1);
+  if ((await q().select().from(accessTargets).where(eq(accessTargets.providerId, group.id)).limit(1)).length)
+    throw new AppError(409, "in_use", "This group is still in an access group.");
   if (inGrant || inTeam)
     throw new AppError(409, "in_use", `${group.name} is still used by an access profile or team.`);
   await q().delete(providerGroups).where(eq(providerGroups.id, group.id));
@@ -610,6 +613,11 @@ export async function deleteConnection(actor: Actor, connection: Connection): Pr
       .from(profileGrants)
       .where(eq(profileGrants.connectionId, connection.id))
       .limit(1);
+    if (
+      (await q().select().from(accessTargets).where(eq(accessTargets.connectionId, connection.id)).limit(1))
+        .length
+    )
+      throw new AppError(409, "in_use", "This connection is still in an access group.");
     if (job || grant) {
       throw new AppError(
         409,

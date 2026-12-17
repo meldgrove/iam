@@ -2,7 +2,13 @@
 
 ## Sign-in
 
-In [native mode](native-login.md) a separate Node process handles OpenID
+New installations use [bundled ZITADEL](bundled.md) or an existing
+OpenID Connect issuer. A personal ZITADEL session is scoped to the active
+linked person and cannot authorize staff or recovery operations. A reviewed
+migration switches each registered app to [access groups](access.md) for
+linked people. Status and roster use the same membership calculation.
+
+In [legacy native mode](native-login.md) a separate Node process handles OpenID
 Connect protocol state and WebAuthn ceremonies. PostgreSQL holds public
 credentials, encrypted short-lived artifacts, client assignments and pending
 logout notifications. The issuer has a separate origin, signing key and
@@ -11,17 +17,17 @@ can receive different groups in each registered app.
 
 ## Desired access
 
-A person's **access profile** grants an account at each of its connections,
+A person's **access profile** and **access groups** grant accounts,
 with groups. Each of the person's **teams** adds its groups, but only at
-connections where the profile grants an account. People who are planned,
+connections with an account grant. People who are planned,
 offboarding, offboarded or archived should have no access at all.
 
-**Managed groups** are all groups that any access profile or team uses. The
+**Managed groups** are all groups that any profile, team or access group uses. The
 app adds and removes only managed groups; memberships it does not manage
 stay as they are in the connected app.
 
 The person page shows, per app, what the person should have (and whether a
-group comes from the profile or a team) next to the account the app last
+group comes from a profile, team or access group) next to the account the app last
 saw.
 
 The edit form keeps the version of the editable fields and team memberships
@@ -30,6 +36,12 @@ stale save (409) and leaves the edits visible for copying before a reload.
 A workflow changing only the status leaves the form valid. Older clients
 can still save without a version.
 
+Shared changes run in a transaction under a policy lock and ordered
+person locks. The first request returns a preview and rolls back. The
+confirmation repeats the calculation and checks a keyed digest of the
+actor, edit, affected identities and access. It queues changes only at
+affected connections. Other pending jobs keep their status and holds.
+
 ## Workflows and jobs
 
 Starting a workflow captures the person's desired access and plans one job
@@ -37,9 +49,9 @@ per connection:
 
 | Workflow | Starts | Person's status | Jobs |
 | --- | --- | --- | --- |
-| Onboarding | By an approver, or by the schedule a set number of days before the start date | Planned → Onboarding → Active | Create or update the account where the profile grants one |
+| Onboarding | By an approver, or by the schedule a set number of days before the start date | Planned → Onboarding → Active | Create or update the account where access is granted |
 | Access update | By an approver after changing profile, team or policy; during onboarding it starts a new onboarding instead | stays Active | Create or update where granted; disable known accounts no longer granted |
-| Offboarding | By an approver, or by the schedule the day after the end date | → Offboarding → Offboarded | Disable every known account (also one the last comparison no longer listed) and every account the profile grants |
+| Offboarding | By an approver, or by the schedule the day after the end date | → Offboarding → Offboarded | Disable every known account (also one the last comparison no longer listed) and every entitled account |
 
 A new workflow for the same person replaces the open one: its unfinished jobs
 are cancelled. Onboarding and access updates can be cancelled; offboarding

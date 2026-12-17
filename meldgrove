@@ -5,6 +5,24 @@ revision=28c90a24777b84fea731d5a1ff87e15edc2607ec
 cli=9b2a2f338808412315aea6fad182fe5a513982f38c648df5b5efa07ef485d91e
 settings=cd3571a3c14413e4b872bbb0514a02cddf67816b73c16679c2d911ef494541f8
 umask 077
+# IAM defaults to the packaged ZITADEL installer. Keep explicit, versioned
+# root invocations compatible with the external-OIDC installer automation.
+if [ "${1:-}:${2:-}" = install:iam ]; then
+  shift 2
+  case "${1:-}" in
+    --external) shift ;;
+    --bundled|--help|-h) ;;
+    --version)
+      if [ "$(id -u)" != 0 ]; then set -- --bundled "$HOME/.meldgrove-iam" "$@"; fi ;;
+    *)
+      if [ "$(id -u)" = 0 ]; then
+        echo "Run ./meldgrove install iam without sudo for ZITADEL, or specify --external for an existing OpenID Connect provider." >&2
+        exit 1
+      fi
+      set -- --bundled "$HOME/.meldgrove-iam" "$@" ;;
+  esac
+  set -- install iam "$@"
+fi
 case "${1:-}:${2:-}:${3:-}" in
   pilot:*|bundled:*|install:iam:--bundled)
     if [ "$(id -u)" = 0 ]; then echo "Run $1 without sudo." >&2; exit 1; fi

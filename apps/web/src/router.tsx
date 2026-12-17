@@ -1,4 +1,5 @@
-import { createRouter, type RouterHistory } from "@tanstack/react-router";
+import { MyAccessPage } from "./modules/access/requests";
+import { createRoute, createRouter, type RouterHistory } from "@tanstack/react-router";
 import type { QueryClient } from "@tanstack/react-query";
 import { LoadingState } from "@meldgrove/ui/states";
 import { queryClient } from "@/lib/query";
@@ -8,6 +9,7 @@ import { deniedRoute, devSignInRoute, signInRoute } from "@/routes/sign-in";
 import { appRoutes } from "@/modules";
 
 const routeTree = rootRoute.addChildren([
+  createRoute({ getParentRoute: () => rootRoute, path: "/my-access", component: MyAccessPage }),
   signInRoute,
   devSignInRoute,
   deniedRoute,

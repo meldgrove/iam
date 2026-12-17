@@ -187,7 +187,13 @@ services:
             "iam",
             "iam",
             """
-            CREATE TABLE iam_user(id bigint PRIMARY KEY,role text);
+            CREATE TABLE iam_user(id bigint PRIMARY KEY,role text,person_id bigint);
+            CREATE TABLE iam_managed_app(app text);
+            CREATE TABLE iam_access_group(id bigint);
+            CREATE TABLE iam_access_source(id bigint);
+            CREATE TABLE iam_access_target(id bigint);
+            CREATE TABLE iam_person_teams(id bigint);
+            CREATE TABLE iam_person(id bigint,status text,access_profile_id bigint);
             INSERT INTO iam_user VALUES (1,'superadmin');
             CREATE TABLE iam_staff_revision(id int,active boolean,policy jsonb);
             INSERT INTO iam_staff_revision VALUES

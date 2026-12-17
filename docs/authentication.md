@@ -3,8 +3,8 @@
 The sign-in provider proves who someone is. The app's own users decide what
 they may do: a person signs in only when an active app user exists for them.
 
-For [IAM passkeys](native-login.md), start fresh or [transfer one independent
-superadmin](native-login.md#transfer-one-independent-superadmin). The external provider setup
+Start with [ZITADEL](bundled.md) for a new installation. Existing
+[IAM passkey installations](native-login.md) keep their issuer. The external provider setup
 and migration instructions below apply to direct external sign-in.
 
 ## Roles

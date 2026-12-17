@@ -1,5 +1,6 @@
-import { and, asc, eq, inArray } from "drizzle-orm";
+import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import {
+  accessTargets,
   connections,
   personTeams,
   profileGrantGroups,
@@ -13,23 +14,26 @@ import {
 } from "../db/schema";
 import { q } from "../db/tx";
 import { isProvisioning } from "./connections";
+import { memberships } from "./access-groups";
+import { staffGroupsAbove } from "./staff-groups";
 import { hasAccess } from "./people";
 
 /**
  * Desired access: which accounts and groups a person should have.
  *
- * Access comes from two places. A person's access profile grants an account
+ * Access is additive. A person's access profile or access group grants an account
  * at each of its connections, with groups. Each team the person is in adds
- * its groups, but only at connections where the profile grants an account. People
+ * its groups, but only at connections where the person gets an account. People
  * without access (planned, offboarding, offboarded, archived) should have
  * nothing.
  *
- * Managed groups are all groups any profile or team references. The app
+ * Managed groups are all groups any profile, access group or team references. The app
  * adds and removes only managed groups; other memberships in a connected app
  * are left alone.
  */
 
 export class Grant {
+  readonly sources = new Set<string>();
   readonly groups = new Map<string, ProviderGroup>();
   /** Why each group applies: "profile" or "team". */
   readonly reasons = new Map<string, Set<string>>();
@@ -73,18 +77,20 @@ export async function entitledAccess(
   options: { includeDisabled?: boolean } = {},
 ): Promise<Map<number, Grant>> {
   const grants = new Map<number, Grant>();
-  if (person.accessProfileId === null) return grants;
-  const rows = await q()
-    .select({ grantId: profileGrants.id, connection: connections })
-    .from(profileGrants)
-    .innerJoin(connections, eq(connections.id, profileGrants.connectionId))
-    .where(
-      and(
-        eq(profileGrants.profileId, person.accessProfileId),
-        options.includeDisabled ? undefined : eq(connections.enabled, true),
-      ),
-    )
-    .orderBy(asc(connections.name), asc(profileGrants.id));
+  const rows =
+    person.accessProfileId === null
+      ? []
+      : await q()
+          .select({ grantId: profileGrants.id, connection: connections })
+          .from(profileGrants)
+          .innerJoin(connections, eq(connections.id, profileGrants.connectionId))
+          .where(
+            and(
+              eq(profileGrants.profileId, person.accessProfileId),
+              options.includeDisabled ? undefined : eq(connections.enabled, true),
+            ),
+          )
+          .orderBy(asc(connections.name), asc(profileGrants.id));
   const grantIds = rows.map((row) => row.grantId);
   const groups =
     grantIds.length === 0
@@ -98,10 +104,38 @@ export async function entitledAccess(
   for (const row of rows) {
     if (!isProvisioning(row.connection)) continue;
     const grant = new Grant(row.connection);
+    grant.sources.add("Profile");
     for (const item of groups) {
       if (item.grantId === row.grantId && !item.group.missing) grant.add(item.group, "profile");
     }
     grants.set(row.connection.id, grant);
+  }
+  const targets = await q()
+    .select({
+      connection: connections,
+      group: providerGroups,
+      reason: sql<string>`g.name || ' (' || m.via || ')'`,
+    })
+    .from(accessTargets)
+    .innerJoin(connections, eq(connections.id, accessTargets.connectionId))
+    .innerJoin(sql`iam_access_group g`, sql`g.id=${accessTargets.groupId}`)
+    .innerJoin(sql`${memberships()} m`, sql`m.group_id=g.id`)
+    .leftJoin(
+      providerGroups,
+      and(eq(providerGroups.id, accessTargets.providerId), eq(providerGroups.connectionId, connections.id)),
+    )
+    .where(
+      and(sql`m.person_id=${person.id}`, options.includeDisabled ? undefined : eq(connections.enabled, true)),
+    );
+  // An ordinary account grant must never turn a dormant team assignment
+  // into a staff role. Recheck mappings in case the provider changed.
+  const protectedGroups = targets.length ? await staffGroupsAbove({ role: "viewer" }) : new Map();
+  for (const { connection, group, reason } of targets) {
+    if (!isProvisioning(connection)) continue;
+    const grant = grants.get(connection.id) ?? new Grant(connection);
+    grant.sources.add(reason);
+    if (group && !group.missing && !protectedGroups.has(group.id)) grant.add(group, reason);
+    grants.set(connection.id, grant);
   }
   const teamRows = await q()
     .select({ group: providerGroups })
@@ -110,11 +144,14 @@ export async function entitledAccess(
     .innerJoin(providerGroups, eq(providerGroups.id, teamGroups.providerGroupId))
     .where(and(eq(personTeams.personId, person.id), eq(providerGroups.missing, false)))
     .orderBy(asc(providerGroups.path), asc(providerGroups.name), asc(providerGroups.id));
-  for (const { group } of teamRows) grants.get(group.connectionId)?.add(group, "team");
+  for (const { group } of teamRows) {
+    const grant = grants.get(group.connectionId);
+    if (grant && (grant.sources.has("Profile") || !protectedGroups.has(group.id))) grant.add(group, "team");
+  }
   return grants;
 }
 
-/** Teams can add groups, but only a profile can grant the account itself. */
+/** Profiles granting the account directly. Access groups are resolved separately. */
 export async function grantingProfiles(connectionId: number): Promise<Set<number>> {
   const rows = await q()
     .select({ profileId: profileGrants.profileId, adapter: connections.adapter })
@@ -131,7 +168,7 @@ export async function desiredAccess(
   return entitledAccess(person);
 }
 
-/** The groups of the connection that any profile or team references. */
+/** The provider groups that any profile, team or access group references. */
 export async function managedGroupIds(connectionId: number): Promise<Set<string>> {
   const fromProfiles = await q()
     .selectDistinct({ externalId: providerGroups.externalId })
@@ -143,7 +180,12 @@ export async function managedGroupIds(connectionId: number): Promise<Set<string>
     .from(providerGroups)
     .innerJoin(teamGroups, eq(teamGroups.providerGroupId, providerGroups.id))
     .where(eq(providerGroups.connectionId, connectionId));
-  return new Set([...fromProfiles, ...fromTeams].map((row) => row.externalId));
+  const fromGroups = await q()
+    .selectDistinct({ externalId: providerGroups.externalId })
+    .from(providerGroups)
+    .innerJoin(accessTargets, eq(accessTargets.providerId, providerGroups.id))
+    .where(eq(providerGroups.connectionId, connectionId));
+  return new Set([...fromProfiles, ...fromTeams, ...fromGroups].map((row) => row.externalId));
 }
 
 /** The JSON form of desired access a workflow keeps. */

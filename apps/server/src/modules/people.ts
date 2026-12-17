@@ -1,3 +1,5 @@
+import type { Grant } from "../engine/policy";
+import { membershipsOf, signIns } from "../engine/access-groups";
 import { Hono } from "hono";
 import { and, asc, eq, inArray, ne, or, sql, type SQL } from "drizzle-orm";
 import {
@@ -21,6 +23,7 @@ import {
   jobs,
   people,
   personTeams,
+  providerGroups,
   tasks,
   teams,
   workflows,
@@ -126,7 +129,8 @@ router.get("/people/:id", async (c) => {
       : await q().select().from(connections).where(eq(connections.id, person.sourceConnectionId));
   const personAccounts = await q().select().from(accounts).where(eq(accounts.personId, person.id));
   const byConnection = new Map(personAccounts.map((account) => [account.connectionId, account]));
-  const entitled = await entitledAccess(person);
+  const ended = ["offboarding", "offboarded", "archived"].includes(person.status);
+  const entitled = ended ? new Map<number, Grant>() : await entitledAccess(person);
   const connectionIds = [...new Set([...entitled.keys(), ...byConnection.keys()])];
   const shown =
     connectionIds.length === 0
@@ -136,6 +140,12 @@ router.get("/people/:id", async (c) => {
           .from(connections)
           .where(inArray(connections.id, connectionIds))
           .orderBy(asc(connections.name));
+  const labels = new Map(
+    (connectionIds.length
+      ? await q().select().from(providerGroups).where(inArray(providerGroups.connectionId, connectionIds))
+      : []
+    ).map((g) => [g.connectionId + ":" + g.externalId, g.path || g.name]),
+  );
   const accessRows: AccessRow[] = shown.map((connection) => {
     const grant = entitled.get(connection.id);
     const account = byConnection.get(connection.id);
@@ -143,6 +153,7 @@ router.get("/people/:id", async (c) => {
       connection: { id: connection.id, name: connection.name },
       grant: grant
         ? {
+            sources: [...grant.sources],
             groups: [...grant.groups.values()].map((group) => ({
               label: group.path || group.name,
               reasons: [...(grant.reasons.get(group.externalId) ?? [])].sort(),
@@ -154,6 +165,8 @@ router.get("/people/:id", async (c) => {
             label: account.username || account.email || "",
             status: account.status,
             observedAt: iso(account.observedAt),
+            groups:
+              account.observedGroups?.map((key) => labels.get(connection.id + ":" + key) ?? key) ?? null,
           }
         : null,
     };
@@ -190,6 +203,12 @@ router.get("/people/:id", async (c) => {
     onboardingPaused: person.onboardingPaused,
     today: today(),
     accessRows,
+    accessGroups: ended
+      ? []
+      : (await membershipsOf(person.id)).map(
+          (g) => g.name + " · " + g.via + (g.until ? " through " + g.until : ""),
+        ),
+    signIns: (await signIns(person.id)).map((a) => [a.app, ...a.groups].join(" · ")),
     workflows: await workflowRows(eq(workflows.personId, person.id), 20),
     openJobs: await jobRows(and(eq(jobs.personId, person.id), inArray(jobs.status, [...OPEN_JOB_STATUSES]))),
     tasks: await taskRows(eq(tasks.personId, person.id), 20),

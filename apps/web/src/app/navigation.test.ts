@@ -15,7 +15,15 @@ describe("navigation", () => {
     expect(groups.some((group) => group.admin)).toBe(false);
     for (const role of ["admin", "superadmin"] as const) {
       const nav = navigationFor({ isAdmin: true, role });
-      expect(nav.filter((group) => !group.admin)).toEqual(groups);
+      expect(nav.flatMap((group) => group.items).some((item) => item.to === "/access-requests")).toBe(true);
+      expect(
+        nav
+          .filter((group) => !group.admin)
+          .map((group) => ({
+            ...group,
+            items: group.items.filter((item) => item.to !== "/access-requests"),
+          })),
+      ).toEqual(groups);
       const admin = nav.find((group) => group.admin)!;
       expect(admin.items[0]?.to).toBe("/admin/users");
       expect(admin.items.some((item) => item.to === "/audit")).toBe(role === "superadmin");

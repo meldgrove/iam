@@ -34,6 +34,8 @@ function nativePolicy() {
 }
 
 async function bootstrap(email: string) {
+  if (config().NODE_ENV === "production")
+    throw conflict("Use bundled ZITADEL or an external OpenID Connect provider for a new installation.");
   const policy = nativePolicy();
   const actor = operator("cli native bootstrap");
   await q().execute(sql`select pg_advisory_xact_lock(hashtext('iam.staff'))`);

@@ -18,7 +18,7 @@ export type NavGroup = { label?: string; admin?: boolean; items: NavItem[] };
  * policy; admins also the admin section. The main action ("Add person")
  * sits in the header of the people page.
  */
-export function navigationFor(me: Pick<Me, "isAdmin" | "role" | "nativeSignIn">): NavGroup[] {
+export function navigationFor(me: Pick<Me, "isAdmin" | "role" | "nativeSignIn" | "myAccess">): NavGroup[] {
   const superadmin = me.role === "superadmin";
   const groups: NavGroup[] = [
     {
@@ -36,6 +36,10 @@ export function navigationFor(me: Pick<Me, "isAdmin" | "role" | "nativeSignIn">)
       items: [
         { label: "Access profiles", to: "/profiles", shortcut: "a" },
         { label: "Teams", to: "/teams" },
+        { label: "Access groups", to: "/access-groups" },
+        { label: "Applications", to: "/applications" },
+        ...(me.role !== "viewer" ? [{ label: "Access requests", to: "/access-requests" }] : []),
+        ...(me.myAccess ? [{ label: "My access", to: "/my-access" }] : []),
       ],
     },
   ];

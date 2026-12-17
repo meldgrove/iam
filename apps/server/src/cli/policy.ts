@@ -1,7 +1,8 @@
 import { profileInputSchema, teamInputSchema } from "@iam/shared/api/iam";
 import { PERSON_TYPE_LABELS } from "@iam/shared/labels";
 import { eq } from "drizzle-orm";
-import { accessProfiles, teams } from "../db/schema";
+import { reviewChange } from "../engine/review";
+import { accessProfiles, people, teams } from "../db/schema";
 import { q } from "../db/tx";
 import { operator } from "../engine/audit";
 import { takeMembersFromGroups } from "../engine/teams";
@@ -16,6 +17,7 @@ import {
   saveTeam,
   teamDetail,
   teamList,
+  teamRoster,
 } from "../modules/policy";
 import { idOption, json, parseArgs, readJsonBody, run, UsageError, type Io } from "./command";
 
@@ -85,6 +87,19 @@ export async function runGroups(args: string[], io: Io): Promise<number> {
   });
 }
 
+// Print the same preview as the web app, leaving stdout machine-readable.
+async function reviewed<T>(io: Io, action: () => Promise<T>) {
+  try {
+    return await action();
+  } catch (error) {
+    if (error instanceof AppError && error.code === "review_access") {
+      io.out(json(error.extra));
+      io.err("Review the affected people, then repeat with --review and the returned hash.\n");
+    }
+    throw error;
+  }
+}
+
 /** A team's edit form: the body for `apply`, with the groups' labels to read. */
 async function teamForm(id: number) {
   const team = await found(`No team has the ID ${id}.`, () => teamDetail(id));
@@ -126,22 +141,45 @@ export async function runTeams(args: string[], io: Io): Promise<number> {
         return;
       }
       case "apply": {
-        const id = idOption(parseArgs(rest, { positionals: 0, options: ["--id"] }), false);
+        const parsed = parseArgs(rest, { positionals: 0, options: ["--id", "--review"] });
+        const id = idOption(parsed, false);
         const actor = operator(`cli teams apply${id === undefined ? "" : ` --id ${id}`}`);
         const input = parseWith(teamInputSchema, await readJsonBody(io));
         if (id !== undefined && !(await exists(teams, id)))
           throw new AppError(404, "not_found", `No team has the ID ${id}.`);
         const groups = await choosable();
         input.groupIds = input.groupIds.filter((groupId) => groups.has(groupId));
-        const saved = await saveTeam(id ?? null, input, actor);
+        const save = () => saveTeam(id ?? null, input, actor);
+        const saved =
+          id === undefined
+            ? await save()
+            : await reviewed(io, () =>
+                reviewChange(
+                  actor,
+                  ["team", id, input],
+                  parsed.options.get("--review"),
+                  save,
+                  teamRoster(id),
+                ),
+              );
         io.err(`Saved team ${input.name}. ID: ${saved}\n`);
         io.out(json(await teamForm(saved)));
         return;
       }
       case "remove": {
-        const id = idOption(parseArgs(rest, { positionals: 0, options: ["--id"] }), true)!;
+        const parsed = parseArgs(rest, { positionals: 0, options: ["--id", "--review"] });
+        const id = idOption(parsed, true)!;
+        const actor = operator(`cli teams remove --id ${id}`);
         const message = await found(`No team has the ID ${id}.`, () =>
-          deleteTeam(id, operator(`cli teams remove --id ${id}`)),
+          reviewed(io, () =>
+            reviewChange(
+              actor,
+              ["remove team", id],
+              parsed.options.get("--review"),
+              () => deleteTeam(id, actor),
+              teamRoster(id),
+            ),
+          ),
         );
         io.err(`${message}\n`);
         return;
@@ -206,7 +244,8 @@ export async function runProfiles(args: string[], io: Io): Promise<number> {
         return;
       }
       case "apply": {
-        const id = idOption(parseArgs(rest, { positionals: 0, options: ["--id"] }), false);
+        const parsed = parseArgs(rest, { positionals: 0, options: ["--id", "--review"] });
+        const id = idOption(parsed, false);
         const actor = operator(`cli profiles apply${id === undefined ? "" : ` --id ${id}`}`);
         const input = parseWith(profileInputSchema, await readJsonBody(io));
         if (id !== undefined && !(await exists(accessProfiles, id)))
@@ -214,8 +253,20 @@ export async function runProfiles(args: string[], io: Io): Promise<number> {
         const groups = await choosable();
         for (const grant of input.grants)
           grant.groupIds = grant.groupIds.filter((groupId) => groups.has(groupId));
-        const saved = await saveProfile(id ?? null, input, actor);
-        io.err(`Saved ${input.name}. ID: ${saved}. Start access updates for its people to apply changes.\n`);
+        const save = () => saveProfile(id ?? null, input, actor);
+        const saved =
+          id === undefined
+            ? await save()
+            : await reviewed(io, () =>
+                reviewChange(
+                  actor,
+                  ["profile", id, input],
+                  parsed.options.get("--review"),
+                  save,
+                  eq(people.accessProfileId, id),
+                ),
+              );
+        io.err(`Saved ${input.name}. ID: ${saved}.\n`);
         io.out(json(await profileForm(saved)));
         return;
       }

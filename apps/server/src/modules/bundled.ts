@@ -1,3 +1,4 @@
+import { assignments } from "../engine/access-groups";
 import { createHash } from "node:crypto";
 import { sql, eq } from "drizzle-orm";
 import { Hono } from "hono";
@@ -22,11 +23,6 @@ const access = z.object({
   sub: identifier,
   sid: identifier.optional(),
 });
-const assignments = () => sql`SELECT a.subject,a.app,a.groups,concat(b.user_id,':',a.version) AS revision
- FROM bundled_assignments a JOIN bundled_accounts b USING(subject)
- JOIN bundled_access s USING(subject)
- WHERE s.issuer=${config().oidcIssuer} AND s.client=${config().OIDC_CLIENT_ID}`;
-
 bundledStatus.post("/:kind", bodyLimit({ maxSize: 4096 }), async (c) => {
   c.header("cache-control", "no-store");
   const { IAM_BUNDLED, oidcIssuer: issuer } = config();
@@ -69,7 +65,7 @@ bundledStatus.post("/:kind", bodyLimit({ maxSize: 4096 }), async (c) => {
     issuer,
     sub,
     client_id,
-    groups: grant.groups,
+    groups: grant.groups ?? [],
     revision: grant.revision,
     protected: true,
   });
@@ -119,11 +115,11 @@ bundledAdmin.get("/:id", async (c) => {
   if (!config().IAM_BUNDLED) throw notFound();
   const id = idParam(c);
   const { rows } = await q()
-    .execute(sql`SELECT c.app, a.groups,b.login,b.subject, w.pending, h.revision::text AS recovery,
+    .execute(sql`SELECT c.app, a.groups,(ma.app IS NOT NULL AND u.person_id IS NOT NULL) AS managed,(w.subject IS NOT NULL) AS "recoveryRequired", b.login,b.subject, w.pending, h.revision::text AS recovery,
  NOT EXISTS(SELECT FROM iam_user u JOIN iam_staff_revision r ON r.active
    WHERE u.id=b.user_id AND u.last_login>=r.created_at) AS onboarding
  FROM (VALUES(1)) AS base(n) LEFT JOIN bundled_clients c ON true LEFT JOIN bundled_accounts b ON b.user_id=${id}
- LEFT JOIN bundled_assignments a ON a.app=c.app AND a.subject=b.subject
+ LEFT JOIN iam_user u ON u.id=b.user_id LEFT JOIN iam_managed_app ma ON ma.app=c.app LEFT JOIN bundled_assignments a ON a.app=c.app AND a.subject=b.subject
  LEFT JOIN bundled_revocations w ON w.subject=b.subject
  LEFT JOIN bundled_open_recoveries h ON h.subject=b.subject ORDER BY c.app`);
   return c.json(rows);
@@ -168,6 +164,16 @@ bundledAdmin.post("/:id", async (c) => {
       await lockBundledEditor(actor, id);
       const [target] = await q().select().from(users).where(eq(users.id, id));
       if (!target?.isActive || target.oidcSubject !== subject) throw refused();
+      if (
+        target.personId &&
+        (await q().execute(sql`SELECT FROM iam_managed_app WHERE app=${op.app}`)).rowCount
+      ) {
+        if (
+          op.groups?.length !== 0 ||
+          !(await q().execute(sql`SELECT FROM bundled_revocations WHERE subject=${subject}`)).rowCount
+        )
+          throw new AppError(409, "policy", "Manage this app through access groups.");
+      }
       const registered = await q().execute(sql`SELECT FROM bundled_clients WHERE app=${op.app}`);
       if (!registered.rowCount) throw refused();
       await q().execute(sql`DELETE FROM bundled_assignments WHERE subject=${subject} AND app=${op.app}`);

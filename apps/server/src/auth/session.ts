@@ -1,5 +1,5 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
-import { and, eq, gt, lt, sql } from "drizzle-orm";
+import { and, eq, gt, lt, or, sql } from "drizzle-orm";
 import type { Context } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { config } from "../config";
@@ -31,6 +31,19 @@ const sessionCookie = () => cookieName("iam_session");
 
 const hash = (token: string) => createHash("sha256").update(token).digest("hex");
 
+// A personal cookie must not be usable as an approval credential, including
+// by an earlier release or the bundled recovery service.
+const personalHash = (token: string) =>
+  createHmac("sha256", config().AUTH_SECRET)
+    .update("my-access:" + token)
+    .digest("hex");
+function sessionId(token: string, includePersonal: boolean) {
+  const staff = and(eq(sessions.id, hash(token)), eq(sessions.personal, false));
+  return includePersonal
+    ? or(staff, and(eq(sessions.id, personalHash(token)), eq(sessions.personal, true)))
+    : staff;
+}
+
 export function secureCookies(): boolean {
   return config().APP_URL.startsWith("https://");
 }
@@ -45,6 +58,7 @@ export async function startSession(
   user: Pick<User, "id">,
   idToken = "",
   verification?: { revision: string; expiresAt: Date },
+  personal = false,
 ): Promise<Date | null> {
   const token = randomBytes(32).toString("base64url");
   if (!verification && !(await devLoginEnabled())) return null;
@@ -61,18 +75,19 @@ export async function startSession(
     const [active] = await tx
       .select({ id: users.id })
       .from(users)
-      .where(and(eq(users.id, user.id), eq(users.isActive, true), iamAccess()))
+      .where(and(eq(users.id, user.id), eq(users.isActive, true), iamAccess(personal)))
       // Not "share": two sign-ins of one user would both hold it, then
       // deadlock on last_login. This one waits for the other, and for a
       // deactivation, before writing its session.
       .for("no key update");
     if (!active) return false;
     await tx.insert(sessions).values({
-      id: hash(token),
+      id: personal ? personalHash(token) : hash(token),
       userId: user.id,
       expiresAt,
       idToken: config().IAM_NATIVE ? encrypt(idToken) : idToken,
       staffRevision: verification?.revision,
+      personal,
     });
     // The same time in both: a later last_login comes from the Django
     // version after a rollback (endSessionsBeforeDjangoSignIns).
@@ -96,7 +111,10 @@ export async function startSession(
 }
 
 /** The signed-in user of the request and the provider's ID token of the session, or null. */
-export async function currentSession(c: Context): Promise<{ user: User; idToken: string } | null> {
+export async function currentSession(
+  c: Context,
+  personal = false,
+): Promise<{ user: User; idToken: string } | null> {
   const token = getCookie(c, sessionCookie());
   if (!token || token.length > 200) return null;
   const [row] = await getDb()
@@ -105,10 +123,10 @@ export async function currentSession(c: Context): Promise<{ user: User; idToken:
     .innerJoin(users, eq(users.id, sessions.userId))
     .where(
       and(
-        eq(sessions.id, hash(token)),
+        sessionId(token, personal),
         gt(sessions.expiresAt, new Date()),
         eq(users.isActive, true),
-        iamAccess(),
+        iamAccess(personal),
       ),
     );
   if (!row) return null;
@@ -171,7 +189,7 @@ export async function endSession(c: Context): Promise<string> {
   if (!token || token.length > 200) return "";
   const [row] = await q()
     .delete(sessions)
-    .where(eq(sessions.id, hash(token)))
+    .where(sessionId(token, true))
     .returning({ idToken: sessions.idToken, revision: sessions.staffRevision });
   // When the provider changes, never send a previous issuer's ID token
   // to the current provider as a sign-out hint.

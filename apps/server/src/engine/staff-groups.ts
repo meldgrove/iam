@@ -77,7 +77,7 @@ async function groupsDecideRoles(): Promise<boolean> {
  * The groups that give a role above the actor's, also those of a connection
  * that is off and those the last import missed: both can come back.
  */
-async function staffGroupsAbove(actor: Pick<User, "role">): Promise<Map<number, StaffGroup>> {
+export async function staffGroupsAbove(actor: Pick<User, "role">): Promise<Map<number, StaffGroup>> {
   const result = new Map<number, StaffGroup>();
   if (!(await groupsDecideRoles())) return result;
   const signIn = (await q().select().from(connections)).filter(managesSignIn).map((row) => row.id);

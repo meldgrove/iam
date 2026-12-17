@@ -217,6 +217,31 @@ async function cancelReplacedGroupTasks(
   return ids;
 }
 
+// Shared policy edits and expirations only replace work at the reviewed
+// connections. Leave other open tasks and removal holds in their workflows.
+export async function replaceJobs(personId: number, connectionIds: number[], actor: Actor) {
+  const rows = await q()
+    .select()
+    .from(jobs)
+    .where(
+      and(
+        eq(jobs.personId, personId),
+        inArray(jobs.connectionId, connectionIds),
+        inArray(jobs.status, [...OPEN_JOB_STATUSES]),
+      ),
+    )
+    .orderBy(jobs.id)
+    .for("update");
+  const affected = new Set<number>();
+  for (const row of rows) {
+    if (row.status === "running") continue;
+    await cancelJob(await loadState(row), { actor, note: "Replaced by a newer access update." });
+    affected.add(row.workflowId);
+  }
+  for (const id of affected) await refreshWorkflow(id);
+  return [...affected];
+}
+
 /**
  * Cancels the workflow and its unfinished jobs. The cancel comes too late
  * for a running job: its change may already have happened in the connected
@@ -426,12 +451,15 @@ async function settle(job: Pick<Job, "workflowId">, ...newTasks: (Task | null)[]
 export const seams = { refreshWorkflow };
 
 /** Whether a newer workflow replaced the job's (or it was cancelled). */
-async function replaced(job: Pick<Job, "workflowId">): Promise<boolean> {
+async function replaced(job: Pick<Job, "workflowId" | "id" | "personId" | "connectionId">): Promise<boolean> {
   const [row] = await q()
-    .select({ status: workflows.status })
+    .select({
+      status: workflows.status,
+      newer: sql<boolean>`EXISTS (SELECT FROM ${jobs} WHERE person_id=${job.personId} AND connection_id=${job.connectionId} AND id>${job.id})`,
+    })
     .from(workflows)
     .where(eq(workflows.id, job.workflowId));
-  return row?.status === "cancelled";
+  return row?.status === "cancelled" || !!row?.newer;
 }
 
 /**
@@ -938,11 +966,7 @@ async function fail(job: JobState, message: string, retryable: boolean): Promise
  */
 async function workflowIsCurrent(job: JobState): Promise<boolean> {
   await lockPerson(job.personId);
-  const [row] = await q()
-    .select({ id: workflows.id })
-    .from(workflows)
-    .where(and(eq(workflows.id, job.workflowId), ne(workflows.status, "cancelled")));
-  return row !== undefined;
+  return !(await replaced(job));
 }
 
 /** The account step is done; hands the unfinished groups to a person. */

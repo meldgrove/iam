@@ -1,10 +1,13 @@
-# Install IAM with passkeys
+# Legacy IAM passkeys
+
+For existing installations and development fixtures only. New installations
+use [bundled ZITADEL](bundled.md) or [external OIDC](authentication.md).
 
 IAM can serve as the only OpenID Connect issuer. The same image runs a login process and the administration app
 on separate HTTPS origins. Both share one PostgreSQL database. The login process
 uses `oidc-provider` for OpenID Connect and SimpleWebAuthn for passkeys.
 
-[Direct external sign-in](authentication.md) remains the default. Existing installations
+Existing installations
 with one independent local superadmin can [transfer that user](#transfer-one-independent-superadmin). There is no provider
 fallback, email linking or automatic migration. Keycloak and other account
 provisioning connections are separate from sign-in.

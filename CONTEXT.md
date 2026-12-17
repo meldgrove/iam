@@ -33,14 +33,18 @@ explains how the pieces work together.
   group catalog, or added by hand for apps without a group API.
 - **Access profile**: the accounts, with groups, a kind of person gets. One
   profile can be the default for each person type.
+- **Access group**: a named set of account, provider group and sign-in
+  grants. Membership comes from a profile, a team or a direct assignment.
+- **Access request**: a person's request to join a published access group.
+  A different approver or admin grants or rejects it.
 - **Team**: a group of people; a person can be in several. Its groups apply
-  at every connection where the member's profile grants an account. Made by
+  at every connection where the member has an account grant. Made by
   hand, or from groups: a connection's Teams setting names a group path, and
   the group import makes a team of each group directly below it. Such a team
   takes its name from the group and keeps that group among its groups.
-- **Desired access**: what profile and teams grant, for people whose status
+- **Desired access**: what profiles, teams and access groups grant, for people whose status
   allows access; nothing for everyone else.
-- **Managed group**: a group any profile or team uses. The app adds and
+- **Managed group**: a provider group any profile, team or access group uses. The app adds and
   removes only managed groups.
 - **Account**: an account in a connected app, linked to a person or not, with
   the status and groups the app last saw. Linked to at most one person;
