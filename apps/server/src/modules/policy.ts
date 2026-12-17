@@ -27,7 +27,7 @@ import {
 import { atomic, q } from "../db/tx";
 import type { AppEnv } from "../http/env";
 import { idParam, jsonBody, requireRole } from "../http/middleware";
-import { AppError, notFound, validationError } from "../http/errors";
+import { AppError, notFound, validationError } from "../core/errors";
 import { record, type Operator } from "../engine/audit";
 import { adapterClassOf, isProvisioning, supportsGroups } from "../engine/connections";
 import { fullName } from "../engine/people";

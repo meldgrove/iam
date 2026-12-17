@@ -1,9 +1,11 @@
 import type { ZodError, z } from "zod";
 
 /**
- * An error with an HTTP status and a stable code. Services throw these; the
- * app's error handler turns them into `{ error: { code, message, fields } }`.
- * Messages are shown to people: keep them short and free of internal details.
+ * A refusal: the reason a person or a command is told, an HTTP status and a
+ * stable code. Every layer throws it and nobody translates it: the web app's
+ * error handler answers `{ error: { code, message, fields } }`, a command
+ * prints it and exits with 1 (cli/command.ts). Messages are shown to people:
+ * keep them short and free of internal details.
  */
 export class AppError extends Error {
   constructor(

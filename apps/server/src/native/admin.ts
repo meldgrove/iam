@@ -16,7 +16,7 @@ import {
 import { q } from "../db/tx";
 import { fullName } from "../engine/people";
 import type { AppEnv } from "../http/env";
-import { AppError, notFound } from "../http/errors";
+import { AppError, notFound } from "../core/errors";
 import { idParam, jsonBody, requireRole } from "../http/middleware";
 import { disableClient, saveClient } from "./clients";
 import { changeIdentity, enrollPerson, isPrivileged } from "./enrollment";

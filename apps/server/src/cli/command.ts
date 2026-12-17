@@ -1,5 +1,5 @@
 import { CONCURRENT_CHANGE_MESSAGE, isConcurrentChange } from "../db/errors";
-import { AppError } from "../http/errors";
+import { AppError } from "../core/errors";
 import { logger } from "../logger";
 
 /**

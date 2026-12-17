@@ -14,7 +14,7 @@ import {
 } from "../db/schema";
 import { atomic, q } from "../db/tx";
 import { operator, record } from "../engine/audit";
-import { conflict } from "../http/errors";
+import { conflict } from "../core/errors";
 import { approveIdentity, changeIdentity, isPrivileged } from "../native/enrollment";
 import { nativeAccount } from "../native/directory";
 import { json, readJsonBody, run, UsageError, type Io } from "./command";

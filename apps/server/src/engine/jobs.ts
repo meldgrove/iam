@@ -9,6 +9,7 @@ import {
 } from "@iam/shared/labels";
 import { config } from "../config";
 import { SecretUnreadable } from "../core/crypto";
+import { AppError } from "../core/errors";
 import {
   AdapterError,
   AdapterKind,
@@ -1140,9 +1141,9 @@ async function handToPerson(job: JobState): Promise<Task | null> {
 // -- operator actions --------------------------------------------------------------
 
 /** An operator's action cannot run; the message says why. */
-export class ActionError extends Error {
+export class ActionError extends AppError {
   constructor(message: string) {
-    super(message);
+    super(409, "action", message);
     this.name = "ActionError";
   }
 }

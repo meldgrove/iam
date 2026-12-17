@@ -8,7 +8,7 @@ import { nativeIdentities, people, sessions, users, type User } from "../db/sche
 import { atomic, q } from "../db/tx";
 import type { AppEnv } from "../http/env";
 import { idParam, jsonBody, requireRole } from "../http/middleware";
-import { AppError, notFound, validationError } from "../http/errors";
+import { AppError, notFound, validationError } from "../core/errors";
 import { record } from "../engine/audit";
 import { fullName } from "../engine/people";
 import { iso } from "./rows";

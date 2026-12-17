@@ -8,7 +8,7 @@ import { freshNativeSession } from "../native/session";
 import { currentSession } from "../auth/session";
 import { logger } from "../logger";
 import type { AppEnv } from "./env";
-import { AppError, badRequest, parseWith, unauthorized } from "./errors";
+import { AppError, badRequest, parseWith, unauthorized } from "../core/errors";
 
 export const requestId: MiddlewareHandler<AppEnv> = async (c, next) => {
   const incoming = c.req.header("x-request-id");

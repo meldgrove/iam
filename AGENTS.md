@@ -32,6 +32,8 @@ labels). One image runs `migrate`, `web`, `worker` and the optional `login` proc
   Django version still runs after a rollback. Migrations: `npm run db:generate`.
 - Every change by a person or the worker writes an audit event without secret
   values.
+- To refuse something, throw an `AppError` (`core/errors.ts`) where the rule is,
+  also in the engine: pages and commands show its message untranslated.
 - The web app shows its pages in the app frame of `@meldgrove/ui`; the update
   button and the "Updates" card come from the package too. Secrets use its
   `SecretField`/`SecretInput`. Admin routes for updates: `/api/v1/admin/updates`,

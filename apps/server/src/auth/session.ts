@@ -9,7 +9,7 @@ import { atomic, q } from "../db/tx";
 import { encrypt } from "../core/crypto";
 import { activeNativeSession, nativeHint } from "../native/session";
 import { bundledClaims, bundledSession } from "./bundled";
-import { AppError } from "../http/errors";
+import { AppError } from "../core/errors";
 import { activePolicy, devLoginEnabled, iamAccess } from "./policy";
 
 /**

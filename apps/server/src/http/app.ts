@@ -5,7 +5,7 @@ import { secureHeaders } from "hono/secure-headers";
 import { bodyLimit } from "hono/body-limit";
 import { ZodError } from "zod";
 import type { AppEnv } from "./env";
-import { AppError, zodFieldErrors } from "./errors";
+import { AppError, zodFieldErrors } from "../core/errors";
 import { authenticate, requestId, requestLog, sameOrigin } from "./middleware";
 import { styleSources } from "./csp";
 import { compression } from "./compression";

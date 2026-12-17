@@ -4,10 +4,10 @@ import { WORKFLOW_KIND_LABELS } from "@iam/shared/labels";
 import { accessProfiles, people, type WorkflowKind } from "../db/schema";
 import { q } from "../db/tx";
 import { operator } from "../engine/audit";
-import { LifecycleError, startWorkflow } from "../engine/lifecycle";
+import { startWorkflow } from "../engine/lifecycle";
 import { fullName } from "../engine/people";
 import { teamIdsOf, teamNames, teamsOf } from "../engine/teams";
-import { AppError, parseWith } from "../http/errors";
+import { AppError, parseWith } from "../core/errors";
 import { addPerson, cleanPerson, personOr404, updatePerson } from "../modules/people";
 import { idOption, json, parseArgs, readJsonBody, run, UsageError, type Io } from "./command";
 
@@ -124,16 +124,11 @@ async function start(args: string[], io: Io) {
   }
   const id = idOption(parsed, true)!;
   await found(id, () => personOr404(id));
-  try {
-    const workflow = await startWorkflow(id, kind as WorkflowKind, {
-      actor: operator(`cli people start ${kind} --id ${id}`),
-    });
-    io.err(`Started ${WORKFLOW_KIND_LABELS[workflow.kind].toLowerCase()}. Workflow ID: ${workflow.id}\n`);
-    io.out(json({ workflowId: workflow.id, kind: workflow.kind, status: workflow.status }));
-  } catch (error) {
-    if (error instanceof LifecycleError) throw new AppError(409, "lifecycle", error.message);
-    throw error;
-  }
+  const workflow = await startWorkflow(id, kind as WorkflowKind, {
+    actor: operator(`cli people start ${kind} --id ${id}`),
+  });
+  io.err(`Started ${WORKFLOW_KIND_LABELS[workflow.kind].toLowerCase()}. Workflow ID: ${workflow.id}\n`);
+  io.out(json({ workflowId: workflow.id, kind: workflow.kind, status: workflow.status }));
 }
 
 export function runPeople(args: string[], io: Io): Promise<number> {

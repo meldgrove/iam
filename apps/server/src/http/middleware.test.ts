@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { describe, expect, it } from "vitest";
 import type { AppEnv } from "./env";
-import { AppError } from "./errors";
+import { AppError } from "../core/errors";
 import { sameOrigin } from "./middleware";
 
 /** The origin check on its own, answering an AppError as the app does (http/app.ts). */
