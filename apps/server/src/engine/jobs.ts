@@ -1003,15 +1003,21 @@ async function openTask(
   kind: TaskKind,
   title: string,
   instructions: string,
+  onExisting: "update" | "replace" = "update",
 ): Promise<Task | null> {
   const [existing] = await q()
     .select({ id: tasks.id })
     .from(tasks)
     .where(and(eq(tasks.jobId, job.id), eq(tasks.status, "open"), eq(tasks.kind, kind)))
     .limit(1);
-  if (existing) {
+  if (existing && onExisting === "update") {
     await q().update(tasks).set({ instructions }).where(eq(tasks.id, existing.id));
     return null;
+  }
+  if (existing) {
+    await q()
+      .delete(tasks)
+      .where(and(eq(tasks.id, existing.id), eq(tasks.status, "open")));
   }
   const [task] = await q()
     .insert(tasks)
@@ -1287,6 +1293,9 @@ async function prepareSignIn(job: JobState, result: EnsureResult): Promise<void>
     "credentials",
     `Hand over ${job.connection.name} sign-in details to ${fullName(job.person)}`,
     instructions,
+    // A group retry can recreate a deleted account. Give the new password a
+    // fresh task ID so a late confirmation for the old one cannot clear it.
+    password ? "replace" : "update",
   );
   if (!task) return;
   if (password) onCommit(() => deliverInitialPassword(job, task.id, password));

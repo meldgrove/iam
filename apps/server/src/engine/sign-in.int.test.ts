@@ -104,6 +104,34 @@ describe("first sign-in after the account commits", () => {
     expect(await credentials()).toMatchObject([{ status: "open" }]);
   });
 
+  it("delivers a fresh password when a group retry has to recreate the account", async () => {
+    const { person } = await standardSetup();
+    FakeAdapter.password = password;
+    STORE.failGroupWith = new TransientError("Try groups later");
+    let replacement: Task[] = [];
+    const send = vi
+      .spyOn(email, "sendEmail")
+      .mockResolvedValueOnce(false)
+      .mockImplementationOnce(async () => {
+        replacement = await credentials();
+        return true;
+      });
+    vi.spyOn(email, "notifyTasks").mockResolvedValue(undefined);
+    await startWorkflow(person.id, "onboarding");
+    const job = await runJob((await claimNextJob())!);
+    const [original] = await credentials();
+    expect(original?.status).toBe("open");
+    STORE.accounts.clear();
+    FakeAdapter.password = "replacement-password";
+    await getDb().update(jobs).set({ nextAttemptAt: new Date() }).where(eq(jobs.id, job.id));
+    expect((await runJob((await claimNextJob())!)).status).toBe("succeeded");
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(replacement).toMatchObject([{ status: "open" }]);
+    expect(replacement[0]!.id).not.toBe(original!.id);
+    expect(send.mock.calls[1]![2]).toContain("replacement-password");
+    expect(await credentials()).toEqual([]);
+  });
+
   it("keeps a task closed by an operator while the email was in flight", async () => {
     const { person } = await standardSetup();
     FakeAdapter.password = password;

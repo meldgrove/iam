@@ -136,8 +136,10 @@ password to the person's personal address. On success it records the
 handover in the audit log and clears the temporary task if still open.
 If the worker stops before it can confirm delivery, the open task asks an
 approver to check whether the person can sign in. If delivery fails, the
-worker updates the task and sends a task notification. A retry or a new
-workflow leaves the task open. Keycloak can also send its own setup email.
+worker updates the task and sends a task notification. An ordinary retry or a
+new workflow leaves the task open. If a retry recreates a deleted account
+with a new password, a fresh task replaces the open one. A late confirmation
+for the old password cannot clear it. Keycloak can also send its own setup email.
 A task asks a person to help if that fails.
 
 ## Identity requests
