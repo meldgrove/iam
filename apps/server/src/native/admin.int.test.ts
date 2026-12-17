@@ -117,6 +117,17 @@ describe("native sign-in administration", () => {
     expect((await change("disconnect")).status).toBe(200);
   });
 
+  it("requires a fresh passkey to decide about jobs and workflows, not to close a task", async () => {
+    const user = await makeUser("admin");
+    const change = (path: string) => request("POST", `/api/v1${path}`, { user, body: {} });
+    const decisions = ["/jobs/1/approve", "/jobs/1/reject", "/jobs/1/retry", "/workflows/1/cancel"];
+    vi.mocked(session.freshNativeSession).mockResolvedValue(false);
+    for (const path of decisions) expect((await change(path)).body.error.code, path).toBe("native_reauth");
+    expect((await change("/tasks/1/complete")).status).toBe(404);
+    vi.mocked(session.freshNativeSession).mockResolvedValue(true);
+    for (const path of decisions) expect((await change(path)).status, path).toBe(404);
+  });
+
   it("bootstraps once, limits the subject to IAM and targets privileged recovery by user ID", async () => {
     const issued = await bootstrap();
     expect((await cli()).result).toBe(1);

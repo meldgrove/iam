@@ -41,15 +41,22 @@ export const authentication: { resolve: (c: Context<AppEnv>) => Promise<User | n
   resolve: async (c) => (await currentSession(c))?.user ?? null,
 };
 
+/**
+ * Changes that need a passkey check of the last five minutes, so that a
+ * session left open or stolen cannot make them. Deciding about jobs and
+ * workflows counts: it can release held removals or stop an offboarding.
+ * Tasks don't: closing them is everyday work. `admin/native` checks itself.
+ */
+const SENSITIVE_CHANGES =
+  /^\/api\/v1\/(admin\/bundled|access-groups|access-requests|applications|users|api-keys|identity-requests|connections|settings|teams|profiles|people|jobs|workflows|switcher|admin\/updates)(?:\/|$)/;
+
 export const authenticate: MiddlewareHandler<AppEnv> = async (c, next) => {
   c.set("user", await authentication.resolve(c));
   if (
     (config().IAM_NATIVE || config().IAM_BUNDLED) &&
     c.get("user") &&
     !SAFE_METHODS.has(c.req.method) &&
-    /^\/api\/v1\/(admin\/bundled|access-groups|access-requests|applications|users|api-keys|identity-requests|connections|settings|teams|profiles|people|switcher|admin\/updates)(?:\/|$)/.test(
-      c.req.path,
-    ) &&
+    SENSITIVE_CHANGES.test(c.req.path) &&
     !(await freshNativeSession(c))
   )
     throw new AppError(403, "native_reauth", "Verify your passkey again.");

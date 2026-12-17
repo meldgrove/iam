@@ -150,7 +150,9 @@ assign those rights. Grant only the intended groups to each client.
 ## Sessions and continuity
 
 The browser must verify a passkey again within 12 hours. Sensitive changes
-require verification within five minutes. Sign-out ends the shared browser
+require verification within five minutes. They include changes to
+people, access, users, connections and settings, and decisions about jobs and
+workflows, but not closing a task. Sign-out ends the shared browser
 session. Signed back-channel events include a session ID for that browser.
 A subject-only event invalidates personal access on all devices. The login
 process checks for changed assignments every 30 seconds and retries failed
