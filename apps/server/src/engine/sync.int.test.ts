@@ -33,6 +33,7 @@ import {
   type Person,
   type SyncRun,
 } from "../db/schema";
+import { exclusive, SCHEDULE_LOCK_ID, SYNC_LOCK_ID } from "../db/lock";
 import { atomic, q } from "../db/tx";
 import { TEST_DATABASE_URL } from "../test/env";
 import { STORE, type FakeAccount } from "../test/fake-adapter";
@@ -45,15 +46,9 @@ import { loadJob, locked } from "./jobs";
 import { startWorkflow } from "./lifecycle";
 import type * as LifecycleModule from "./lifecycle";
 import type * as ScheduleModule from "./schedule";
-import {
-  runDueSync,
-  runSchedule,
-  SCHEDULE_LOCK_ID,
-  startDueOffboarding,
-  startDueOnboarding,
-  SYNC_LOCK_ID,
-} from "./schedule";
-import { compareAccounts, importGroups, importPeople, importRecord } from "./sync";
+import { runSchedule, startDueOffboarding, startDueOnboarding } from "./schedule";
+import type * as SyncModule from "./sync";
+import { importRecord, readConnection, runDueSync } from "./sync";
 import { suggestedTeams } from "./teams";
 
 /** Port of tests/test_sync.py: group import, account comparison, drift, people import, the schedule's reads. */
@@ -73,8 +68,14 @@ vi.mock("./schedule", async (importOriginal) => {
   const actual = await importOriginal<typeof ScheduleModule>();
   return {
     ...actual,
-    runDueSync: () => (hooks.runDueSync ?? actual.runDueSync)(),
     runSchedule: () => (hooks.runSchedule ?? actual.runSchedule)(),
+  };
+});
+vi.mock("./sync", async (importOriginal) => {
+  const actual = await importOriginal<typeof SyncModule>();
+  return {
+    ...actual,
+    runDueSync: () => (hooks.runDueSync ?? actual.runDueSync)(),
   };
 });
 vi.mock("./lifecycle", async (importOriginal) => {
@@ -242,7 +243,7 @@ describe("reads from connections", () => {
       .insert(providerGroups)
       .values({ connectionId: connection.id, externalId: "gone", name: "Gone" })
       .returning();
-    const run = await importGroups(connection);
+    const run = await readConnection(connection, "groups");
     expect(run.status).toBe("succeeded");
     expect(run.summary).toEqual({ groups: 3, created: 3, updated: 0, missing: 1 });
     const [refreshed] = await getDb().select().from(providerGroups).where(eq(providerGroups.id, stale!.id));
@@ -254,7 +255,7 @@ describe("reads from connections", () => {
   it("records failed reads instead of throwing", async () => {
     const connection = await makeConnection();
     STORE.failWith = new ConfigurationError("Token refused.");
-    const run = await compareAccounts(connection);
+    const run = await readConnection(connection, "accounts");
     expect(run.status).toBe("failed");
     expect(run.error).toBe("Token refused.");
   });
@@ -272,7 +273,7 @@ describe("reads from connections", () => {
       const { connection, person } = await standardSetup();
       await updatePerson(person.id, { username: "ada" });
       STORE.accounts.set("x1", listedAccount({ username, email }));
-      const run = await compareAccounts(connection);
+      const run = await readConnection(connection, "accounts");
       expect((await accountByExternalId("x1")).personId === person.id).toBe(linked);
       expect(summaryOf(run).new_links).toBe(Number(linked));
     },
@@ -287,7 +288,7 @@ describe("reads from connections", () => {
       .values({ connectionId: connection.id, externalId: "old", status: "active" })
       .returning();
     await updatePerson(person.id, { status: "offboarded" });
-    const run = await compareAccounts(connection);
+    const run = await readConnection(connection, "accounts");
     expect(run.status).toBe("succeeded");
     expect((await accountByExternalId("x1")).personId).toBe(person.id);
     expect((await accountByExternalId("x2")).personId).toBeNull();
@@ -305,19 +306,19 @@ describe("reads from connections", () => {
     for (let n = 0; n < 15; n += 1) {
       STORE.accounts.set(`x${n}`, listedAccount({ username: `user${n}`, email: "" }));
     }
-    expect(summaryOf(await compareAccounts(connection)).accounts).toBe(15);
+    expect(summaryOf(await readConnection(connection, "accounts")).accounts).toBe(15);
     // A few accounts really are gone.
     for (let n = 0; n < 3; n += 1) STORE.accounts.delete(`x${n}`);
-    expect(summaryOf(await compareAccounts(connection)).missing).toBe(3);
+    expect(summaryOf(await readConnection(connection, "accounts")).missing).toBe(3);
     // An answer that only seems empty.
     const saved = STORE.accounts;
     STORE.accounts = new Map();
-    let run = await compareAccounts(connection);
+    let run = await readConnection(connection, "accounts");
     expect(run.status).toBe("failed");
     expect(run.error).toContain("listed 0 accounts, without 12 of the 12");
     expect((await getDb().select().from(accounts).where(eq(accounts.status, "active"))).length).toBe(12);
     // An admin who knows they are gone records it.
-    run = await compareAccounts(connection, admin);
+    run = await readConnection(connection, "accounts", admin);
     expect(run.status).toBe("succeeded");
     expect(summaryOf(run).missing).toBe(12);
     STORE.accounts = saved;
@@ -326,7 +327,7 @@ describe("reads from connections", () => {
   it("reports missing access in an account comparison", async () => {
     const { connection, person } = await standardSetup();
     await updatePerson(person.id, { status: "active" });
-    const run = await compareAccounts(connection);
+    const run = await readConnection(connection, "accounts");
     expect(summaryOf(run).missing_access).toEqual([{ id: person.id, name: "Ada Lovelace" }]);
   });
 
@@ -356,7 +357,7 @@ describe("reads from connections", () => {
       }),
       hrRecord({ externalId: "43", firstName: "Left", lastName: "Long Ago", active: false }),
     ];
-    let run = await importPeople(hr);
+    let run = await readConnection(hr, "people");
     expect(run.status, run.error).toBe("succeeded");
     const [ada] = await getDb().select().from(people).where(eq(people.sourceId, "42"));
     expect([ada!.workEmail, ada!.department, ada!.managerId, ada!.accessProfileId, ada!.startDate]).toEqual([
@@ -378,7 +379,7 @@ describe("reads from connections", () => {
       lastDayAtWork: addDays(start, 60),
       workEmail: "ada.new@example.invalid",
     });
-    run = await importPeople(hr);
+    run = await readConnection(hr, "people");
     const updated = await personRow(ada!.id);
     expect([
       updated.endDate,
@@ -403,7 +404,7 @@ describe("reads from connections", () => {
     FAKE_HR.records = [
       hrRecord({ externalId: "7", firstName: "Ada", lastName: "Lovelace", workEmail: "ada@example.invalid" }),
     ];
-    await importPeople(hr);
+    await readConnection(hr, "people");
     const claimed = await personRow(existing.id);
     expect([claimed.sourceConnectionId, claimed.sourceId, claimed.lastName]).toEqual([
       hr.id,
@@ -418,13 +419,13 @@ describe("reads from connections", () => {
     const ada = hrRecord({ externalId: "1", firstName: "Ada", lastName: "Lovelace", startDate: start });
     const zoe = hrRecord({ externalId: "2", firstName: "Zoe", lastName: "Last", startDate: start });
     FAKE_HR.records = [ada, zoe];
-    await importPeople(hr);
+    await readConnection(hr, "people");
     // Someone adds her by hand with the new address instead of completing the record.
     await otherPerson({ firstName: "Ada", lastName: "L", workEmail: "ada@example.invalid" });
     const end = addDays(start, 60);
     Object.assign(ada, { workEmail: "Ada@example.invalid", endDate: end });
     Object.assign(zoe, { endDate: end });
-    const run = await importPeople(hr);
+    const run = await readConnection(hr, "people");
     expect(run.status, run.error).toBe("succeeded");
     const [imported] = await getDb().select().from(people).where(eq(people.sourceId, "1"));
     expect([imported!.workEmail, imported!.endDate]).toEqual([null, end]);
@@ -442,7 +443,7 @@ describe("reads from connections", () => {
     const ada = hrRecord({ externalId: "1", firstName: "Ada", lastName: "Lovelace" });
     const zoe = hrRecord({ externalId: "2", firstName: "Zoe", lastName: "Last" });
     FAKE_HR.records = [ada, zoe];
-    await importPeople(hr);
+    await readConnection(hr, "people");
     const end = addDays(today(), 60);
     // Inactive without an end date: the summary must not name a record that was rolled back.
     Object.assign(ada, { workEmail: "ada@example.invalid", jobTitle: "Analyst", active: false });
@@ -450,7 +451,7 @@ describe("reads from connections", () => {
     const thread = await changeMeanwhile(() =>
       q().insert(people).values({ firstName: "Ada", lastName: "L", workEmail: "ada@example.invalid" }),
     );
-    const run = await importPeople(hr);
+    const run = await readConnection(hr, "people");
     await thread.join();
     expect(run.status, run.error).toBe("succeeded");
     const [imported] = await getDb().select().from(people).where(eq(people.sourceId, "1"));
@@ -480,7 +481,7 @@ describe("reads from connections", () => {
       }
       return (original as (...a: unknown[]) => unknown).apply(this, args);
     } as never);
-    const run = await importPeople(hr);
+    const run = await readConnection(hr, "people");
     vi.restoreAllMocks();
     expect(run.status).toBe("failed");
     expect(run.error).toContain("Unexpected error");
@@ -501,9 +502,9 @@ describe("reads from connections", () => {
       managerEmail: "grace@example.invalid",
     });
     FAKE_HR.records = [ada];
-    await importPeople(hr);
+    await readConnection(hr, "people");
     ada.jobTitle = "Analyst";
-    await importPeople(hr);
+    await readConnection(hr, "people");
     const [imported] = await getDb().select().from(people).where(eq(people.sourceId, "1"));
     expect([imported!.jobTitle, imported!.managerId]).toEqual(["Analyst", null]);
   });
@@ -518,7 +519,7 @@ describe("reads from connections", () => {
       sourceId: "9",
     });
     FAKE_HR.records = [];
-    const run = await importPeople(hr);
+    const run = await readConnection(hr, "people");
     expect((await personRow(person.id)).status).toBe("active");
     expect((run.summary as { not_listed: unknown[] }).not_listed).toEqual([
       { id: person.id, name: "Ada Lovelace" },
@@ -708,7 +709,6 @@ describe("reads from connections", () => {
   it("lets a read that stopped its worker wait its turn", async () => {
     const connection = await makeConnection();
     const hr = await makeHrConnection();
-    const admin = await makeUser("admin");
     await updateConnection(connection.id, {
       settings: { sync_interval_minutes: 60 },
       lastSyncAt: minutesAgo(5 * 60),
@@ -719,17 +719,49 @@ describe("reads from connections", () => {
       .insert(syncRuns)
       .values({ connectionId: connection.id, kind: "accounts" })
       .returning();
-    const [byAdmin] = await getDb()
-      .insert(syncRuns)
-      .values({ connectionId: hr.id, kind: "people", triggeredById: admin.id })
-      .returning();
     expect((await runDueSync())?.connectionId).toBe(hr.id);
     const [stoppedNow] = await getDb().select().from(syncRuns).where(eq(syncRuns.id, stopped!.id));
     expect(stoppedNow!.status).toBe("failed");
     expect(stoppedNow!.finishedAt).not.toBeNull();
     expect(await runDueSync(), "the stopped read pauses as after any failure").toBeNull();
-    const [byAdminNow] = await getDb().select().from(syncRuns).where(eq(syncRuns.id, byAdmin!.id));
-    expect(byAdminNow!.status, "a read a person started is left alone").toBe("running");
+  });
+
+  it("closes a read a person started when the app stopped during it", async () => {
+    const connection = await makeConnection();
+    const admin = await makeUser("superadmin");
+    await updateConnection(connection.id, { lastSyncAt: new Date() });
+    await getDb()
+      .insert(syncRuns)
+      .values({ connectionId: connection.id, kind: "groups", triggeredById: admin.id });
+    expect(await runDueSync()).toBeNull();
+    expect(await getDb().select().from(syncRuns)).toMatchObject([
+      { status: "failed", error: "The app stopped during this read.", finishedAt: expect.any(Date) },
+    ]);
+  });
+
+  it("runs one read at a time, whoever starts it", async () => {
+    const connection = await makeConnection();
+    const admin = await makeUser("superadmin");
+    const started = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const held = exclusive(SYNC_LOCK_ID, async () => {
+      started.resolve();
+      await release.promise;
+    });
+    await started.promise;
+    await expect(readConnection(connection, "groups", admin)).rejects.toMatchObject({
+      status: 409,
+      code: "busy",
+      message: "Another connection read is running. Try again in a minute.",
+    });
+    expect(await getDb().select().from(syncRuns), "no read that never ran is listed").toEqual([]);
+
+    // A short one, such as a connection check, is only waited for.
+    const waiting = readConnection(connection, "groups", admin);
+    await sleep(200);
+    release.resolve();
+    expect((await waiting).status).toBe("succeeded");
+    await held;
   });
 
   it("runs one read per round, the most overdue first", async () => {
@@ -850,7 +882,7 @@ describe("reads from connections", () => {
   it("reports planned people with active accounts as drift", async () => {
     const { connection, person } = await standardSetup();
     STORE.accounts.set("x1", listedAccount({ username: "ada", email: "ada@example.invalid" }));
-    const run = await compareAccounts(connection);
+    const run = await readConnection(connection, "accounts");
     expect(summaryOf(run).unexpected_access).toEqual([
       { id: person.id, name: "Ada Lovelace", status: "planned" },
     ]);
@@ -860,7 +892,7 @@ describe("reads from connections", () => {
     const { connection, person } = await standardSetup();
     await updatePerson(person.id, { status: "archived" });
     STORE.accounts.set("x1", listedAccount({ username: "ada", email: "ada@example.invalid" }));
-    const unexpected = async () => summaryOf(await compareAccounts(connection)).unexpected_access;
+    const unexpected = async () => summaryOf(await readConnection(connection, "accounts")).unexpected_access;
     expect(await unexpected()).toEqual([{ id: person.id, name: "Ada Lovelace", status: "archived" }]);
     STORE.accounts.get("x1")!.active = false;
     expect(await unexpected()).toEqual([]);
@@ -964,7 +996,7 @@ describe("reads from connections", () => {
       queries.push(typeof first === "string" ? first : ((first as { text?: string } | null)?.text ?? ""));
       return (original as (...a: unknown[]) => unknown).apply(this, args);
     } as never);
-    await compareAccounts(connection);
+    await readConnection(connection, "accounts");
     vi.restoreAllMocks();
     // Python's SQL says FOR UPDATE OF "iam_account"; drizzle writes it in lower case.
     const locking = queries.filter((text) => /for update/i.test(text));

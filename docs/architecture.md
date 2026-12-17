@@ -233,7 +233,13 @@ None of these change anything in a connected app.
   offboards anyone by itself (the end date does that through the schedule) and
   reports people the HR system no longer lists.
 
-The worker runs comparisons and imports on each connection's interval.
+The worker runs comparisons and imports on each connection's interval. One
+read runs at a time, whoever starts it: the worker, a button or a command
+(`readConnection` and `runDueSync` in `apps/server/src/engine/sync.ts` hold
+the same PostgreSQL advisory lock). A button or command waits up to 5 seconds
+for another read or a connection check to end, then asks to try again. A
+read still listed as running while none runs was cut short, so the worker
+closes it as failed.
 
 ## Schedule
 
@@ -254,10 +260,9 @@ Once a minute the worker:
 
 Both automatic starts can be turned off in Admin › Settings. The worker
 checks the switch again after locking each person, just before starting a
-workflow. With several workers, one at a time runs the schedule and one at
-a time reads from connections (PostgreSQL advisory locks), so one worker
-can run jobs while another reads, and a job's result counts only from the
-worker that holds its current claim.
+workflow. With several workers, one at a time runs the schedule (a lock of
+its own), one worker can run jobs while another reads, and a job's result
+counts only from the worker that holds its current claim.
 
 The worker writes a heartbeat each round, after each job, and during a long
 read while it gets answers, which the dashboard and `/-/readyz` check. A watchdog ends a worker that made

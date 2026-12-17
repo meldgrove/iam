@@ -21,10 +21,11 @@ labels). One image runs `migrate`, `web`, `worker` and the optional `login` proc
   the only place that changes job, task and workflow status: `runJob` is
   `attempt`, which talks to the connection and writes nothing, then `finish`,
   the only code that settles a claimed job), `accounts.ts` (the only writer of
-  Account rows), `sync.ts` (reads), `schedule.ts`, `staff-groups.ts` (who may
-  hand out a group that gives a role in this app). Transactions go through
-  `db/tx.ts` (`atomic`, `q()`, `onCommit`); keep the lock order person, then
-  job or workflow.
+  Account rows), `sync.ts` (reads from connections, one at a time: start one
+  with `readConnection`), `schedule.ts`, `staff-groups.ts` (who may hand out a
+  group that gives a role in this app). Transactions go through `db/tx.ts`
+  (`atomic`, `q()`, `onCommit`); keep the lock order person, then job or
+  workflow.
 - The database keeps the table, column, constraint and index names of the
   Django version (`db/schema.ts`); `db/django.ts` takes over a Django database
   in place. Add columns to existing tables with a database default, so the

@@ -48,7 +48,7 @@ import {
 } from "../engine/connections";
 import { fullName } from "../engine/people";
 import { groupLabel } from "../engine/policy";
-import { canCompareAccounts, compareAccounts, importGroups, importPeople } from "../engine/sync";
+import { canCompareAccounts, readConnection, regularRead } from "../engine/sync";
 import { iso } from "./rows";
 import { isEmail } from "@iam/shared/email";
 
@@ -525,17 +525,13 @@ export function runAnswer(run: { kind: keyof typeof SYNC_KIND_LABELS; status: st
 router.post("/connections/:id/import-groups", async (c) => {
   const user = requireRole(c, "superadmin");
   const connection = await connectionOr404(idParam(c));
-  return c.json(runAnswer(await importGroups(connection, user)));
+  return c.json(runAnswer(await readConnection(connection, "groups", user)));
 });
 
 router.post("/connections/:id/sync", async (c) => {
   const user = requireRole(c, "superadmin");
   const connection = await connectionOr404(idParam(c));
-  const run =
-    kindOf(connection) === AdapterKind.HR_SOURCE
-      ? await importPeople(connection, user)
-      : await compareAccounts(connection, user);
-  return c.json(runAnswer(run));
+  return c.json(runAnswer(await readConnection(connection, regularRead(connection), user)));
 });
 
 router.post("/connections/:id/groups", async (c) => {
