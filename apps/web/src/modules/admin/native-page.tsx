@@ -151,14 +151,11 @@ function Manage({
   const { staff, sub } = person;
   const base = "/admin/native/identities/" + sub;
   const change = useMutation({
-    mutationFn: async (action: "issue" | "link" | "revoke") => {
+    mutationFn: async (action: "issue" | "revoke") => {
       if (action === "issue") {
         const path = sub ? base + "/recover" : "/admin/native/people/" + person.personId + "/enroll";
         setIssued(await api.post<Enrollment>(path, { verified, privileged: protectedAccess }));
-      } else if (action === "link" && staff) {
-        await api.post(base + "/link", { verified: true, userId: staff.userId, role: staff.role });
-        window.location.assign("/oidc/authenticate/?next=%2Fadmin%2Fnative");
-      } else if (action === "revoke") {
+      } else {
         await api.post(base + "/revoke");
         toast.success(t("revokedNotice"));
         close();
@@ -169,6 +166,16 @@ function Manage({
     },
   });
   const pending = change.isPending;
+  // Not a mutation: linking ends every session, so leave without loading anything again.
+  async function link() {
+    if (!staff) return;
+    try {
+      await api.post(base + "/link", { verified: true, userId: staff.userId, role: staff.role });
+      window.location.assign("/oidc/authenticate/?next=%2Fadmin%2Fnative");
+    } catch (error) {
+      toast.error(errorMessage(error));
+    }
+  }
   return (
     <Dialog
       open
@@ -263,7 +270,9 @@ function Manage({
             }
             confirmLabel={t(confirmation === "link" ? "linkConfirm" : "revoke")}
             destructive={confirmation === "revoke"}
-            onConfirm={() => change.mutateAsync(confirmation).catch(() => undefined)}
+            onConfirm={() =>
+              confirmation === "link" ? link() : change.mutateAsync(confirmation).catch(() => undefined)
+            }
           />
         ) : null}
       </DialogContent>
