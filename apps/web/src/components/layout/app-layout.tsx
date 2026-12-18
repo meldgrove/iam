@@ -106,7 +106,7 @@ export function AppLayout() {
         breadcrumbs={breadcrumbs}
         search={{ find: findPeople, allResultsHref: (query) => `/people?q=${encodeURIComponent(query)}` }}
         // The sign-in provider's account page is on the person's settings page, not here.
-        headerEnd={me.updatesButton ? <UpdateButton /> : null}
+        headerEnd={me.updatesButton && !me.bundledIssuer ? <UpdateButton /> : null}
       >
         {me.readOnly ? (
           <div className="mx-auto w-full max-w-7xl px-4 pt-4 md:px-6">

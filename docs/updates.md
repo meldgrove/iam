@@ -1,5 +1,9 @@
 # Updates
 
+**Bundled sign-in** uses [server maintenance](bundled-operations.md) to
+update IAM and sign-in together. Admin › Settings shows the installed
+version. Skip the standalone updater setup and repair steps below.
+
 Each release publishes the production image `ghcr.io/meldgrove/iam` under its
 version, its series and `latest` (see [releases](releases.md)). After CI passes, development
 images get a version such as `0.3.1-main.3`.
