@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
+import { Check } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@meldgrove/ui/button";
 import { Card, CardContent } from "@meldgrove/ui/card";
@@ -7,6 +8,7 @@ import { SecretInput } from "@meldgrove/ui/secret-input";
 import { Input } from "@meldgrove/ui/input";
 import { ROLE_LABELS } from "@iam/shared/labels";
 import type { UserRow } from "@iam/shared/api/iam";
+import { ToneBadge } from "@/components/status";
 import { api, errorMessage, verifyPasskey } from "@/lib/api";
 import { useMe } from "@/hooks/use-me";
 
@@ -79,7 +81,7 @@ export function BundledAccess({ user, issuer }: { user: UserRow; issuer: string 
   const apps = state.data?.filter((row): row is Assignment & { app: string } => row.app !== null) ?? [];
   return (
     <Card className="mt-6">
-      <CardContent className="grid gap-4">
+      <CardContent className="@container grid gap-4">
         <h2 className="font-semibold">Passkey and app access</h2>
         {!account ? (
           <p>{state.isError ? "Could not load sign-in settings." : "Loading sign-in settings…"}</p>
@@ -222,7 +224,7 @@ export function BundledAccess({ user, issuer }: { user: UserRow; issuer: string 
                   ) : (
                     <form
                       key={app + JSON.stringify(groups)}
-                      className="grid items-center gap-2 sm:grid-cols-[7rem_1fr_auto_auto]"
+                      className="grid items-center gap-2 @xl:grid-cols-[12rem_1fr_auto_auto]"
                       onSubmit={(event) => {
                         event.preventDefault();
                         const names = String(new FormData(event.currentTarget).get("groups") ?? "")
@@ -232,14 +234,21 @@ export function BundledAccess({ user, issuer }: { user: UserRow; issuer: string 
                         act({ action: "access", app, groups: names });
                       }}
                     >
-                      <label htmlFor={"groups-" + app} className="font-medium capitalize">
-                        {app === "crm" ? "CRM" : app}
-                      </label>
+                      <div className="flex items-center gap-2">
+                        <label htmlFor={"groups-" + app} className="font-medium capitalize @xl:w-20">
+                          {app === "crm" ? "CRM" : app}
+                        </label>
+                        <ToneBadge tone={groups ? "ok" : "neutral"}>
+                          {groups && <Check aria-hidden="true" />}
+                          <span id={"approval-" + app}>{groups ? "Approved" : "Not approved"}</span>
+                        </ToneBadge>
+                      </div>
                       <Input
                         id={"groups-" + app}
                         name="groups"
                         defaultValue={groups?.join(", ")}
                         aria-label={app + " groups"}
+                        aria-describedby={"approval-" + app}
                         placeholder={app === "crm" ? "e.g. crm-staff" : "Groups (optional)"}
                       />
                       <Button type="submit" disabled={busy} variant="outline">
