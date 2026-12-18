@@ -41,6 +41,26 @@ class InstallTest(unittest.TestCase):
         self.assertEqual(route(0, "--external").stdout.splitlines(), ["install", "iam"])
         self.assertEqual(route(0, "--version", "1.0.0").stdout.splitlines(), ["install", "iam", "--version", "1.0.0"])
 
+    def test_missing_storage_never_creates_mount_sources(self):
+        with tempfile.TemporaryDirectory() as root:
+            state = Path(root) / "state"
+            values = install.prepare(state, configuration())
+            install.save(state / ".env", dict(values, MEMBERS="0", OIDC_CLIENT_ID="0",
+                                              OIDC_CLIENT_SECRET="fixture"))
+            for staging in (True, False):
+                config = install.compose(state, "--profile", "setup", "config", "--format", "json",
+                                         staging=staging, capture=True)
+                services = json.loads(config)["services"]
+                for service in services.values():
+                    for volume in service.get("volumes", []):
+                        if volume["type"] == "bind" and Path(volume["source"]).is_relative_to(state):
+                            self.assertFalse(volume.get("bind", {}).get("create_host_path", False))
+                keys, = services["provider"]["volumes"]
+                source = "keys" if staging else "keys/master.key"
+                self.assertEqual(keys["source"], str(state / source))
+                self.assertEqual(keys["target"], "/" + source)
+                self.assertEqual(keys.get("read_only", False), not staging)
+
     def test_exact_origins(self):
         for sites in ({"iam": IAM}, {"iam": IAM, "crm": CRM, "hub": HUB}):
             self.assertEqual(install.validate(dict(configuration(), origins=sites))["origins"], sites)

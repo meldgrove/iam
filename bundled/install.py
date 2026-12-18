@@ -203,7 +203,8 @@ def prepare(state, cfg, *, source_key=None):
         dict(
             values,
             IDENTITY_START="start-from-init",
-            IDENTITY_KEYS=f"{state}/keys:/keys",
+            BUNDLED_KEY_PATH="/keys",
+            BUNDLED_KEY_READ_ONLY="false",
             BOOTSTRAP_PASSWORD=secrets.token_hex(32) + "Aa1!",
             MEMBERS="0",
             OIDC_CLIENT_ID="0",
@@ -256,6 +257,7 @@ def finish(state, values, *, transfer=False):
     # No public listener until retirement of the setup token is proven.
     values.update(
         json.loads((state / "iam.json").read_text()),
+        # Keep the read-only mount for operators rolling back the Compose file.
         IDENTITY_KEYS=f"{state}/keys/master.key:/keys/master.key:ro",
     )
     (state / "iam.json").unlink()

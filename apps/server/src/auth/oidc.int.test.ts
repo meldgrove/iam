@@ -457,9 +457,18 @@ describe("sign-in with OpenID Connect", () => {
     );
     try {
       overrideConfigForTests({ IAM_BUNDLED: true });
+      const payload = Buffer.from(
+        JSON.stringify({
+          iss: config().oidcIssuer,
+          aud: config().OIDC_CLIENT_ID,
+          sub: "1",
+          sid: "2",
+          auth_time: Math.floor(Date.now() / 1000),
+        }),
+      ).toString("base64url");
       const app = new Hono().get("/", async (c) => {
         const verification = { revision: crypto.randomUUID(), expiresAt: new Date(Date.now() + 60_000) };
-        await startSession(c, user, "header.claims.signature", verification);
+        await startSession(c, user, `header.${payload}.signature`, verification);
         return c.body(null, 204);
       });
       expect((await app.request("/")).status).toBe(204);
@@ -467,7 +476,7 @@ describe("sign-in with OpenID Connect", () => {
       const { rows } = await getDb().execute(
         sql`SELECT split_part(id_token, '.', 2) AS claims FROM iam_session`,
       );
-      expect(rows).toEqual([{ claims: "claims" }]);
+      expect(rows).toEqual([{ claims: payload }]);
     } finally {
       await getDb().execute(sql`DROP TABLE bundled_accounts`);
     }

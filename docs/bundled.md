@@ -243,6 +243,21 @@ IAM email address and use the same passkey, even if a device still shows
 the old label. Verify the same numeric subject and app access before
 reopening traffic.
 
+## Sign out
+
+Use **Sign out** in IAM or **My access**. Closing a tab leaves sessions
+active. **Verify my passkey** can create another ZITADEL session for the
+same account while other apps still use the earlier one. IAM keeps the
+signed logout hints encrypted for that browser and account. A separate
+cookie can complete sign-out after IAM access expires. It grants no
+access or approval rights.
+On sign-out IAM ends local access first, then sends each hint directly
+to the bundled provider. Other browsers keep their own sessions.
+
+If sign-out fails, choose **Retry sign-out** in the same browser and
+wait for the sign-in page before leaving a shared device. IAM cannot
+reconstruct earlier hints discarded by older releases.
+
 ## Add a spare passkey
 
 You can register up to ten passkeys for the same account. Each one can
@@ -400,6 +415,18 @@ finishes before taking a snapshot. A later replacement needs a new
 passkey sign-in by the approving superadmin.
 
 ## Operate the installation
+
+When the state directory sits on a separate disk, arrange for the host
+to unlock and mount it before Docker starts. Check that the expected
+filesystem is present. Keep any temporary traffic restrictions in effect
+across a reboot. Test both a normal boot and a missing disk on an
+isolated copy.
+
+The bundled Compose file requires existing bind sources. If storage is
+unavailable, restore the original mount before retrying. Never create
+placeholder credentials. Existing containers keep their previous mount
+settings until recreated from the matching Compose files during a
+reviewed upgrade. An image update alone cannot change those settings.
 
 ```sh
 ./meldgrove bundled iam start /srv/iam/state

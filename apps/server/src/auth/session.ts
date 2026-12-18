@@ -3,12 +3,13 @@ import { and, eq, gt, lt, or, sql } from "drizzle-orm";
 import type { Context } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { config } from "../config";
-import { sessions, users, type User } from "../db/schema";
+import { nativeArtifacts, sessions, users, type User } from "../db/schema";
 import { getDb } from "../db/client";
 import { atomic, q } from "../db/tx";
 import { decrypt, encrypt } from "../core/crypto";
 import { activeNativeSession, nativeHint } from "../native/session";
 import { bundledClaims, bundledSession } from "./bundled";
+import { providerFetch } from "./oidc";
 import { AppError } from "../core/errors";
 import { activePolicy, devLoginEnabled, iamAccess } from "./policy";
 
@@ -99,8 +100,8 @@ export async function startSession(
     ),
   );
   // A new sign-in replaces the session the browser had.
-  await endSession(c);
   const started = await atomic(async () => {
+    const previous = await removeSession(c);
     const tx = q();
     const [active] = await tx
       .select({ id: users.id })
@@ -119,6 +120,9 @@ export async function startSession(
       staffRevision: verification?.revision,
       personal,
     });
+    if (config().IAM_BUNDLED && verification) {
+      await rememberLogout(c, verification.revision, idToken, previous);
+    }
     // The same time in both: a later last_login comes from the Django
     // version after a rollback (endSessionsBeforeDjangoSignIns).
     const signedInAt = new Date();
@@ -212,8 +216,8 @@ export async function currentSession(
   return row;
 }
 
-/** Ends the request's session; returns the provider's ID token it had. */
-export async function endSession(c: Context): Promise<string> {
+/** Remove only local access. Never forward a previous issuer's token. */
+async function removeSession(c: Context) {
   const token = getCookie(c, sessionCookie());
   deleteCookie(c, sessionCookie(), { path: "/", secure: secureCookies() });
   if (!token || token.length > 200) return "";
@@ -221,10 +225,116 @@ export async function endSession(c: Context): Promise<string> {
     .delete(sessions)
     .where(sessionId(token, true))
     .returning({ idToken: sessions.idToken, revision: sessions.staffRevision });
-  // When the provider changes, never send a previous issuer's ID token
-  // to the current provider as a sign-out hint.
   if (!row?.revision || row.revision !== (await activePolicy())?.id) return "";
   return readToken(row.idToken);
+}
+
+// IAM access can expire after 15 minutes. A fresh passkey check can
+// leave an earlier provider session serving other apps for 12 hours.
+// This independent cookie only selects encrypted sign-out hints. No
+// access or approval check accepts it.
+const logoutHints = "BundledLogout";
+const logoutCookie = () => cookieName("iam_logout");
+function logoutOwner(c: Context) {
+  return unsign<{ logout: string; sub: string }>(getCookie(c, logoutCookie()));
+}
+
+async function rememberLogout(c: Context, revision: string, current: string, previous = "") {
+  const claims = bundledClaims(current);
+  if (!claims) throw new AppError(503, "logout_incomplete", "Could not verify the sign-out session.");
+  const saved = logoutOwner(c);
+  const logout =
+    saved?.sub === claims.sub && saved.logout ? saved.logout : randomBytes(32).toString("base64url");
+  const owner = hash(logout);
+  await q()
+    .delete(nativeArtifacts)
+    .where(and(eq(nativeArtifacts.model, logoutHints), lt(nativeArtifacts.expiresAt, new Date())));
+  // Also cover a still-live IAM session issued before this cookie existed.
+  for (const token of [previous, current]) {
+    const data = token && bundledClaims(token);
+    if (!data || data.sub !== claims.sub) continue;
+    const expiresAt = new Date((data.auth_time + 43200) * 1000);
+    if (expiresAt <= new Date()) continue;
+    const payload = encrypt(token);
+    await q()
+      .insert(nativeArtifacts)
+      .values({
+        model: logoutHints,
+        id: hash(owner + revision + data.sid),
+        uid: owner,
+        grantId: revision,
+        sub: data.sub,
+        payload,
+        expiresAt,
+      })
+      .onConflictDoUpdate({
+        target: [nativeArtifacts.model, nativeArtifacts.id],
+        set: { payload, expiresAt },
+      });
+  }
+  setCookie(c, logoutCookie(), sign({ logout, sub: claims.sub }), {
+    httpOnly: true,
+    secure: secureCookies(),
+    sameSite: "Lax",
+    path: "/",
+    maxAge: 43200,
+  });
+  return owner;
+}
+
+/** End IAM access first. An interrupted provider sign-out can be retried
+ * even after the access cookie has expired or been deleted. */
+export async function endSession(c: Context): Promise<string> {
+  if (!config().IAM_BUNDLED) return removeSession(c);
+  const revision = (await activePolicy())?.id;
+  const owner = await atomic(async () => {
+    const current = await removeSession(c);
+    if (current && revision) return rememberLogout(c, revision, current);
+    const saved = logoutOwner(c);
+    return saved?.logout && hash(saved.logout);
+  });
+  if (owner && revision) await finishLogout(owner, revision);
+  deleteCookie(c, logoutCookie(), { path: "/", secure: secureCookies() });
+  return "";
+}
+
+async function finishLogout(owner: string, revision: string) {
+  const pending = and(
+    eq(nativeArtifacts.model, logoutHints),
+    eq(nativeArtifacts.uid, owner),
+    eq(nativeArtifacts.grantId, revision),
+    gt(nativeArtifacts.expiresAt, new Date()),
+  );
+  const hints = await q().select().from(nativeArtifacts).where(pending);
+  const { oidcIssuer, OIDC_CLIENT_ID, APP_URL } = config();
+  const postLogout = APP_URL + "/login/";
+  let failed = false;
+  for (const hint of hints) {
+    try {
+      const token = decrypt(hint.payload);
+      if (bundledClaims(token)?.sub !== hint.sub) throw new Error();
+      const response = await providerFetch.fetch(oidcIssuer + "/oidc/v1/end_session", {
+        method: "POST",
+        redirect: "manual",
+        signal: AbortSignal.timeout(5000),
+        body: new URLSearchParams({
+          client_id: OIDC_CLIENT_ID,
+          id_token_hint: token,
+          post_logout_redirect_uri: postLogout,
+        }),
+      });
+      await response.body?.cancel();
+      if (response.status !== 302 || response.headers.get("location") !== postLogout) throw new Error();
+      await q()
+        .delete(nativeArtifacts)
+        .where(and(pending, eq(nativeArtifacts.id, hint.id)));
+    } catch {
+      // An unavailable or stale hint must not prevent the other attempts.
+      failed = true;
+    }
+  }
+  if (failed)
+    throw new AppError(503, "logout_incomplete", "Could not confirm sign-out. Try signing out again.");
 }
 
 // -- signed values (the sign-in's state cookie) ------------------------------------

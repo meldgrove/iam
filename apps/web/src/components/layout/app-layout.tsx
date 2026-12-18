@@ -10,7 +10,7 @@ import { ROLE_LABELS } from "@iam/shared/labels";
 import type { Paged, PersonRow } from "@iam/shared/api/iam";
 import { useMe } from "@/hooks/use-me";
 import { api } from "@/lib/api";
-import { queryClient } from "@/lib/query";
+import { signOut } from "@/lib/sign-out";
 import { breadcrumbsFor, navigationFor, PREFERENCES_PATH } from "@/app/navigation";
 import { useRecordName } from "@/app/record-name";
 import { AdminUpdates } from "@/modules/updates/updates";
@@ -84,30 +84,6 @@ export function AppLayout() {
     record,
     preferences: "My settings",
   });
-
-  const signOut = async () => {
-    const result = await api
-      .post<{ redirect: string; idToken?: string; postLogout?: string }>("/auth/logout")
-      .catch(() => ({ redirect: "/login" }));
-    queryClient.clear();
-    if ("idToken" in result && result.idToken && result.postLogout) {
-      const form = document.createElement("form");
-      form.method = "post";
-      form.action = result.redirect;
-      for (const [name, value] of Object.entries({
-        id_token_hint: result.idToken,
-        post_logout_redirect_uri: result.postLogout,
-      })) {
-        const field = document.createElement("input");
-        Object.assign(field, { type: "hidden", name, value });
-        form.append(field);
-      }
-      document.body.append(form);
-      form.submit();
-      return;
-    }
-    window.location.assign(result.redirect);
-  };
 
   return (
     <AdminUpdates appName="Meldgrove IAM">

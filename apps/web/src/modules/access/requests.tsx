@@ -13,6 +13,7 @@ import { api, errorMessage } from "@/lib/api";
 import { Section } from "@/components/detail";
 import { Empty } from "@/components/lists";
 import { Passkeys } from "@/modules/preferences/passkeys";
+import { signOut } from "@/lib/sign-out";
 import { useMe } from "@/hooks/use-me";
 
 function useChange() {
@@ -44,10 +45,6 @@ export function MyAccessPage() {
     retry: false,
     gcTime: 0,
   });
-  const logout = async () => {
-    const { redirect } = await api.post<{ redirect: string }>("/auth/logout");
-    window.location.assign(redirect);
-  };
   if (query.isPending) return <LoadingState />;
   if (query.isError) return <ErrorState error={query.error} onRetry={() => void query.refetch()} />;
   const data = query.data;
@@ -58,7 +55,7 @@ export function MyAccessPage() {
           <p className="text-muted-foreground text-sm">{data.name}</p>
           <h1 className="text-2xl font-semibold">My access</h1>
         </div>
-        <Button variant="outline" onClick={() => void logout()}>
+        <Button variant="outline" onClick={() => void signOut()}>
           Sign out
         </Button>
       </header>
