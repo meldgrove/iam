@@ -424,7 +424,7 @@ async function checkSignOut(actor, other) {
 
   const logout = iam + "/api/v1/auth/logout";
   const click = async () => {
-    await page.getByRole("button").filter({ hasText: person.email }).click();
+    await page.getByRole("button", { name: person.displayName, exact: true }).click();
     await page.getByRole("menuitem", { name: "Sign out" }).click();
   };
   await page.route(logout, (route) => route.abort(), { times: 1 });
@@ -784,7 +784,12 @@ async function test() {
   assert.equal(account.subject, pending);
   assert.equal(account.login, details.email);
   assert.equal(sql("SELECT count(*) FROM bundled_provisions"), "0");
-  const member = { email: details.email, sub: account.subject, login: account.login };
+  const member = {
+    email: details.email,
+    displayName: details.displayName,
+    sub: account.subject,
+    login: account.login,
+  };
   assert.match(member.sub, /^\d+$/);
   const person = await device(member);
   const started = await person.req.post(issuer + "/enroll/start", {
