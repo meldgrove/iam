@@ -265,6 +265,71 @@ function legacyAdmin() {
   sql(`UPDATE bundled_accounts SET login='${login}' WHERE subject='${subject}'`);
 }
 
+async function checkSignOut(actor, other) {
+  const { page, person } = actor;
+  const active = () =>
+    Number(
+      compose([
+        "exec",
+        "-T",
+        "identity-db",
+        "psql",
+        "-XqAt",
+        "-U",
+        "postgres",
+        "-c",
+        "SELECT count(*) FROM projections.sessions8 WHERE state=1 AND expiration>now() AND webauthn_user_verified",
+      ]),
+    );
+  const baseline = active();
+  const assertions = actor.assertions();
+  await page.goto(iam + "/oidc/authenticate/?reauth=1&next=/preferences");
+  const input = page.getByTestId("username-text-input");
+  await input.waitFor();
+  await page.waitForLoadState("networkidle");
+  await input.fill(person.login);
+  await page.getByTestId("submit-button").click();
+  await page.waitForURL(iam + "/preferences");
+  assert.ok(actor.assertions() > assertions);
+  assert.equal(active(), baseline + 1);
+
+  // The IAM access cookie expires before the provider's 12-hour window.
+  const forgetAccess = () => page.context().clearCookies({ name: "__Host-iam_session" });
+  await forgetAccess();
+  await api(actor, "me", null, 401);
+  const verified = actor.assertions();
+  await page.goto(iam + "/oidc/authenticate/?next=/preferences");
+  await page.waitForURL(iam + "/preferences");
+  assert.equal(actor.assertions(), verified);
+
+  const logout = iam + "/api/v1/auth/logout";
+  const click = async () => {
+    await page.getByRole("button").filter({ hasText: person.email }).click();
+    await page.getByRole("menuitem", { name: "Sign out" }).click();
+  };
+  await page.route(logout, (route) => route.abort(), { times: 1 });
+  await click();
+  await page.getByText("Could not confirm sign-out. Try signing out again.").waitFor();
+  await api(actor, "me");
+  compose(["stop", "edge"]);
+  const retry = page.getByRole("button", { name: "Retry sign-out" });
+  const failed = page.waitForResponse(logout);
+  await retry.click();
+  assert.equal((await failed).status(), 503);
+  await forgetAccess();
+  await api(actor, "me", null, 401);
+  compose(["start", "edge"]);
+  for (let i = 0; i < 30; i++) {
+    if ((await actor.req.get(issuer + "/.well-known/openid-configuration")).ok()) break;
+    await delay(250);
+  }
+  await retry.click();
+  await page.waitForURL(iam + "/login/");
+  assert.equal(active(), baseline - 1);
+  await api(other, "me");
+  console.log("Sign-out retried after interruption, closed both sessions and preserved a second browser.");
+}
+
 async function testMyAccess(operator) {
   const email = "colleague@example.invalid";
   const { id: personId } = await api(
@@ -373,8 +438,9 @@ async function testTransfer(operator, adminId) {
   assert.equal(sql("SELECT actor_id FROM iam_auditevent WHERE action='source.test'"), "42");
   assert.equal(sql("SELECT count(*) FROM switcher_pairs"), "0");
   assert.equal(sql("SELECT count(*) FROM iam_staff_revision WHERE NOT active AND policy ? 'native'"), "1");
-  for (const table of ["native_credential", "native_identity", "native_artifact", "native_binding"])
+  for (const table of ["native_credential", "native_identity", "native_binding"])
     assert.equal(sql("SELECT count(*) FROM " + table), "0");
+  assert.equal(sql("SELECT count(*) FROM native_artifact WHERE model <> 'BundledLogout'"), "0");
   assert.equal(sql("SELECT count(*) FROM iam_session WHERE id='old'"), "0");
   assert.equal(
     sql("SELECT string_agg(app,',' ORDER BY app) FROM bundled_clients"),
@@ -632,7 +698,7 @@ async function test() {
   console.log(
     "Three separate passkeys signed in to one account. Sign-out invalidated an unfinished addition.",
   );
-  // Complete provider logout. A remembered account can skip typing the
+  // A remembered account can skip typing the
   // email, but still needs a fresh assertion on this USB key.
   await third.page.goto(redirect);
   await third.page.waitForURL(iam + "/login/");
@@ -643,6 +709,12 @@ async function test() {
   assert.ok(third.assertions() > before);
   assert.equal((await api(third, "me")).id, id);
   console.log("The remembered account signed in with the USB key without retyping the email.");
+  if (small) {
+    await checkSignOut(third, person);
+    await third.page.goto(iam + "/oidc/authenticate/?next=/api/v1/me");
+    await third.page.getByText(member.email, { exact: true }).click();
+    await third.page.waitForURL(iam + "/api/v1/me");
+  }
   await api(person, path, { action: "recover" }, 403);
   await api(operator, path, { action: "iam", allow: false, role: "viewer" });
   await api(person, "people", null, 401);

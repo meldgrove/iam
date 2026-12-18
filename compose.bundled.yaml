@@ -1,5 +1,9 @@
 # Added to compose.yaml and compose.postgres.yaml by bundled/install.py.
 # Only the two loopback web listeners are published. TLS ends at the operator's proxy.
+# Missing state (for example a locked disk) must not turn into empty directories.
+x-bind: &bind
+  type: bind
+  bind: { create_host_path: false }
 x-service: &service
   image: ghcr.io/meldgrove/iam:${IAM_VERSION:?}
   user: "${BUNDLE_UID:?}"
@@ -18,8 +22,14 @@ services:
   web:
     environment: *runtime
     volumes:
-      - ${BUNDLE_DIR}/reader:/reader:ro
-      - ${BUNDLE_DIR}/control:/control:ro
+      - <<: *bind
+        source: ${BUNDLE_DIR:?}/reader
+        target: /reader
+        read_only: true
+      - <<: *bind
+        source: ${BUNDLE_DIR:?}/control
+        target: /control
+        read_only: true
   postgres:
     networks: [default, directory]
   identity-db:
@@ -43,7 +53,11 @@ services:
       retries: 24
     restart: unless-stopped
     user: "${BUNDLE_UID:?}"
-    volumes: ["${IDENTITY_KEYS:?}"]
+    volumes:
+      - <<: *bind
+        source: ${BUNDLE_DIR:?}${BUNDLED_KEY_PATH:-/keys/master.key}
+        target: ${BUNDLED_KEY_PATH:-/keys/master.key}
+        read_only: ${BUNDLED_KEY_READ_ONLY:-true}
     networks: [identity, callbacks]
     depends_on:
       identity-db: { condition: service_healthy }
@@ -84,11 +98,19 @@ services:
       ZITADEL_SESSION_COOKIE_SECRET: ${COOKIE_KEY:?}
       CUSTOM_REQUEST_HEADERS: Host:${LOGIN_HOST},X-Forwarded-Proto:https
       NEXT_TELEMETRY_DISABLED: "1"
-    volumes: ["${BUNDLE_DIR}/keys/login:/login:ro"]
+    volumes:
+      - <<: *bind
+        source: ${BUNDLE_DIR:?}/keys/login
+        target: /login
+        read_only: true
   enrollment:
     <<: *service
     command: [node, bundled/enroll.mjs]
-    volumes: ["${BUNDLE_DIR}/enroll/submit.pat:/submit.pat:ro"]
+    volumes:
+      - <<: *bind
+        source: ${BUNDLE_DIR:?}/enroll/submit.pat
+        target: /submit.pat
+        read_only: true
     environment:
       <<: *env
       ENROLL_DB: postgres://bundled_enroll:${ENROLL}@postgres:5432/${BUNDLED_IAM_DB:-iam}
@@ -97,15 +119,25 @@ services:
     networks: [identity]
     command: [node, bundled/reader.mjs]
     volumes:
-      - ${BUNDLE_DIR}/reader:/reader
-      - ${BUNDLE_DIR}/status/sessions.pat:/sessions.pat:ro
+      - <<: *bind
+        source: ${BUNDLE_DIR:?}/reader
+        target: /reader
+      - <<: *bind
+        source: ${BUNDLE_DIR:?}/status/sessions.pat
+        target: /sessions.pat
+        read_only: true
     environment: *env
   control:
     <<: *service
     command: [node, bundled/control.mjs]
     volumes:
-      - ${BUNDLE_DIR}/control:/control
-      - ${BUNDLE_DIR}/recovery.pat:/recovery.pat:ro
+      - <<: *bind
+        source: ${BUNDLE_DIR:?}/control
+        target: /control
+      - <<: *bind
+        source: ${BUNDLE_DIR:?}/recovery.pat
+        target: /recovery.pat
+        read_only: true
     environment:
       <<: *env
       MEMBERS: ${MEMBERS:?}
@@ -115,8 +147,13 @@ services:
     <<: *service
     command: [node, bundled/gate.mjs]
     volumes:
-      - ${BUNDLE_DIR}/withdraw:/withdraw
-      - ${BUNDLE_DIR}/revoker.pat:/revoke.pat:ro
+      - <<: *bind
+        source: ${BUNDLE_DIR:?}/withdraw
+        target: /withdraw
+      - <<: *bind
+        source: ${BUNDLE_DIR:?}/revoker.pat
+        target: /revoke.pat
+        read_only: true
     environment:
       <<: *env
       GATE_DB: postgres://bundled_gate:${GATE}@postgres:5432/${BUNDLED_IAM_DB:-iam}
@@ -124,7 +161,11 @@ services:
     <<: *service
     command: [node, bundled/revoke.mjs]
     networks: [directory]
-    volumes: ["${BUNDLE_DIR}/withdraw:/withdraw:ro"]
+    volumes:
+      - <<: *bind
+        source: ${BUNDLE_DIR:?}/withdraw
+        target: /withdraw
+        read_only: true
     environment:
       <<: *env
       REVOKER_DB: postgres://bundled_revoker:${REVOKER}@postgres:5432/${BUNDLED_IAM_DB:-iam}
@@ -133,7 +174,10 @@ services:
     profiles: [setup]
     restart: "no"
     logging: { driver: none }
-    volumes: ["${BUNDLE_DIR}:/state"]
+    volumes:
+      - <<: *bind
+        source: ${BUNDLE_DIR:?}
+        target: /state
     environment:
       <<: *env
       APP_URL: ${APP_URL}
@@ -149,7 +193,11 @@ services:
     environment:
       LOGIN_HOST: ${LOGIN_HOST}
       NGINX_ENVSUBST_FILTER: "^LOGIN_HOST"
-    volumes: ["./bundled/proxy.conf:/etc/nginx/templates/default.conf.template:ro"]
+    volumes:
+      - <<: *bind
+        source: ./bundled/proxy.conf
+        target: /etc/nginx/templates/default.conf.template
+        read_only: true
     depends_on: [signin, enrollment, provider]
 networks:
   identity:
