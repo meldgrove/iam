@@ -14,7 +14,9 @@ import {
 import { userForSignIn } from "../auth/claims";
 import { activePolicy } from "../auth/policy";
 import { atomic } from "../db/tx";
-import { cookieName, secureCookies, sign, startSession, unsign } from "../auth/session";
+import { cookieName, currentSession, secureCookies, sign, startSession, unsign } from "../auth/session";
+import { rememberAccount, rememberedAccount } from "../auth/remembered-account";
+import { sameOrigin } from "./middleware";
 
 /**
  * The sign-in's redirects: /oidc/authenticate/ sends the browser to the
@@ -30,7 +32,12 @@ const STATE_SECONDS = 600;
 /** Sign-ins a browser may have open at once (several tabs). */
 const MAX_STATES = 5;
 
-type StoredState = SignInState & { expires: number; revision: string };
+type StoredState = SignInState & {
+  expires: number;
+  revision: string;
+  remember?: boolean;
+  selectedSubject?: string;
+};
 
 /** A path in this app to go to after sign-in; anything else becomes "/". */
 export function safeNext(value: string | undefined | null): string {
@@ -81,17 +88,35 @@ export function signInRoutes() {
   const app = new Hono<AppEnv>();
 
   app.post("/api/auth/backchannel-logout", bodyLimit({ maxSize: 16384 }), backchannel);
-  app.get("/oidc/authenticate/", async (c) => {
+  app.on(["GET", "POST"], "/oidc/authenticate/", sameOrigin, async (c) => {
     try {
       const policy = await activePolicy();
       if (!policy) return toSignIn(c, "unavailable");
+      // Only a same-origin form may opt in or choose an account. A link from
+      // elsewhere must never cause the browser to remember a sign-in.
+      const choice = policy.policy.bundled && c.req.method === "POST" ? c.req.query("account") : undefined;
+      const reauth = c.req.query("reauth") === "1";
+      const next = safeNext(c.req.query("next"));
+      let selected;
+      if (choice === "continue") selected = await rememberedAccount(c);
+      else if (reauth && c.req.header("sec-fetch-site") === "same-origin") {
+        const saved = await rememberedAccount(c);
+        if (saved && (await currentSession(c, true))?.user.oidcSubject === saved.subject) selected = saved;
+      }
       const { url, state } = await authorizationUrl(
-        safeNext(c.req.query("next")),
-        c.req.query("reauth") === "1",
+        selected && !selected.iam_access && next === "/" ? "/my-access" : next,
+        reauth || choice === "continue" || choice === "other",
+        selected?.login,
       );
       const states = [
         ...readStates(c),
-        { ...state, revision: policy.id, expires: Date.now() + STATE_SECONDS * 1000 },
+        {
+          ...state,
+          revision: policy.id,
+          expires: Date.now() + STATE_SECONDS * 1000,
+          ...(choice === "remember" && { remember: true }),
+          selectedSubject: selected?.subject,
+        },
       ].slice(-MAX_STATES);
       writeStates(c, states);
       c.header("cache-control", "no-store");
@@ -130,12 +155,14 @@ export function signInRoutes() {
       logger.warn({ error: safeError(error) }, "sign-in did not check out");
       return toSignIn(c, "denied");
     }
+    if (state.selectedSubject && signedIn.claims.sub !== state.selectedSubject) return toSignIn(c, "denied");
     const session = await atomic(async () => {
       const verified = await userForSignIn(signedIn.claims, state.revision, state.next === "/my-access");
       if (!verified) return null;
       return startSession(c, verified.user, signedIn.idToken, verified, verified.personal);
     });
     if (!session) return toSignIn(c, "denied");
+    if (state.remember && typeof signedIn.claims.sub === "string") rememberAccount(c, signedIn.claims.sub);
     return c.redirect(state.next, 302);
   });
 

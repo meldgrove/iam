@@ -1,7 +1,7 @@
 import { appIcons } from "@/app-icons";
 import { useState } from "react";
 import { createRoute, notFound, redirect } from "@tanstack/react-router";
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { z } from "zod";
 import { LogIn } from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "@meldgrove/ui/alert";
@@ -10,6 +10,7 @@ import { NativeSelect, NativeSelectOption } from "@meldgrove/ui/native-select";
 import { Label } from "@meldgrove/ui/label";
 import { SignInPage as SignInLayout } from "@meldgrove/ui/sign-in-page";
 import { Spinner } from "@meldgrove/ui/spinner";
+import { CheckboxField } from "@/components/form-fields";
 import { authConfigQuery, DEFAULT_APP_NAME, useAuthConfig } from "@/lib/auth-config";
 import { api, apiUrl, errorMessage } from "@/lib/api";
 import { REPOSITORY_URL } from "@/lib/repository";
@@ -42,6 +43,55 @@ async function leaveWhenSignedIn(next: string | undefined) {
   }).catch(() => null);
   const config = response?.ok ? ((await response.json()) as { signedIn?: boolean }) : null;
   if (config?.signedIn) throw redirect({ to: safeNext(next) });
+}
+
+function BundledSignIn(props: { provider: string; next: string; login?: string }) {
+  const [remember, setRemember] = useState(false);
+  const forget = useMutation({ mutationFn: () => api.post("/auth/forget-account") });
+  const choice = props.login ? "continue" : remember ? "remember" : "";
+  // After forgetting, even a new opt-in must start with an empty username.
+  const target = (next: string, account = choice) =>
+    `/oidc/authenticate/?next=${encodeURIComponent(next)}&account=${account}${forget.isSuccess ? "&reauth=1" : ""}`;
+  return (
+    <form method="post" action={target(props.next)} className="flex flex-col gap-3">
+      {props.login ? null : (
+        <CheckboxField
+          id="remember-account"
+          label="Remember this account on this browser"
+          hint="Only on a private device. Your username stays visible for 30 days after sign-in."
+          checked={remember}
+          onChange={setRemember}
+        />
+      )}
+      <Button type="submit" className="h-auto min-h-9 whitespace-normal" disabled={forget.isPending}>
+        <LogIn />
+        <span className="min-w-0 wrap-anywhere">
+          {props.login ? `Continue as ${props.login}` : `Sign in with ${props.provider}`}
+        </span>
+      </Button>
+      {props.next !== "/my-access" ? (
+        <Button type="submit" variant="outline" formAction={target("/my-access")} disabled={forget.isPending}>
+          My access
+        </Button>
+      ) : null}
+      {props.login ? (
+        <>
+          <Button
+            type="submit"
+            variant="outline"
+            formAction={target(props.next, "other")}
+            disabled={forget.isPending}
+          >
+            Use another account
+          </Button>
+          <Button type="button" variant="link" onClick={() => forget.mutate()} disabled={forget.isPending}>
+            Forget this account
+          </Button>
+          {forget.isError ? <p role="alert">{errorMessage(forget.error)}</p> : null}
+        </>
+      ) : null}
+    </form>
+  );
 }
 
 function SignInPage() {
@@ -79,6 +129,12 @@ function SignInPage() {
             staff mapping.
           </AlertDescription>
         </Alert>
+      ) : config?.myAccess ? (
+        <BundledSignIn
+          provider={config.providerName}
+          next={safeNext(search.next)}
+          login={config.rememberedLogin}
+        />
       ) : (
         <Button asChild disabled={pending}>
           {/* A full page load: the server redirects to the provider. */}
@@ -88,11 +144,6 @@ function SignInPage() {
           </a>
         </Button>
       )}
-      {config?.myAccess && search.next !== "/my-access" ? (
-        <Button asChild variant="outline">
-          <a href="/oidc/authenticate/?next=/my-access">My access</a>
-        </Button>
-      ) : null}
       {config?.devLogin ? (
         <p className="text-muted-foreground text-sm">
           <a className="underline underline-offset-4" href="/login/dev">

@@ -148,6 +148,65 @@ async function signIn(d, allowed = true) {
   assert.equal(profile.bundledIssuer, issuer);
   return profile.id;
 }
+async function checkRememberedAccount(actor, id) {
+  const { page, person } = actor;
+  const login = iam + "/login?next=/preferences";
+  const remember = page.getByRole("checkbox", { name: "Remember this account on this browser" });
+  const saved = page.getByRole("button", { name: "Continue as " + person.login });
+  const username = page.getByTestId("username-text-input");
+  const signOut = async () => {
+    await api(actor, "auth/logout", {});
+    await api(actor, "me", null, 401);
+  };
+  await signOut();
+  await page.context().clearCookies({ domain: new URL(issuer).hostname });
+  await page.goto(login);
+  assert.equal(await remember.isChecked(), false);
+  await remember.check();
+  await page.getByRole("button", { name: /Sign in with/ }).click();
+  await username.waitFor();
+  await page.waitForLoadState("networkidle");
+  await username.fill(person.login);
+  await page.getByTestId("submit-button").click();
+  await page.waitForURL(iam + "/preferences");
+  await signOut();
+  // Simulate a restart with only IAM's persistent account cookie and the USB key.
+  const [account] = (await page.context().cookies(iam)).filter((c) => c.name === "__Host-iam_account");
+  assert.ok(account?.httpOnly && account.secure && account.expires > Date.now() / 1000);
+  await page.context().clearCookies();
+  await page.context().addCookies([account]);
+  await api(actor, "me", null, 401);
+  await page.goto(login);
+  await page.getByRole("button", { name: "Use another account" }).click();
+  await username.waitFor();
+  assert.equal(await username.inputValue(), "");
+  await page.goto(login);
+  const before = actor.assertions();
+  await saved.click();
+  await page.waitForURL(iam + "/preferences");
+  assert.ok(actor.assertions() > before);
+  assert.equal((await api(actor, "me")).id, id);
+  const verified = actor.assertions();
+  await page.evaluate(() => globalThis.location.assign("/oidc/authenticate/?reauth=1&next=/api/v1/me"));
+  await page.waitForURL(iam + "/api/v1/me");
+  assert.ok(actor.assertions() > verified);
+  // IAM access has expired but ZITADEL still has a session. Forgetting
+  // and opting in again must let the user choose a different account.
+  await page.context().clearCookies({ name: "__Host-iam_session" });
+  await page.goto(login);
+  await page.getByRole("button", { name: "Forget this account" }).click();
+  await remember.check();
+  await page.getByRole("button", { name: /Sign in with/ }).click();
+  await username.waitFor();
+  assert.equal(await username.inputValue(), "");
+  await page.goto(login);
+  await remember.waitFor();
+  assert.equal(await saved.count(), 0);
+  await signOut();
+  await page.context().clearCookies({ domain: new URL(issuer).hostname });
+  assert.equal(await signIn(actor), id);
+  console.log("Remembered username, fresh USB assertions, switching and forgetting verified.");
+}
 async function api(actor, path, data, expected = 200, method = data ? "POST" : "GET") {
   const res = await actor.req.fetch(iam + "/api/v1/" + path, { method, headers: { origin: iam }, data });
   assert.equal(res.status(), expected, path + " " + (data?.action ?? method));
@@ -618,6 +677,7 @@ async function test() {
     admin.login = email;
     assert.equal(await signIn(operator), adminId);
     console.log("Same USB key and IAM account verified after switching to email as username.");
+    await checkRememberedAccount(operator, adminId);
   }
   if (transfer) return testTransfer(operator, adminId);
   const details = {
@@ -685,8 +745,14 @@ async function test() {
   await enroll(person, issued.code);
   await signIn(person, false);
   await api(person, "me/passkeys", {}, 401);
-  await person.page.goto(iam + "/oidc/authenticate/?next=/my-access");
+  await person.page.getByRole("checkbox", { name: "Remember this account on this browser" }).check();
+  await person.page.getByRole("button", { name: "My access" }).click();
   await person.page.waitForURL(iam + "/my-access");
+  await api(person, "auth/logout", {});
+  await person.page.goto(iam + "/login");
+  await person.page.getByRole("button", { name: "Continue as " + member.login }).click();
+  await person.page.waitForURL(iam + "/my-access");
+  await api(person, "me", null, 401);
   assert.equal((await api(person, "my-access")).passkeysOnly, true);
   await api(person, "my-access", { cancel: 1 }, 403);
   await api(person, "me/passkeys", { subject: admin.sub }, 422);
