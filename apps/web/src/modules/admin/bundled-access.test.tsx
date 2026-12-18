@@ -25,6 +25,21 @@ const account = {
   recovery: null,
 };
 
+it("shows approval even without groups and clears it after withdrawal", async () => {
+  const hub = { ...account, app: "hub", subject: "101", onboarding: false };
+  stubApi({
+    "GET /admin/bundled/2": [{ body: [hub] }, { body: [{ ...hub, groups: [] }] }, { body: [hub] }],
+    "POST /admin/bundled/2": { body: { saved: true } },
+  });
+  renderPage(<BundledAccess user={user} issuer="https://login.example.invalid" />);
+  expect(await screen.findByText("Not approved")).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "Approve" }));
+  expect(await screen.findByText("Approved")).toBeVisible();
+  expect(screen.getByLabelText("hub groups")).toHaveAccessibleDescription("Approved");
+  await userEvent.click(screen.getByRole("button", { name: "Withdraw" }));
+  expect(await screen.findByText("Not approved")).toBeVisible();
+});
+
 it("shows an enrollment code until it is dismissed and keeps no copy", async () => {
   const fetch = stubApi({
     "GET /admin/bundled/2": { body: [account] },
