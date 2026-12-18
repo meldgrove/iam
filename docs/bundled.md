@@ -217,10 +217,22 @@ address, then use the passkey. The enrollment page shows the exact
 username. You do not need access to the mailbox. IAM and connected
 apps still use the issuer and numeric subject for access decisions.
 
-On a new browser, enter the email address first. When ZITADEL remembers
-your account, select it and use your passkey without typing the address
-again. Clearing cookies or explicitly verifying a passkey for a sensitive
-change can bring back the username prompt.
+On a private device, select **Remember this account on this browser** on
+IAM's sign-in page before signing in. Enter your username and use your
+passkey. After signing out or restarting the browser, choose **Continue
+as** and use your passkey again. IAM also supplies the username when it
+asks you to verify the same account for a sensitive change.
+
+Anyone using that browser profile can see the username for 30 days.
+**Use another account** leaves the saved choice in place. **Forget this
+account** clears it. Clearing IAM's cookies also clears the choice.
+ZITADEL may still suggest accounts during the current browser session.
+
+IAM stores one signed account ID in a separate HTTP-only cookie after
+a successful sign-in. It looks up the current username and sends it to
+ZITADEL as the OpenID Connect `login_hint` when you choose the account.
+The cookie grants no access and does not extend any session. Sign-ins
+started directly in connected apps keep their own behavior.
 
 ## Switch existing generated usernames to email
 

@@ -11,6 +11,7 @@ import { notFound } from "../core/errors";
 import { accountUrl, providerLogoutUrl } from "../auth/oidc";
 import { activePolicy, devLoginEnabled } from "../auth/policy";
 import { endSession, startSession } from "../auth/session";
+import { forgetAccount, rememberedAccount } from "../auth/remembered-account";
 import { loadSettings } from "../engine/settings";
 import { countOf } from "./rows";
 
@@ -20,13 +21,19 @@ router.get("/auth-config", async (c) => {
   const settings = config();
   const body: AuthConfig = {
     appName: "Meldgrove IAM",
-    ...(settings.IAM_BUNDLED ? { myAccess: true } : {}),
+    ...(settings.IAM_BUNDLED ? { myAccess: true, rememberedLogin: (await rememberedAccount(c))?.login } : {}),
     signedIn: c.get("user") !== null,
     providerName: settings.oidcProviderName,
     oidcEnabled: Boolean(await activePolicy()),
     devLogin: await devLoginEnabled(),
   };
   return c.json(body);
+});
+
+router.post("/auth/forget-account", (c) => {
+  if (!config().IAM_BUNDLED) throw notFound();
+  forgetAccount(c);
+  return c.json({ ok: true });
 });
 
 router.get("/me", async (c) => {

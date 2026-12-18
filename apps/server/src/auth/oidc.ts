@@ -211,6 +211,7 @@ export type SignInState = { state: string; nonce: string; verifier: string; next
 export async function authorizationUrl(
   next: string,
   reauth = false,
+  loginHint?: string,
 ): Promise<{ url: string; state: SignInState }> {
   const configuration = await clientConfiguration();
   const state: SignInState = {
@@ -221,6 +222,7 @@ export async function authorizationUrl(
   };
   const url = client.buildAuthorizationUrl(configuration, {
     ...((config().IAM_NATIVE || config().IAM_BUNDLED) && reauth ? { prompt: "login", max_age: "0" } : {}),
+    ...(config().IAM_BUNDLED && loginHint ? { login_hint: loginHint } : {}),
     redirect_uri: callbackUrl(),
     scope: config().OIDC_SCOPES,
     response_type: "code",

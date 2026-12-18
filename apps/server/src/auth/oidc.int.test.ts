@@ -22,7 +22,7 @@ import {
   type FakeProvider,
 } from "../test/fake-provider";
 import { discovery, providerLogoutUrl, ProviderUnavailable, resetDiscoveryCache } from "./oidc";
-import { startSession, unsign } from "./session";
+import { sign, startSession, unsign } from "./session";
 
 /**
  * Port of tests/test_auth.py, the provider side: discovery, the sign-in
@@ -228,6 +228,47 @@ describe("sign-in with OpenID Connect", () => {
   });
 
   // -- the sign-in -------------------------------------------------------------------
+
+  it("only sends the remembered bundled login on an explicit same-origin choice", async () => {
+    const saved = { rememberedSubject: "123", issuer: ISSUER, expires: Date.now() + 60_000 };
+    const cookie = "iam_account=" + sign(saved);
+    const headers = { cookie, origin: config().APP_URL };
+    const path = "/oidc/authenticate/?account=continue&login_hint=other";
+    const start = (method: string, value = cookie) =>
+      testApp().request(path, { method, headers: { ...headers, cookie: value } });
+    const params = (response: Response) => new URL(response.headers.get("location")!).searchParams;
+    expect(params(await start("GET")).has("login_hint")).toBe(false);
+    expect((await request("GET", "/api/v1/auth-config", { headers })).body.rememberedLogin).toBeUndefined();
+    overrideConfigForTests({ IAM_BUNDLED: true });
+    await getDb()
+      .update(staffRevisions)
+      .set({ policy: { ...policy(), bundled: config().APP_URL } });
+    await getDb().execute(
+      sql`CREATE TABLE bundled_accounts AS SELECT '123' AS subject, 'ada@example.invalid' AS login, true AS iam_access`,
+    );
+    try {
+      expect((await request("GET", "/api/v1/auth-config", { headers })).body.rememberedLogin).toBe(
+        "ada@example.invalid",
+      );
+      expect(
+        (await testApp().request(path, { method: "POST", headers: { cookie, origin: ISSUER } })).status,
+      ).toBe(403);
+      expect(params(await start("GET")).has("login_hint")).toBe(false);
+      for (const invalid of [
+        cookie + "x",
+        "iam_account=" + sign({ ...saved, expires: 0 }),
+        "iam_account=" + sign({ ...saved, issuer: "https://old.example.invalid" }),
+      ]) {
+        expect(params(await start("POST", invalid)).has("login_hint")).toBe(false);
+      }
+      const selected = params(await start("POST"));
+      expect(selected.get("login_hint")).toBe("ada@example.invalid");
+      expect(selected.get("prompt")).toBe("login");
+      expect(selected.get("max_age")).toBe("0");
+    } finally {
+      await getDb().execute(sql`DROP TABLE bundled_accounts`);
+    }
+  });
 
   it("sends the browser to the provider with PKCE, a state and a nonce", async () => {
     const response = await authenticate();

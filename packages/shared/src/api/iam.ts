@@ -86,6 +86,7 @@ export type WorkflowRow = {
 /** Public: what the sign-in page shows. */
 export type AuthConfig = {
   myAccess?: boolean;
+  rememberedLogin?: string;
   appName: string;
   /** Whether the request came with a session (the sign-in page then moves on). */
   signedIn: boolean;
