@@ -91,6 +91,7 @@ for (const mode of ["local", "groups"]) {
       await assert.rejects(inspect(db, { ...settings, retainNativeIssuer: true }, evidence));
       const plan = await review();
       assert.equal(plan.from.userId, "42");
+      assert.equal(plan.from.displayName, "Admin");
       assert.equal(plan.staff.length, 4);
       assert.equal(plan.staff.find((u) => u.id === "43").directory_expired, groups ? true : null);
       for (const sql of [
@@ -111,6 +112,9 @@ for (const mode of ["local", "groups"]) {
         await db.query("ROLLBACK TO negative");
       }
       await db.query("SAVEPOINT drift; UPDATE iam_user SET role='admin' WHERE id=43");
+      assert.notEqual((await review()).checksum, plan.checksum);
+      await db.query("ROLLBACK TO drift");
+      await db.query("UPDATE iam_user SET display_name='Changed' WHERE id=42");
       assert.notEqual((await review()).checksum, plan.checksum);
       await db.query("ROLLBACK TO drift");
       if (groups) {

@@ -82,7 +82,7 @@ class InstallTest(unittest.TestCase):
                 install.validate(dict(base, retainNativeIssuer=value), transfer=True)
 
     def test_guide(self):
-        base = [ISSUER, IAM, "hub crm", HUB, CRM, "admin@example.invalid", "", ""]
+        base = [ISSUER, IAM, "hub crm", HUB, CRM, "admin@example.invalid", "", "", ""]
         for domain in ("login.example.invalid", "other.example.invalid"):
             with (patch("sys.stdin.isatty", return_value=True),
                   patch("sys.stdout.isatty", return_value=True),
@@ -92,6 +92,19 @@ class InstallTest(unittest.TestCase):
                         install.guide("1.0.0")
                 else:
                     self.assertEqual(install.guide("1.0.0"), configuration(hub=HUB, crm=CRM))
+
+    def test_first_admin_name_only_for_new_installations(self):
+        inputs = [ISSUER, IAM, "", "admin@example.invalid", " Ada Lovelace ", "", "", "login.example.invalid"]
+        with (patch("sys.stdin.isatty", return_value=True),
+              patch("sys.stdout.isatty", return_value=True),
+              patch("builtins.input", side_effect=inputs)):
+            self.assertEqual(install.guide("1.0.0"), dict(configuration(), adminName="Ada Lovelace"))
+        for name in (None, " ", "a" * 201, "a\nb"):
+            with self.assertRaises(ValueError):
+                install.validate(dict(configuration(), adminName=name))
+        with self.assertRaises(ValueError):
+            install.validate(dict(configuration(), adminName="Override", backupAdmin="reserve@example.invalid"),
+                             transfer=True)
 
     def test_cancel_only_for_an_existing_request(self):
         with (patch("sys.stdin.isatty", return_value=True),

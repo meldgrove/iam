@@ -57,7 +57,7 @@ never transfer accounts.
    python3 bundled/transfer.py /srv/iam/review /srv/iam/settings.json /srv/iam/iam.dump /srv/iam/fernet
    ```
 
-3. Review the original administrator ID, exact
+3. Review the original administrator ID, display name, exact
    subject, issuer, revision, role, connection count, dump digest and
    destinations against independent records. Email alone cannot verify
    ownership. The first command restores and migrates a copy, checks
@@ -179,6 +179,11 @@ the exact compatible IAM container tag. It has no default.
 ```sh
 ./meldgrove bundled iam install /srv/iam/state /srv/iam/settings.json
 ```
+
+For a fresh installation, enter the first administrator's display name
+when prompted or add `"adminName": "Ada Lovelace"` to the settings file.
+If omitted, IAM and ZITADEL both use `Administrator`. Omit `adminName` for
+transfers. IAM takes the name from the reviewed administrator account.
 
 Both paths require `iam`. Any subset of `hub`, `crm`, `event`, `helpdesk`
 and `backup` can join. The installer creates two databases, registers
@@ -303,7 +308,9 @@ keeps its single offline key.
 ## Add staff and approve apps
 
 1. Under **Administration → Users and roles**, save a new active local
-   user. The saved record opens for enrollment. Choose **Verify my passkey** as needed.
+   user. Check the display name before enrollment. IAM copies it to
+   ZITADEL when it creates the account. Later edits in IAM do not
+   update existing ZITADEL profiles. Choose **Verify my passkey** as needed.
    The approving superadmin needs a fresh IAM session and a verified
    passkey assertion, each less than five minutes old.
 2. Choose **Issue first enrollment code**. Verify the person's identity

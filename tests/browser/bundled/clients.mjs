@@ -146,6 +146,7 @@ export async function transferHub({ compose, origin, operator, backup, approveBa
     await delay(1000);
   }
   assert.equal(await visit(operator, origin, "hub", operator.person, "superadmin"), ownerId);
+  assert.equal((await current(operator, origin, "hub", 200)).name, "Original");
   await visit(backup, origin, "hub", backup.person, null);
   const { target, people: rows } = people(["inventory"]);
   const second = rows.find((p) => p.from === backup.person.sub);
@@ -154,6 +155,7 @@ export async function transferHub({ compose, origin, operator, backup, approveBa
   const reviewed = people(["superadmin"], approval);
   assert.equal(people(["superadmin", "--apply", reviewed.checksum], approval).applied, true);
   assert.equal(await visit(backup, origin, "hub", backup.person, "superadmin"), second.id);
+  assert.equal((await current(backup, origin, "hub", 200)).name, "Backup administrator");
   console.log(
     "Hub retained the original owner and membership. Both IAM passkeys signed in as separate Hub superadmins.",
   );

@@ -43,7 +43,8 @@ export async function inspect(db, settings, evidence) {
     assert.notEqual(new URL(settings.issuer).hostname, old.hostname);
   }
 
-  const { rows: staff } = await db.query(`SELECT id,email,role,is_active,person_id,role_source,oidc_subject,
+  const { rows: staff } =
+    await db.query(`SELECT id,email,display_name,role,is_active,person_id,role_source,oidc_subject,
       CASE WHEN role_source='provider' THEN coalesce(directory_expires_at<=clock_timestamp(),true) END AS directory_expired
       FROM iam_user ORDER BY id`);
   if (native) {
@@ -113,6 +114,7 @@ export async function inspect(db, settings, evidence) {
     from: {
       userId: u.id,
       email: u.email,
+      displayName: u.display_name,
       subject: u.oidc_subject,
       role: u.role,
       revision,

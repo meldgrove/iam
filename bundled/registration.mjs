@@ -19,6 +19,10 @@ async function readLogin(api, organizationId, subject, email) {
 }
 
 export async function provision(api, organizationId, email, name, { pending = false } = {}) {
+  // ZITADEL requires both parts. Keep the display name explicit so a
+  // single name never picks up the placeholder surname in the OIDC name.
+  const displayName = name.trim() || "Meldgrove Member";
+  const [givenName, ...family] = displayName.split(/\s+/);
   // Keep the address free until IAM has durably saved the member's subject.
   // A lost create response must never force a lookup or a link by email.
   const login = pending ? "member-" + randomBytes(12).toString("hex") : email;
@@ -26,7 +30,7 @@ export async function provision(api, organizationId, email, name, { pending = fa
     organizationId,
     username: login,
     human: {
-      profile: { givenName: name || "Meldgrove", familyName: "Member" },
+      profile: { givenName, familyName: family.join(" ") || "Member", displayName },
       email: { email, returnCode: {} },
     },
   });

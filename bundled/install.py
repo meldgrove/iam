@@ -40,6 +40,11 @@ def validate(data, *, transfer=False):
         fields.add("backupAdmin")
         if data.get("retainNativeIssuer") is True:
             fields.add("retainNativeIssuer")
+    elif "adminName" in data:
+        fields.add("adminName")
+        name = data["adminName"]
+        if not isinstance(name, str) or not 1 <= len(name.strip()) <= 200 or not name.isprintable():
+            raise ValueError("Set a display name of 1 to 200 printable characters")
     if set(data) != fields:
         raise ValueError("Check installation fields")
     if not isinstance(data["origins"], dict) or not {"iam"} <= set(data["origins"]) <= set(APPS):
@@ -369,9 +374,13 @@ def guide(version):
     for app in selected:
         origins[app] = origin(app.upper())
     admin = input("First superadmin email > ").strip().lower()
-    cfg = validate(dict(origins=origins, issuer=issuer, admin=admin, version=version,
-                        webPort=int(input("IAM loopback port [8000] > ") or 8000),
-                        loginPort=int(input("Sign-in loopback port [8001] > ") or 8001)))
+    name = input("First superadmin display name [Administrator] > ").strip()
+    cfg = dict(origins=origins, issuer=issuer, admin=admin, version=version,
+               webPort=int(input("IAM loopback port [8000] > ") or 8000),
+               loginPort=int(input("Sign-in loopback port [8001] > ") or 8001))
+    if name:
+        cfg["adminName"] = name
+    validate(cfg)
     print("First administrator", admin, "on", origins["iam"])
     for name in selected:
         print(name, origins[name])
