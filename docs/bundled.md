@@ -494,7 +494,7 @@ volumes and provider management interface private.
   Check cancellation and user verification in supported browsers.
 - Have two separate custodians rehearse emergency recovery. Verify
   expiry, refusal of duplicate signatures and closure. Rehearse a
-  restore against an independently administered witness.
+  restore with the [witness on a separate host](bundled-restore.md#prepare-the-witness).
 - Verify the selected apps with the intended DNS, proxy, certificates and
   release images. Check browser, personal API and AI access after
   withdrawal with logout delivery interrupted.

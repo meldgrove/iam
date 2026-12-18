@@ -40,7 +40,7 @@ records. A failed or missing check keeps rollout on hold.
    separately reapproved.
 6. Rehearse [dual custody](bundled-custody.md) with two people, including
    invalid or expired approval and closure. Rehearse [encrypted recovery](bundled-operations.md)
-   with an independently operated [witness](bundled-restore.md). Verify
+   with a [witness on a separate host](bundled-restore.md#prepare-the-witness). Verify
    a spent snapshot fails, restored sessions are cleared and a withdrawn
    identity stays denied. Test a signed compatible patch and recovery from
    a failed update before enabling automatic patching.

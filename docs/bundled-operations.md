@@ -8,7 +8,9 @@ identity installation.
 ## Prepare
 
 - Use the installation account, the original private paths and trusted
-  release checkout. Set up and rehearse the [independent SSH witness](bundled-restore.md).
+  release checkout. Set up and rehearse the [SSH witness](bundled-restore.md).
+  The [Backup server](bundled-restore.md#on-the-backup-server) can host
+  it on separate storage, including under the same administrator.
   The job needs both databases and every sign-in service, including the
   IAM worker, online. Keep it disabled during a migration.
 - Reserve a maintenance window. Drain public traffic, APIs, integrations
@@ -191,9 +193,13 @@ still-sealed generation, with the original writers permanently isolated.
    `snapshot` and `state/keys/login` are 0700 and both
    `state/control` and `state/reader` are 0711 so the web container can
    reach their sockets. Restore the exact checkout, user IDs, image pins
-   from the archived `.env` and original paths. Keep the witness
-   ledger at the original independent host. Restore its SSH client key
-   separately. Keep the decrypted archive private.
+   from the archived `.env` and original paths. Keep the decrypted
+   archive private. Leave the ledger on the original witness host.
+   Restore the dedicated SSH client key separately. Once the original
+   writers are permanently isolated, verify the replacement's outbound
+   IPv4 as seen by the witness. If it changed, replace the old `from=`
+   address in the witness account's `authorized_keys` before rebuilding.
+   Preserve the key, forced command and all other restrictions.
 3. On the isolated replacement host, with no prior project or volumes,
    start **only** the two databases from the checkout. Use a clean shell
    with no Compose or app environment overrides.
