@@ -3,7 +3,8 @@
 For a fresh installation with [bundled ZITADEL](bundled.md), follow its
 separate setup, enrollment and recovery procedure.
 
-The shield in the header opens **Administration** at **Users and roles**.
+Open **Administration** from the user menu or the shield in the header.
+The first page is **Users and roles**.
 Its sidebar lists the pages available to the signed-in person. Use the
 back button or **Close the administration** to return to the previous page.
 

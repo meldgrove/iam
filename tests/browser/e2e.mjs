@@ -287,7 +287,7 @@ try {
   await shot(page, "07-dashboard");
 
   // Sign out through the user menu: the provider ends its session too.
-  await page.getByRole("button", { name: /admin@example\.invalid/i }).click();
+  await page.getByRole("button", { name: "Dev Admin", exact: true }).click();
   await page.getByRole("menuitem", { name: "Sign out" }).click();
   await page.waitForURL(/\/login/);
   console.log("Signed out through Keycloak");
