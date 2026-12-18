@@ -1,3 +1,4 @@
+import accountSecurity from "./account-security";
 import access from "./access";
 import { bundledSelf } from "./bundled";
 import switcher from "./switcher/routes";
@@ -14,6 +15,7 @@ import work from "./work";
 
 /** Routers mounted under /api/v1. */
 export const API_MODULES = [
+  accountSecurity,
   bundledSelf,
   switcher,
   meta,

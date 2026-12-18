@@ -75,6 +75,15 @@ export type MyAccess =
       options: (Ref & { description: string; permissions: string[] })[];
     };
 
+export type AccountSecurity = {
+  email: string;
+  login: string;
+  verified: boolean;
+  delivery: "available" | "readOnly" | "unconfigured";
+  authenticatedAt: string;
+  remembered: boolean;
+};
+
 export const ownPasskey = z.object({
   key: z.string().regex(/^[a-f0-9]{64}$/),
   label: z.string().max(80).nullable(),

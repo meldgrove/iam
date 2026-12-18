@@ -4,7 +4,7 @@ import { Button } from "@meldgrove/ui/button";
 import { SecretInput } from "@meldgrove/ui/secret-input";
 import { Section } from "@/components/detail";
 import { useT } from "@/i18n";
-import { api, errorMessage } from "@/lib/api";
+import { api, errorMessage, verifyPasskey } from "@/lib/api";
 import type { OwnPasskey } from "@iam/shared/api/access";
 import { RegisteredPasskeys } from "./registered-passkeys";
 import { messages } from "./messages";
@@ -45,38 +45,51 @@ export function Passkeys({ issuer }: { issuer: string }) {
       ) : (
         <RegisteredPasskeys items={keys.data} issuer={issuer} />
       )}
-      {code ? (
-        <div className="grid gap-3 text-sm" role="status">
-          <p>{t("useCode")}</p>
-          <SecretInput aria-label={t("code")} value={code} readOnly copyable inputClassName="font-mono" />
-          <a className="w-fit break-all underline" href={issuer + "/enroll"} target="_blank" rel="noreferrer">
-            {issuer}/enroll
-          </a>
+      <div className="flex flex-wrap items-center gap-2">
+        {code ? (
+          <div className="grid w-full gap-3 text-sm" role="status">
+            <p>{t("useCode")}</p>
+            <SecretInput aria-label={t("code")} value={code} readOnly copyable inputClassName="font-mono" />
+            <a
+              className="w-fit break-all underline"
+              href={issuer + "/enroll"}
+              target="_blank"
+              rel="noreferrer"
+            >
+              {issuer}/enroll
+            </a>
+            <Button
+              className="w-fit"
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                setCode("");
+                void keys.refetch();
+              }}
+            >
+              {t("dismiss")}
+            </Button>
+          </div>
+        ) : keys.data?.length === 10 ? (
+          <p className="text-sm">{t("limit")}</p>
+        ) : (
           <Button
             className="w-fit"
             variant="outline"
             size="sm"
-            onClick={() => {
-              setCode("");
-              void keys.refetch();
-            }}
+            disabled={add.isPending}
+            onClick={() => add.mutate()}
           >
-            {t("dismiss")}
+            {t("addPasskey")}
           </Button>
-        </div>
-      ) : keys.data?.length === 10 ? (
-        <p className="text-sm">{t("limit")}</p>
-      ) : (
-        <Button
-          className="w-fit"
-          variant="outline"
-          size="sm"
-          disabled={add.isPending}
-          onClick={() => add.mutate()}
-        >
-          {t("addPasskey")}
-        </Button>
-      )}
+        )}
+        {!code && (
+          <Button variant="outline" size="sm" onClick={verifyPasskey}>
+            {t("verifyPasskey")}
+          </Button>
+        )}
+      </div>
+      <p className="text-muted-foreground text-sm">{t("recovery")}</p>
       {add.isError && (
         <p role="alert" className="text-destructive text-sm">
           {errorMessage(add.error)}

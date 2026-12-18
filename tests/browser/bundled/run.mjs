@@ -187,8 +187,11 @@ async function checkRememberedAccount(actor, id) {
   assert.ok(actor.assertions() > before);
   assert.equal((await api(actor, "me")).id, id);
   const verified = actor.assertions();
-  await page.evaluate(() => globalThis.location.assign("/oidc/authenticate/?reauth=1&next=/api/v1/me"));
-  await page.waitForURL(iam + "/api/v1/me");
+  const back = page.waitForResponse(iam + "/preferences");
+  await page.getByRole("button", { name: "Verify my passkey" }).click();
+  await back;
+  await page.waitForURL(iam + "/preferences");
+  await page.getByRole("link", { name: "Set up email delivery in Connections" }).waitFor();
   assert.ok(actor.assertions() > verified);
   // IAM access has expired but ZITADEL still has a session. Forgetting
   // and opting in again must let the user choose a different account.
@@ -212,6 +215,59 @@ async function api(actor, path, data, expected = 200, method = data ? "POST" : "
   assert.equal(res.status(), expected, path + " " + (data?.action ?? method));
   if (expected < 300) return res.json();
 }
+async function checkAccountSecurity(operator, member) {
+  const { page, person } = member;
+  assert.equal((await api(member, "me/security")).delivery, "unconfigured");
+  await api(member, "me/email/send", {}, 409);
+  compose(["up", "-d", "--wait", "mailpit"]);
+  const mail = "http://" + compose(["port", "mailpit", "8025"]) + "/api/v1/";
+  await api(
+    operator,
+    "connections",
+    {
+      name: "Test email",
+      adapter: "smtp",
+      enabled: true,
+      settings: { host: "mailpit", port: 1025, security: "none", from_address: "iam@example.invalid" },
+      secrets: {},
+    },
+    201,
+  );
+  await page.reload();
+  await page.getByText("Unverified", { exact: true }).waitFor();
+  await page.getByRole("button", { name: "Forget this account" }).click();
+  await page.getByRole("button", { name: "Remember this account" }).click();
+  await page.getByRole("button", { name: "Forget this account" }).waitFor();
+  assert.equal((await api(member, "auth-config")).rememberedLogin, person.login);
+  const sending = page.waitForResponse(iam + "/api/v1/me/email/send");
+  await page.getByRole("button", { name: "Send verification code" }).click();
+  const response = await sending;
+  assert.equal(response.status(), 200);
+  assert.deepEqual(Object.keys(await response.json()), ["sent"]);
+  const { messages } = await (await fetch(mail + "messages")).json();
+  assert.equal(messages.length, 1);
+  assert.equal(messages[0].To[0].Address, person.email);
+  const { Text } = await (await fetch(mail + "message/" + messages[0].ID)).json();
+  const code = Text.split(/\r?\n\r?\n/)[1]?.trim();
+  assert.ok(code);
+  const submit = async (value, status) => {
+    await page.getByLabel("Email verification code").fill(value);
+    const result = page.waitForResponse(iam + "/api/v1/me/email/verify");
+    await page.getByRole("button", { name: "Verify email" }).click();
+    assert.equal((await result).status(), status);
+  };
+  await submit("incorrect", 422);
+  await page.getByText(/incorrect or expired/).waitFor();
+  await submit(code, 200);
+  await page.getByText("Verified", { exact: true }).waitFor();
+  await page.reload();
+  await page.getByText("Verified", { exact: true }).waitFor();
+  await api(member, "me/email/verify", { code }, 409);
+  assert.equal((await api(operator, "me/security")).verified, false);
+  await api(member, "me", null, 401);
+  console.log("My access verified its own email through SMTP and kept personal access.");
+}
+
 async function addSpare(owner, label) {
   const { page } = owner;
   const issued = page.waitForResponse(
@@ -283,6 +339,8 @@ async function emergency(operator, admin, adminId) {
   await delay(1100);
   await signIn(reserve);
   await api(reserve, "me/passkeys", {}, 403);
+  await api(reserve, "me/security", null, 403);
+  await api(reserve, "me/email/send", {}, 403);
   await api(reserve, "users", null, 403);
   await api(reserve, "users/options");
   const path = "admin/bundled/" + adminId;
@@ -756,6 +814,7 @@ async function test() {
   assert.equal((await api(person, "my-access")).passkeysOnly, true);
   await api(person, "my-access", { cancel: 1 }, 403);
   await api(person, "me/passkeys", { subject: admin.sub }, 422);
+  await checkAccountSecurity(operator, person);
   const second = await addSpare(person);
   await api(person, "people", null, 401);
   await api(operator, path, { action: "enroll" }, 409);

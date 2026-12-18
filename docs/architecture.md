@@ -9,6 +9,15 @@ staff who sign in to **My access** keep a staff session. A reviewed
 migration switches each registered app to [access groups](access.md) for
 linked people. Status and roster use the same membership calculation.
 
+For bundled sign-in, **My settings** and **My access** share the same
+account controls. The private credential service checks the session and
+the provider subject under the same lock as passkey recovery. Before
+requesting or confirming an email code, it checks a recent passkey and
+matches the provider organization and email to the linked account.
+ZITADEL generates and checks the code. IAM delivers it through the
+configured email connection and reads the verified status from ZITADEL.
+Verification has no effect on access, account linking or recovery.
+
 In [legacy native mode](native-login.md) a separate Node process handles OpenID
 Connect protocol state and WebAuthn ceremonies. PostgreSQL holds public
 credentials, encrypted short-lived artifacts, client assignments and pending

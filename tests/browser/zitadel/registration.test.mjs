@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { challenge, drainSessions, passkeyIds, verifiedPasskey } from "../../../bundled/provider.mjs";
-import { initial, limited, provision, useEmailLogin } from "../../../bundled/registration.mjs";
+import { accountEmail, initial, limited, provision, useEmailLogin } from "../../../bundled/registration.mjs";
 
 const member = { subject: "123", login: "member-" + "a".repeat(24), email: "member+key@example.invalid" };
 const path = "/v2/users/" + member.subject;
@@ -34,6 +34,53 @@ test("provisioning keeps the IAM display name independent of the required name p
     const account = await provision(api, "42", member.email, name, { pending: true });
     assert.match(account.login, /^member-[a-f0-9]{24}$/);
   }
+});
+
+test("email verification needs both fresh sessions and the exact member identity", async () => {
+  const settings = { issuer: "https://login.example.invalid", client: "5", organizationId: "42" };
+  const claims = { iss: settings.issuer, sub: member.subject, sid: "6" };
+  const owner = {
+    ...settings,
+    claims: Buffer.from(JSON.stringify(claims)).toString("base64url"),
+    recent: false,
+  };
+  const db = { query: async () => ({ rows: [owner] }) };
+  let user = identity(member.login);
+  let verifiedAt = new Date(Date.now() - 600000);
+  const api = async (method, route) => {
+    assert.equal(method, "GET");
+    if (route === "/v2/sessions/6")
+      return {
+        session: {
+          id: "6",
+          expirationDate: new Date(Date.now() + 600000),
+          factors: { user: { id: member.subject }, webAuthN: { userVerified: true, verifiedAt } },
+        },
+      };
+    assert.equal(route, path);
+    return { user };
+  };
+  const run = (action) =>
+    accountEmail(db, api, settings, { ...member, session: "session", action, code: "example" });
+  assert.deepEqual(await run("email"), { login: member.login, verified: false });
+  assert.deepEqual(await run("sendEmail"), { denied: "passkey" });
+  owner.recent = true;
+  assert.deepEqual(await run("verifyEmail"), { denied: "passkey" });
+  verifiedAt = new Date();
+  for (const mismatch of [
+    { userId: "9" },
+    { details: { resourceOwner: "9" } },
+    { human: { email: { email: "other@example.invalid" } } },
+  ]) {
+    user = { ...identity(member.login), ...mismatch };
+    for (const action of ["email", "sendEmail", "verifyEmail"])
+      await assert.rejects(run(action), /Identity mismatch/);
+  }
+  user = identity(member.login);
+  user.human.email.isVerified = true;
+  assert.deepEqual(await run("email"), { login: member.login, verified: true });
+  assert.deepEqual(await run("sendEmail"), { denied: "verified" });
+  assert.deepEqual(await run("verifyEmail"), { denied: "verified" });
 });
 
 test("a lost rename response can be retried on the original subject", async () => {

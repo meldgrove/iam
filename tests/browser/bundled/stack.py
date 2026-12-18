@@ -100,6 +100,10 @@ proxy_buffers 8 32k;
     install.write(path / "tls.conf", proxy)
     ca = f"{path}/ca.crt:/ca.crt:ro"
     services = {
+        "mailpit": dict(
+            image="axllent/mailpit:v1.34@sha256:1c0beb8db617aa61841cfcbb166529a6c246f606059038e3b0bf08d609fbfb3d",
+            ports=["127.0.0.1::8025"],
+        ),
         "tlsproxy": dict(
             image=NGINX,
             networks={"default": {"aliases": names}, "callbacks": {"aliases": names}},

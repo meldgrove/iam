@@ -1,7 +1,9 @@
 import { eq } from "drizzle-orm";
 import type { Context } from "hono";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { config, overrideConfigForTests, resetConfigForTests } from "../config";
+import { SmtpAdapter } from "../adapters/smtp";
+import { makeConnection } from "../test/fixtures";
 import { getDb } from "../db/client";
 import { auditEvents, staffRevisions, users } from "../db/schema";
 import type * as BundledAuth from "../auth/bundled";
@@ -10,7 +12,7 @@ import type * as NativeSession from "../native/session";
 import { createUser, request, resetDatabase } from "../test/helpers";
 
 /**
- * The routes of the bundled sign-in that hand out passkey codes. Its two
+ * Account settings and enrollment for bundled sign-in. Its two
  * private services are not part of these tests: a session is the user of
  * `x-test-user` (a My access session with `x-test-personal`), its passkey
  * counts as just verified, and each test says what the credential service
@@ -22,6 +24,7 @@ const service = vi.hoisted(() => ({ call: vi.fn() }));
 vi.mock("../auth/bundled", async (importOriginal) => ({
   ...(await importOriginal<typeof BundledAuth>()),
   bundledSession: async () => true,
+  bundledClaims: () => ({ auth_time: 1700000000 }),
   identityService: service.call,
 }));
 vi.mock("../native/session", async (importOriginal) => ({
@@ -53,6 +56,124 @@ beforeEach(async () => {
   resetConfigForTests();
   overrideConfigForTests({ IAM_BUNDLED: true });
   service.call.mockReset();
+});
+
+describe("account security", () => {
+  afterEach(() => vi.restoreAllMocks());
+  const personal = { ...cookie, "x-test-personal": "1" };
+  const path = "/api/v1/me/email/";
+  const status = "/api/v1/me/security";
+  const member = () => createUser("viewer", "ada@example.invalid", { oidcSubject: "101" });
+  const enableMail = () => makeConnection({ adapter: "smtp", secretData: "" });
+
+  it("uses only the current account and delivers the code exclusively by email", async () => {
+    const user = await member();
+    await enableMail();
+    const mail = vi.spyOn(SmtpAdapter.prototype, "sendMessage").mockResolvedValue();
+    const code = "one-time-secret";
+    const own = { user, headers: personal };
+    service.call
+      .mockResolvedValueOnce({ verified: false, login: user.email, verificationCode: code })
+      .mockResolvedValueOnce({ verificationCode: code })
+      .mockResolvedValueOnce({ verified: true });
+    const details = await request("GET", status, own);
+    expect(details.body).toEqual({
+      email: user.email,
+      login: user.email,
+      verified: false,
+      delivery: "available",
+      remembered: false,
+      authenticatedAt: new Date(1700000000000).toISOString(),
+    });
+    expect(details.headers.get("cache-control")).toContain("no-store");
+    const sent = await request("POST", path + "send", { ...own, body: {} });
+    expect(sent.body).toEqual({ sent: true });
+    expect(mail).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ to: [user.email], body: expect.stringContaining(code) }),
+    );
+    const verified = await request("POST", path + "verify", { ...own, body: { code } });
+    expect(verified.body).toEqual({ verified: true });
+    for (const [, input] of service.call.mock.calls) {
+      expect(input).toMatchObject({
+        email: user.email,
+        subject: user.oidcSubject,
+        session: expect.stringMatching(/^my-access:[a-f0-9]{64}$/),
+      });
+    }
+    expect(service.call.mock.lastCall![1]).toMatchObject({ action: "verifyEmail", code });
+    for (const action of ["bundled.email_sent", "bundled.email_verified"])
+      expect(await events(action)).toEqual([{ actorId: user.id, targetId: String(user.id), details: {} }]);
+    expect(JSON.stringify(await getDb().select().from(auditEvents))).not.toContain(code);
+  });
+
+  it("rejects account overrides, unavailable delivery and read-only changes before requesting a code", async () => {
+    const user = await member();
+    const send = (body: unknown) => request("POST", path + "send", { user, body, headers: cookie });
+    expect((await request("GET", status, { headers: cookie })).status).toBe(401);
+    expect((await send({ email: "other@example.invalid" })).status).toBe(422);
+    expect((await send({})).status).toBe(409);
+    await enableMail();
+    overrideConfigForTests({ READ_ONLY: true });
+    expect((await send({})).status).toBe(409);
+    expect(
+      (await request("POST", path + "verify", { user, body: { code: "123" }, headers: cookie })).status,
+    ).toBe(409);
+    overrideConfigForTests({ IAM_BUNDLED: false });
+    expect((await request("GET", status, { user, headers: cookie })).status).toBe(404);
+    expect(service.call).not.toHaveBeenCalled();
+  });
+
+  it("reports failed delivery, invalid codes and stale sessions without exposing the code", async () => {
+    const user = await member();
+    await enableMail();
+    const code = "private-code";
+    vi.spyOn(SmtpAdapter.prototype, "sendMessage").mockRejectedValue(new Error(code));
+    service.call
+      .mockResolvedValueOnce({ verificationCode: code })
+      .mockResolvedValueOnce({ denied: "code" })
+      .mockResolvedValueOnce({ denied: "passkey" })
+      .mockRejectedValueOnce(new Error(code));
+    const verify = () => request("POST", path + "verify", { user, headers: cookie, body: { code } });
+    const send = await request("POST", path + "send", { user, headers: cookie, body: {} });
+    expect(send.body.error.code).toBe("mail_failed");
+    expect((await verify()).body.error.code).toBe("invalid_code");
+    expect((await verify()).body.error.code).toBe("native_reauth");
+    const failed = await verify();
+    expect(failed.status).toBe(503);
+    expect(await events("bundled.email_verified")).toEqual([]);
+    expect(await events("bundled.email_sent")).toEqual([]);
+    expect(JSON.stringify([send.body, failed.body, await getDb().select().from(auditEvents)])).not.toContain(
+      code,
+    );
+  });
+
+  it("limits sends and guesses by user across staff and personal sessions", async () => {
+    const user = await member();
+    await enableMail();
+    service.call.mockResolvedValue({ denied: "code" });
+    for (const [action, count, body] of [
+      ["send", 3, {}],
+      ["verify", 8, { code: "guess" }],
+    ] as const) {
+      for (let i = 0; i < count; i++) await request("POST", path + action, { user, headers: cookie, body });
+      const refused = await request("POST", path + action, { user, headers: personal, body });
+      expect(refused.status).toBe(429);
+      expect(Number(refused.headers.get("retry-after"))).toBeGreaterThan(0);
+    }
+    expect(service.call).toHaveBeenCalledTimes(11);
+  });
+
+  it("only lets the signed-in user opt in to remembering their own account", async () => {
+    const user = await member();
+    const remember = (body: unknown) =>
+      request("POST", "/api/v1/me/browser", { headers: personal, user, body });
+    expect((await remember({ remember: true, subject: "102" })).status).toBe(422);
+    const saved = await remember({ remember: true });
+    expect(saved.headers.get("set-cookie")).toMatch(/iam_account=.*HttpOnly/);
+    expect(saved.headers.get("set-cookie")).not.toContain(user.email);
+    expect((await remember({ remember: false })).headers.get("set-cookie")).toContain("Max-Age=0");
+    expect(await events("bundled.browser_preference")).toHaveLength(2);
+  });
 });
 
 describe("a spare passkey", () => {

@@ -4,10 +4,10 @@ import { challenge, passkeyIds, providerId, verifiedPasskey } from "./provider.m
 export const digest = (value) => createHash("sha256").update(value).digest("hex");
 export const random = () => randomBytes(32).toString("base64url");
 
-async function readLogin(api, organizationId, subject, email) {
-  if (!/^\d{1,32}$/.test(subject)) throw new Error("Missing subject");
-  const { user } = await api("GET", "/v2/users/" + subject);
+async function readIdentity(api, organizationId, subject, email) {
+  const { user } = await api("GET", "/v2/users/" + providerId(subject));
   if (
+    !email ||
     user.userId !== subject ||
     user.details.resourceOwner !== organizationId ||
     user.human?.email?.email !== email ||
@@ -15,7 +15,7 @@ async function readLogin(api, organizationId, subject, email) {
     user.preferredLoginName !== user.username
   )
     throw new Error("Identity mismatch");
-  return user.username;
+  return user;
 }
 
 export async function provision(api, organizationId, email, name, { pending = false } = {}) {
@@ -34,21 +34,48 @@ export async function provision(api, organizationId, email, name, { pending = fa
       email: { email, returnCode: {} },
     },
   });
-  if ((await readLogin(api, organizationId, id, email)) !== login) throw new Error("Unexpected login");
+  if ((await readIdentity(api, organizationId, id, email)).username !== login)
+    throw new Error("Unexpected login");
   return { subject: id, login };
 }
 
 // Also handles a retry after the provider accepted a rename but IAM lost
 // the reply. Only change the generated name on the exact saved identity.
 export async function useEmailLogin(api, organizationId, { subject, login, email }) {
-  const current = await readLogin(api, organizationId, subject, email);
+  const { username: current } = await readIdentity(api, organizationId, subject, email);
   if (current !== email) {
     if (current !== login || !/^member-[a-f0-9]{24}$/.test(login)) throw new Error("Unexpected login");
     await api("PATCH", "/v2/users/" + subject, { username: email, human: {} });
-    if ((await readLogin(api, organizationId, subject, email)) !== email)
+    if ((await readIdentity(api, organizationId, subject, email)).username !== email)
       throw new Error("Login change not confirmed");
   }
   return { subject, login: email };
+}
+
+// Never change an address or set isVerified ourselves. ZITADEL owns the code
+// and its lifetime. Only the private IAM mail sender receives a new code.
+export async function accountEmail(db, api, { issuer, client, organizationId }, input) {
+  const { action, session, subject, email, code } = input;
+  const { denied } = await keyOwner(db, api, issuer, client, session, subject, action !== "email");
+  if (denied) return { denied };
+  const user = await readIdentity(api, organizationId, subject, email);
+  const verified = user.human.email.isVerified === true;
+  if (action === "email") return { login: user.username, verified };
+  if (verified) return { denied: "verified" };
+  const path = "/v2/users/" + subject + "/email/";
+  if (action === "sendEmail") {
+    const { verificationCode } = await api("POST", path + "send", { returnCode: {} });
+    return { verificationCode };
+  }
+  if (action !== "verifyEmail" || typeof code !== "string" || !code || code.length > 128)
+    return { denied: "code" };
+  try {
+    await api("POST", path + "verify", { verificationCode: code });
+  } catch (error) {
+    if (error.statusCode === 400) return { denied: "code" };
+    throw error;
+  }
+  return { verified: true };
 }
 
 export async function issue(db, subject, grant, ownerSession = null) {
@@ -81,7 +108,8 @@ export function limited(total) {
 
 // Recheck the exact IAM and provider sessions under the same subject lock
 // as enrollment and recovery. Only reads and a new signed assertion can
-// use the normal lifetime. Adding a key or changing a label needs recent SSO.
+// use the normal lifetime. Adding or naming a key and verifying an email
+// address require a recent sign-in.
 export async function keyOwner(db, api, issuer, client, session, subject, fresh) {
   if (typeof subject !== "string" || !/^\d{1,32}$/.test(subject)) return { denied: "iam" };
   await db.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", [subject]);

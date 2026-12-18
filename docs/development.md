@@ -128,7 +128,10 @@ Compose project, isolated DNS, temporary TLS and seven empty databases.
 It drives first enrollment, an administrator's user page, a superseded
 ticket, a dismissed passkey prompt and separate IAM approval. The full
 test signs in with the same virtual USB key before and after switching a
-generated username to the IAM email address. It adds
+generated username to the IAM email address. An app-only member uses
+**My access** to remember and forget their username, receive a verification
+code through the test stack's Mailpit inbox and verify their address with
+ZITADEL. The test rejects an incorrect code and a replay. It adds
 spares through My access and My settings, signs in with all three keys,
 and checks that sign-out cancels a pending addition. All five
 other apps must work while IAM records stay private. The fixture blocks
