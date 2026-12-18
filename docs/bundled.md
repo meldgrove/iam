@@ -227,6 +227,8 @@ Anyone using that browser profile can see the username for 30 days.
 **Use another account** leaves the saved choice in place. **Forget this
 account** clears it. Clearing IAM's cookies also clears the choice.
 ZITADEL may still suggest accounts during the current browser session.
+You can also remember or forget your account while signed in under
+**Account and security**. Saving an account replaces the previous choice.
 
 IAM stores one signed account ID in a separate HTTP-only cookie after
 a successful sign-in. It looks up the current username and sends it to
@@ -238,7 +240,7 @@ started directly in connected apps keep their own behavior.
 
 New bundled accounts use their IAM email address as the username.
 Existing accounts keep their `member-…` name until the operator changes it.
-This only changes the username. It does not enable email codes, password
+This only changes the username. It does not enable email sign-in, password
 resets or account linking by email.
 
 After upgrading the bundle, notify users and pause traffic during a
@@ -259,6 +261,25 @@ The old username stops working and users must sign in again. Enter the
 IAM email address and use the same passkey, even if a device still shows
 the old label. Verify the same numeric subject and app access before
 reopening traffic.
+
+## Verify your email address
+
+Open **My settings** in the user menu. If you only use connected apps,
+choose **My access** on IAM's sign-in page. **Account and security** shows
+the address and its verification status. If your username differs from
+your email address, it also shows the username to use at sign-in.
+
+1. Check the address. If it is wrong, contact an administrator.
+2. Choose **Send verification code**. Verify your passkey if prompted.
+3. Enter the latest code from your inbox and choose **Verify email**.
+   If you reopened the page, choose **I already have a code**. Use
+   **Resend code** if needed.
+
+Verification is optional. It confirms the address in ZITADEL. An email
+code cannot sign you in, recover a passkey or grant access to an app.
+IAM sends codes through its first enabled **Email (SMTP)** connection.
+A superadmin can set this up under **Administration → Connections**.
+Verification is unavailable in read-only mode.
 
 ## Sign out
 

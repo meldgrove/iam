@@ -51,7 +51,8 @@ export function rateLimit<E extends Env>(rule: RateLimitRule<E>): MiddlewareHand
         logger.warn({ rule: rule.name, key, limit: rule.limit }, "requests rejected by the rate limit");
       }
       c.header("retry-after", String(seconds));
-      throw new AppError(429, "rate_limited", "Too many requests. Try again in a minute.");
+      const wait = seconds <= 60 ? "a minute" : Math.ceil(seconds / 60) + " minutes";
+      throw new AppError(429, "rate_limited", "Too many requests. Try again in " + wait + ".");
     }
     await next();
   };

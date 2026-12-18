@@ -7,7 +7,7 @@ import { logger } from "../logger";
 import { buildAdapter, kindOf } from "./connections";
 import { loadSettings, notificationRecipients } from "./settings";
 
-/** Email: notifications about new tasks and initial passwords, through the first enabled email connection. */
+/** Send notifications, initial passwords and verification codes through the first enabled email connection. */
 
 export async function emailConnection(): Promise<Connection | null> {
   const rows = await q()

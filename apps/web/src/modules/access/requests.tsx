@@ -12,7 +12,7 @@ import type { ActionResult } from "@iam/shared/api/iam";
 import { api, errorMessage } from "@/lib/api";
 import { Section } from "@/components/detail";
 import { Empty } from "@/components/lists";
-import { Passkeys } from "@/modules/preferences/passkeys";
+import { BundledSecurity } from "@/modules/preferences/account-security";
 import { signOut } from "@/lib/sign-out";
 import { useMe } from "@/hooks/use-me";
 
@@ -50,8 +50,8 @@ export function MyAccessPage() {
   const data = query.data;
   return (
     <main className="bg-background text-foreground mx-auto grid max-w-3xl gap-5 p-4 sm:p-8">
-      <header className="flex items-center justify-between">
-        <div>
+      <header className="flex items-center justify-between gap-3">
+        <div className="min-w-0 wrap-anywhere">
           <p className="text-muted-foreground text-sm">{data.name}</p>
           <h1 className="text-2xl font-semibold">My access</h1>
         </div>
@@ -59,7 +59,7 @@ export function MyAccessPage() {
           Sign out
         </Button>
       </header>
-      {data.bundledIssuer && <Passkeys issuer={data.bundledIssuer} />}
+      {data.bundledIssuer && <BundledSecurity issuer={data.bundledIssuer} />}
       {!data.passkeysOnly && <PersonalAccess data={data} />}
     </main>
   );

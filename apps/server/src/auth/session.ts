@@ -35,7 +35,7 @@ const hash = (token: string) => createHash("sha256").update(token).digest("hex")
 // A personal cookie must not be usable as an approval credential, including
 // by an earlier release or the bundled recovery service.
 // The credential service can verify this proof against the stored digest
-// without receiving AUTH_SECRET. Only personal passkey actions accept it.
+// without receiving AUTH_SECRET. Only personal account actions accept it.
 export function personalProof(token: string) {
   return (
     "my-access:" +

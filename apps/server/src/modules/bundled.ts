@@ -1,22 +1,22 @@
 import { assignments } from "../engine/access-groups";
 import { createHash } from "node:crypto";
 import { sql, eq } from "drizzle-orm";
-import { Hono, type MiddlewareHandler } from "hono";
+import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { getCookie } from "hono/cookie";
 import { z } from "zod";
 import { ownPasskey } from "@iam/shared/api/access";
 import { bundledSession, identifier, identityService, passkey } from "../auth/bundled";
-import { cookieName, currentSession, personalProof } from "../auth/session";
+import { cookieName } from "../auth/session";
 import { activePolicy, lockBundledEditor } from "../auth/policy";
 import { config } from "../config";
-import { users, staffRevisions, sessions, ROLES, type User } from "../db/schema";
+import { users, staffRevisions, sessions, ROLES } from "../db/schema";
 import { atomic, q } from "../db/tx";
 import { record } from "../engine/audit";
 import type { AppEnv } from "../http/env";
-import { AppError, notFound, unauthorized } from "../core/errors";
+import { AppError, notFound } from "../core/errors";
 import { idParam, jsonBody, requireRole } from "../http/middleware";
-import { rateLimit } from "../http/rate-limit";
+import { ownLimit, ownSession, type Own } from "./account-security";
 
 export const bundledStatus = new Hono<AppEnv>();
 const access = z.object({
@@ -112,19 +112,6 @@ const refused = () =>
     "Check the account, withdrawal and passkey status. Verify your passkey again before retrying.",
   );
 
-/** The session that manages its own passkeys: staff, or "My access". */
-type Own = { user: User; idToken: string; proof: string };
-type SelfEnv = { Variables: AppEnv["Variables"] & { own: Own } };
-const ownSession: MiddlewareHandler<SelfEnv> = async (c, next) => {
-  if (!config().IAM_BUNDLED) throw notFound();
-  const personal = !c.get("user");
-  const session = await currentSession(c, personal);
-  const cookie = getCookie(c, cookieName("iam_session"));
-  if (!session || !cookie) throw unauthorized();
-  c.set("own", { ...session, proof: personal ? personalProof(cookie) : cookie });
-  await next();
-};
-
 export const bundledSelf = new Hono<AppEnv>();
 bundledSelf.post(
   "/me/passkeys",
@@ -132,12 +119,7 @@ bundledSelf.post(
   // Every request opens a registration at the provider. The limit leaves room
   // to add all ten passkeys in a row. Count by account: one person can hold
   // several sessions.
-  rateLimit<SelfEnv>({
-    name: "own-passkeys",
-    limit: 20,
-    windowSeconds: 60,
-    keyOf: (c) => String(c.get("own").user.id),
-  }),
+  ownLimit("own-passkeys", 20, 60),
   async (c) => {
     await jsonBody(c, z.strictObject({}));
     const { user: actor, idToken, proof } = c.get("own");
@@ -175,12 +157,7 @@ const changeKey = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("challenge"), key }),
   z.strictObject({ action: z.literal("remove"), key, assertion: z.record(z.string(), z.unknown()) }),
 ]);
-const manageLimit = rateLimit<SelfEnv>({
-  name: "manage-passkeys",
-  limit: 60,
-  windowSeconds: 60,
-  keyOf: (c) => String(c.get("own").user.id),
-});
+const manageLimit = ownLimit("manage-passkeys", 60, 60);
 async function manageKey(
   { user: actor, proof, idToken }: Own,
   op: z.infer<typeof changeKey> | { action: "list" },

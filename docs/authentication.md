@@ -65,8 +65,9 @@ Set `KEYCLOAK_URL` (without `/realms/...`) and `KEYCLOAK_REALM` instead of
 3. Set `OIDC_CLIENT_ID` and `OIDC_CLIENT_SECRET` from the client's
    credentials tab.
 
-People then find a link to Keycloak's account console on their settings page
-(Settings in the user menu, card "Account").
+People can open Keycloak's account console from **My settings** in the
+user menu. Choose **Manage account** under **Account and security**.
+Keycloak manages email verification and sign-in methods for those accounts.
 
 Signing in and managing Keycloak accounts are separate: the Keycloak
 *connection* in the admin section uses its own service-account client

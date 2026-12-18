@@ -5,12 +5,21 @@ import pg from "pg";
 import { provider, verifiedPasskey } from "./provider.mjs";
 import { manage } from "./passkeys.mjs";
 import { recover } from "./recovery.mjs";
-import { additional, digest, initial, limited, provision, useEmailLogin } from "./registration.mjs";
+import {
+  accountEmail,
+  additional,
+  digest,
+  initial,
+  limited,
+  provision,
+  useEmailLogin,
+} from "./registration.mjs";
 
 const { ISSUER, IAM_ID, RECOVERY_DB, MEMBERS } = process.env;
 const api = provider(ISSUER, readFileSync("/recovery.pat", "utf8"));
 const self = limited(16);
-const personal = ["add", "list", "rename", "challenge", "remove"];
+const emailActions = ["email", "sendEmail", "verifyEmail"];
+const personal = ["add", "list", "rename", "challenge", "remove", ...emailActions];
 
 async function enroll(input, resume = false) {
   const { action, session, userId, subject } = input;
@@ -19,10 +28,16 @@ async function enroll(input, resume = false) {
     await db.connect();
     await db.query("BEGIN");
     if (personal.includes(action)) {
-      const result =
-        action === "add"
-          ? await additional(db, api, ISSUER, IAM_ID, session, subject)
-          : await manage(db, api, input);
+      let result;
+      if (emailActions.includes(action))
+        result = await accountEmail(
+          db,
+          api,
+          { issuer: ISSUER, client: IAM_ID, organizationId: MEMBERS },
+          input,
+        );
+      else if (action === "add") result = await additional(db, api, ISSUER, IAM_ID, session, subject);
+      else result = await manage(db, api, input);
       await db.query("COMMIT");
       return result;
     }
@@ -96,7 +111,7 @@ createServer(async (req, res) => {
     // A settings refresh may overlap a change. Bound reads globally and
     // keep the one-change-per-account limit while waiting for the SQL lock.
     const result = personal.includes(action)
-      ? await self(action === "list" ? Symbol() : String(subject), () => enroll(input))
+      ? await self(action === "list" || action === "email" ? Symbol() : String(subject), () => enroll(input))
       : action === "enroll"
         ? await enroll({ action, session, userId, subject })
         : await recover({ session, subject, confirm: action === "confirm" }, true);
