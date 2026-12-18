@@ -101,7 +101,7 @@ async function device(person, previousSubject, transport = "internal") {
   cdp.on("WebAuthn.credentialAsserted", () => assertions++);
   return { person, page, req: ctx.request, assertions: () => assertions };
 }
-async function enroll({ page, req, person }, code, retry = false) {
+async function enroll({ page, req, person }, code, retry = false, label = "") {
   const url = issuer + "/enroll";
   assert.ok((await page.goto(url)).ok());
   const attempt = (origin) => req.post(url + "/start", { headers: { origin }, data: { code } });
@@ -114,7 +114,8 @@ async function enroll({ page, req, person }, code, retry = false) {
         throw new globalThis.DOMException("Dismissed", "NotAllowedError");
       };
     });
-  await page.locator("input").fill(code);
+  await page.getByLabel("Enrollment code").fill(code);
+  if (label) await page.getByLabel("Passkey name").fill(label);
   await page.locator("button").click();
   if (retry) {
     await page.getByRole("button", { name: "Try again" }).click();
@@ -152,14 +153,16 @@ async function api(actor, path, data, expected = 200, method = data ? "POST" : "
   assert.equal(res.status(), expected, path + " " + (data?.action ?? method));
   if (expected < 300) return res.json();
 }
-async function addSpare(owner) {
+async function addSpare(owner, label) {
   const { page } = owner;
-  const issued = page.waitForResponse((r) => r.url() === iam + "/api/v1/me/passkeys");
+  const issued = page.waitForResponse(
+    (r) => r.url() === iam + "/api/v1/me/passkeys" && r.request().method() === "POST",
+  );
   await page.getByRole("button", { name: "Add a passkey" }).click();
   assert.equal((await issued).status(), 200);
   const code = await page.getByLabel("Enrollment code", { exact: true }).inputValue();
   const spare = await device(owner.person, undefined, "usb");
-  await enroll(spare, code);
+  await enroll(spare, code, false, label);
   await page.getByRole("button", { name: "Dismiss code" }).click();
   return spare;
 }
@@ -410,11 +413,16 @@ async function testMyAccess(operator) {
   await api(member, "me", null, 401);
   await api(member, "people", null, 401);
   for (let count = 1; count < 10; count++) {
-    const spare = await addSpare(member);
+    const spare = await addSpare(member, "Spare " + count);
     await spare.page.context().close();
   }
   await api(member, "me/passkeys", {}, 409);
-  console.log("A linked member registered ten keys without staff access. IAM refused an eleventh.");
+  const last = page.getByRole("listitem").filter({ hasText: "Spare 9" });
+  await last.getByRole("button", { name: "Remove", exact: true }).click();
+  await last.getByRole("button", { name: "Verify and remove" }).click();
+  await last.waitFor({ state: "detached" });
+  assert.equal((await api(member, "me/passkeys")).length, 9);
+  console.log("A member without staff access reached the ten-key limit and removed a spare.");
   await page.getByLabel("Why do you need access?").fill("Join research");
   await page.getByRole("button", { name: "Request", exact: true }).click();
   await page.getByText("Waiting for review").waitFor();
@@ -430,6 +438,71 @@ async function testMyAccess(operator) {
   assert.equal((await status()).active, false);
   await api(member, "my-access", null, 401);
   console.log("ZITADEL personal session, migration, group approval and offboarding verified.");
+}
+
+async function managePasskeys(owner, other) {
+  const { page } = owner;
+  const list = () => api(owner, "me/passkeys");
+  const path = "me/passkeys/manage";
+  const [original] = await list();
+  assert.equal(original.canRemove, false);
+  await api(owner, path, { action: "challenge", key: original.key }, 409);
+  await api(other, path, { action: "rename", key: original.key, label: "Wrong owner" }, 409);
+  await page.goto(iam + "/preferences");
+  const spare = await addSpare(owner, "Travel key");
+  const [first, second] = await list();
+  assert.equal(first.key, original.key);
+  assert.equal(second.label, "Travel key");
+  assert.ok(first.canRemove && second.canRemove);
+  // A modified browser presents the very key being removed.
+  const { allowCredentials } = await api(owner, path, { action: "challenge", key: second.key });
+  const options = await api(owner, path, { action: "challenge", key: original.key });
+  await page.bringToFront();
+  await page.goto(issuer + "/enroll");
+  const assertion = await page.evaluate(
+    async (options) => {
+      const publicKey = globalThis.PublicKeyCredential.parseRequestOptionsFromJSON(options);
+      return (await navigator.credentials.get({ publicKey })).toJSON();
+    },
+    { ...options, allowCredentials },
+  );
+  assert.notEqual(assertion.id, options.allowCredentials[0].id);
+  await api(owner, path, { action: "remove", key: original.key, assertion }, 409);
+  // Claiming a different ID cannot turn that signature into valid proof.
+  const next = await api(owner, path, { action: "challenge", key: original.key });
+  const forged = next.allowCredentials[0].id;
+  await api(
+    owner,
+    path,
+    { action: "remove", key: original.key, assertion: { ...assertion, id: forged, rawId: forged } },
+    409,
+  );
+  // Simulate an existing key from before IAM recorded verification data.
+  sql("DELETE FROM bundled_passkeys WHERE label='Travel key'");
+  await api(owner, path, { action: "challenge", key: original.key }, 409);
+  await page.goto(iam + "/preferences");
+  const row = page.getByRole("listitem").filter({ hasText: second.key.slice(0, 6) });
+  await row.getByRole("button", { name: "Rename" }).click();
+  await row.getByLabel("Passkey name").fill("Spare USB key");
+  await row.getByRole("button", { name: "Save" }).click();
+  await row.getByText("Spare USB key").waitFor();
+  await page.reload();
+  await row.getByText("Spare USB key").waitFor();
+  await row.getByRole("button", { name: "Remove", exact: true }).click();
+  const before = owner.assertions();
+  await row.getByRole("button", { name: "Verify and remove" }).click();
+  await row.waitFor({ state: "detached" });
+  assert.ok(owner.assertions() > before);
+  assert.deepEqual(await list(), [original]);
+  await api(owner, path, { action: "challenge", key: original.key }, 409);
+  assert.equal(
+    sql(
+      "SELECT count(*) FROM iam_auditevent WHERE action IN ('bundled.passkey_renamed','bundled.passkey_removed')",
+    ),
+    "2",
+  );
+  await spare.page.context().close();
+  console.log("Passkey labels, different-key proof, legacy removal and last-key protection verified.");
 }
 
 async function testTransfer(operator, adminId) {
@@ -465,6 +538,7 @@ async function testTransfer(operator, adminId) {
   console.log(
     "Restored IAM ID, retired sessions, held worker and independent backup administrator verified.",
   );
+  await managePasskeys(backup, operator);
   if (!withHub) await testMyAccess(operator);
   if (withHub) {
     const approve = (id) =>
@@ -490,6 +564,8 @@ async function test() {
       AND NOT rolsuper AND NOT rolcreaterole AND NOT rolcreatedb
       AND NOT has_schema_privilege(rolname,'public','CREATE')
       AND NOT has_table_privilege(rolname,'bundled_codes','SELECT')
+      AND NOT has_table_privilege(rolname,'bundled_passkeys','SELECT')
+      AND NOT has_table_privilege(rolname,'bundled_removals','UPDATE')
       AND NOT has_table_privilege(rolname,'bundled_recoveries','UPDATE')
       AND NOT has_table_privilege(rolname,'bundled_revocations','UPDATE')
       AND NOT has_table_privilege(rolname,'bundled_reserve','UPDATE')

@@ -62,6 +62,7 @@ export function createApp() {
         fontSrc: ["'self'", "data:"],
         connectSrc: ["'self'", ...errorReportingSources()],
         formAction: ["'self'", ...providerOrigin()],
+        ...(config().IAM_BUNDLED && { frameSrc: [config().oidcIssuer + "/enroll/verify"] }),
         frameAncestors: ["'none'"],
         baseUri: ["'self'"],
         objectSrc: ["'none'"],

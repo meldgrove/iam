@@ -270,11 +270,30 @@ key for each spare.
    choose **Add a passkey** again.
 3. Stay signed in. Open the displayed enrollment address on the device
    where you want to save the spare. Enter the private one-time code
-   within five minutes and choose **Create passkey**. Anyone with the
+   within five minutes, optionally name the key and choose **Create passkey**. Anyone with the
    code could register a key for your account. Never share it.
 4. Test the new key in a separate browser session. Repeat for each spare.
    A new code invalidates any unfinished setup. Signing out of the
    session that issued the code also cancels it.
+
+## Rename or remove a passkey
+
+In **My settings** or **My access**, open **Passkeys**. Each registration
+has a short identifier. New registrations also show the date and time.
+Copies synced by a passkey manager count as one registration.
+
+- Choose **Rename** and save a name you recognize, such as “Work laptop”.
+  This changes the name in IAM only. Verify your sign-in again if prompted.
+- Choose **Remove**, then **Verify and remove**. Use a different passkey
+  on the same account. Removing a key prevents future sign-ins with all
+  copies of that key. Copies remain on your devices. For a lost device,
+  use recovery to end existing sessions.
+
+IAM always keeps at least one key. Keys registered before this upgrade
+can still sign in, be renamed and be removed, but cannot confirm a removal.
+If **Remove** is missing, [add a spare](#add-a-spare-passkey) first. If you
+already have ten keys and none can confirm removal, ask an administrator
+for recovery. Avoid guessing which key to delete if you cannot identify it.
 
 If you lose a device, [recover the account](#withdraw-or-recover-access).
 Recovery replaces **all** previous passkeys. Add spares again after

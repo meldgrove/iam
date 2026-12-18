@@ -18,6 +18,7 @@ describe("my settings", () => {
     const bundledIssuer = "https://login.example.invalid";
     const fetch = stubApi({
       "GET /me": { body: { ...me("viewer"), bundledIssuer } },
+      "GET /me/passkeys": { body: [] },
       "POST /me/passkeys": [{ body: { code: "one-time-code" } }, { body: { code: "another-code" } }],
     });
     const user = userEvent.setup();
@@ -34,6 +35,29 @@ describe("my settings", () => {
     expect(client.getMutationCache().getAll()[0]?.state.data).toBeUndefined();
     await user.click(await add());
     expect(await screen.findByLabelText("Enrollment code")).toHaveValue("another-code");
+  });
+
+  it("shows a registered passkey, saves its name and protects the last key", async () => {
+    const key = "a".repeat(64);
+    const original = { key, label: null, createdAt: null, canRemove: false };
+    const fetch = stubApi({
+      "GET /me": { body: { ...me("viewer"), bundledIssuer: "https://login.example.invalid" } },
+      "GET /me/passkeys": [{ body: [original] }, { body: [{ ...original, label: "Desk key" }] }],
+      "POST /me/passkeys/manage": { body: { saved: true } },
+    });
+    const user = userEvent.setup();
+    renderPage(<PreferencesPage />);
+    expect(await screen.findByText(/Passkey · aaaaaa/)).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Remove" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Rename" }));
+    await user.type(screen.getByLabelText("Passkey name"), "Desk key");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByText("Desk key")).toBeVisible();
+    expect(requests(fetch, "POST /me/passkeys/manage")[0]?.body).toEqual({
+      action: "rename",
+      key,
+      label: "Desk key",
+    });
   });
 
   it("offers native display name and passkey settings without password instructions", async () => {

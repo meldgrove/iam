@@ -23,6 +23,42 @@ $$;
 REVOKE ALL ON FUNCTION bundled_key_owner FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION bundled_key_owner TO bundled_recovery;
 
+-- Only a key that ZITADEL still lists can authorize a removal. Older
+-- registrations have no local public key but can still have a label.
+CREATE TABLE IF NOT EXISTS bundled_passkeys (
+  subject text NOT NULL REFERENCES bundled_accounts(subject) ON DELETE CASCADE,
+  passkey text NOT NULL CHECK (passkey ~ '^[0-9]{1,32}$'),
+  label text CHECK (length(label) BETWEEN 1 AND 80),
+  created_at timestamptz,
+  enrollment xid8,
+  credential text,
+  public_key bytea,
+  PRIMARY KEY (subject,passkey),
+  UNIQUE (subject,credential)
+);
+GRANT SELECT, INSERT(subject,passkey,label), UPDATE(label,credential,public_key), DELETE
+  ON bundled_passkeys TO bundled_recovery;
+
+CREATE TABLE IF NOT EXISTS bundled_removals (
+  subject text PRIMARY KEY REFERENCES bundled_accounts(subject) ON DELETE CASCADE,
+  passkey text NOT NULL,
+  owner_session text NOT NULL,
+  challenge text NOT NULL,
+  expires timestamptz NOT NULL
+);
+GRANT SELECT, INSERT, UPDATE, DELETE ON bundled_removals TO bundled_recovery;
+
+-- The enrollment service can bind only the ticket consumed in this
+-- transaction. It cannot read keys, replace a binding or edit a label.
+CREATE OR REPLACE FUNCTION bundled_save_key(requested text, key_id text, credential_id text, cose bytea, name text)
+RETURNS boolean LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
+  UPDATE bundled_passkeys SET credential=credential_id,public_key=cose,label=name,enrollment=NULL
+    WHERE subject=requested AND passkey=key_id AND enrollment=pg_current_xact_id()
+    RETURNING true
+$$;
+REVOKE ALL ON FUNCTION bundled_save_key FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION bundled_save_key TO bundled_enroll;
+
 CREATE OR REPLACE FUNCTION bundled_step(old_hash text, next_hash text)
 RETURNS TABLE (subject_id text, key_id text, creation jsonb, remaining integer)
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
@@ -44,8 +80,13 @@ BEGIN
     UPDATE bundled_codes SET code=NULL,ticket=next_hash
       WHERE code=old_hash AND expires>clock_timestamp() RETURNING * INTO item;
   END IF;
-  IF FOUND THEN RETURN QUERY SELECT item.subject,item.passkey,item.options,
-    greatest(0, floor(extract(epoch FROM item.expires-clock_timestamp())*1000)::integer); END IF;
+  IF NOT FOUND THEN RETURN; END IF;
+  IF next_hash IS NULL THEN
+    INSERT INTO bundled_passkeys (subject,passkey,created_at,enrollment)
+      VALUES (item.subject,item.passkey,clock_timestamp(),pg_current_xact_id());
+  END IF;
+  RETURN QUERY SELECT item.subject,item.passkey,item.options,
+    greatest(0, floor(extract(epoch FROM item.expires-clock_timestamp())*1000)::integer);
 END $$;
 REVOKE ALL ON FUNCTION bundled_step FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION bundled_step TO bundled_enroll;

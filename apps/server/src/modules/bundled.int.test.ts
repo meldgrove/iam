@@ -93,6 +93,47 @@ describe("a spare passkey", () => {
   });
 });
 
+describe("personal passkey management", () => {
+  const key = "d".repeat(64);
+  const path = "/api/v1/me/passkeys";
+  const headers = { ...cookie, "x-test-personal": "1" };
+  it("uses the signed-in member for every action and never audits labels or assertions", async () => {
+    const user = await createUser("viewer", "ada@example.invalid", { oidcSubject: "101" });
+    const item = { key, label: "Laptop", createdAt: null, canRemove: true };
+    service.call.mockResolvedValueOnce({ keys: [{ ...item, credential: "private" }] });
+    expect((await request("GET", path, { user, headers })).body).toEqual([item]);
+    const change = (body: unknown) => request("POST", path + "/manage", { user, headers, body });
+    expect((await change({ action: "rename", key, label: "Laptop", subject: "202" })).status).toBe(422);
+    expect((await change({ action: "rename", key, label: "  " })).status).toBe(422);
+    expect(service.call).toHaveBeenCalledTimes(1);
+    service.call
+      .mockResolvedValueOnce({ saved: true })
+      .mockResolvedValueOnce({ options: { challenge: "once" } })
+      .mockResolvedValueOnce({ saved: true });
+    expect((await change({ action: "rename", key, label: "Laptop" })).status).toBe(200);
+    expect((await change({ action: "challenge", key })).body).toEqual({ challenge: "once" });
+    expect((await change({ action: "remove", key, assertion: { signature: "private" } })).status).toBe(200);
+    for (const [, input] of service.call.mock.calls) {
+      expect(input.session).toMatch(/^my-access:[a-f0-9]{64}$/);
+      expect(input.subject).toBe("101");
+    }
+    for (const action of ["bundled.passkey_renamed", "bundled.passkey_removed"])
+      expect(await events(action)).toEqual([{ actorId: user.id, targetId: String(user.id), details: {} }]);
+  });
+  it("records an uncertain removal without claiming it succeeded", async () => {
+    const user = await createUser("viewer", "ada@example.invalid", { oidcSubject: "101" });
+    service.call.mockRejectedValue(new Error("lost reply"));
+    const response = await request("POST", path + "/manage", {
+      user,
+      headers: cookie,
+      body: { action: "remove", key, assertion: {} },
+    });
+    expect(response.status).toBe(503);
+    expect(await events("bundled.remove_passkey_failed")).toHaveLength(1);
+    expect(await events("bundled.passkey_removed")).toEqual([]);
+  });
+});
+
 describe("a first or recovery code from a superadmin", () => {
   const recover = (actor: { id: number }, target: { id: number }) =>
     request("POST", "/api/v1/admin/bundled/" + target.id, {

@@ -74,3 +74,11 @@ export type MyAccess =
       requests: RequestRow[];
       options: (Ref & { description: string; permissions: string[] })[];
     };
+
+export const ownPasskey = z.object({
+  key: z.string().regex(/^[a-f0-9]{64}$/),
+  label: z.string().max(80).nullable(),
+  createdAt: z.iso.datetime().nullable(),
+  canRemove: z.boolean(),
+});
+export type OwnPasskey = z.infer<typeof ownPasskey>;

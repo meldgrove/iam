@@ -3,20 +3,26 @@ import { createServer } from "node:http";
 import { json } from "node:stream/consumers";
 import pg from "pg";
 import { provider, verifiedPasskey } from "./provider.mjs";
+import { manage } from "./passkeys.mjs";
 import { recover } from "./recovery.mjs";
 import { additional, digest, initial, limited, provision, useEmailLogin } from "./registration.mjs";
 
 const { ISSUER, IAM_ID, RECOVERY_DB, MEMBERS } = process.env;
 const api = provider(ISSUER, readFileSync("/recovery.pat", "utf8"));
-const adding = limited(16);
+const self = limited(16);
+const personal = ["add", "list", "rename", "challenge", "remove"];
 
-async function enroll({ action, session, userId, subject }, resume = false) {
+async function enroll(input, resume = false) {
+  const { action, session, userId, subject } = input;
   const db = new pg.Client({ connectionString: RECOVERY_DB });
   try {
     await db.connect();
     await db.query("BEGIN");
-    if (action === "add") {
-      const result = await additional(db, api, ISSUER, IAM_ID, session, subject);
+    if (personal.includes(action)) {
+      const result =
+        action === "add"
+          ? await additional(db, api, ISSUER, IAM_ID, session, subject)
+          : await manage(db, api, input);
       await db.query("COMMIT");
       return result;
     }
@@ -75,22 +81,25 @@ async function enroll({ action, session, userId, subject }, resume = false) {
 const socket = "/control/actions";
 rmSync(socket, { force: true });
 createServer(async (req, res) => {
-  if (req.method !== "POST" || req.url !== "/" || !(Number(req.headers["content-length"]) <= 4096))
+  if (req.method !== "POST" || req.url !== "/" || !(Number(req.headers["content-length"]) <= 32768))
     return res.writeHead(400).end();
   try {
-    const { action, session, userId, subject } = await json(req);
+    const input = await json(req);
+    const { action, session, userId, subject } = input;
     if (
-      !["add", "enroll", "recover", "confirm"].includes(action) ||
+      ![...personal, "enroll", "recover", "confirm"].includes(action) ||
       typeof session !== "string" ||
-      (!/^[\w-]{43}$/.test(session) && !(action === "add" && /^my-access:[a-f0-9]{64}$/.test(session)))
+      (!/^[\w-]{43}$/.test(session) &&
+        !(personal.includes(action) && /^my-access:[a-f0-9]{64}$/.test(session)))
     )
       return res.writeHead(400).end();
-    const result =
-      action === "add"
-        ? await adding(String(subject), () => enroll({ action, session, subject }))
-        : action === "enroll"
-          ? await enroll({ action, session, userId, subject })
-          : await recover({ session, subject, confirm: action === "confirm" }, true);
+    // A settings refresh may overlap a change. Bound reads globally and
+    // keep the one-change-per-account limit while waiting for the SQL lock.
+    const result = personal.includes(action)
+      ? await self(action === "list" ? Symbol() : String(subject), () => enroll(input))
+      : action === "enroll"
+        ? await enroll({ action, session, userId, subject })
+        : await recover({ session, subject, confirm: action === "confirm" }, true);
     res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(result));
   } catch (e) {
     console.warn("Credential operation refused", e.code ?? e.name);

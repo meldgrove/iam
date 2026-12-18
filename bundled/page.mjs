@@ -1,5 +1,5 @@
 /* global document, PublicKeyCredential */
-const field = document.querySelector("input");
+const field = document.querySelector("#code");
 const button = document.querySelector("button");
 const status = document.querySelector("[role=status]");
 
@@ -69,7 +69,11 @@ document.querySelector("form").onsubmit = async (event) => {
     }
     if (pending !== challenge) return;
     clearTicket();
-    await post("/enroll/finish", { ticket: challenge.ticket, credential: credential.toJSON() });
+    await post("/enroll/finish", {
+      ticket: challenge.ticket,
+      credential: credential.toJSON(),
+      label: document.querySelector("#label").value,
+    });
     field.form.hidden = true;
     status.textContent = `Passkey created. Return to the app and enter ${challenge.options.user.name} as your username.`;
   } catch {

@@ -124,6 +124,15 @@ process before restarting the services. It updates the enrollment checks
 and keeps registered keys. People with a **My access** session must sign
 in again because IAM now stores a digest of the personal session proof.
 
+For [passkey management](bundled.md#rename-or-remove-a-passkey), upgrade
+the bundled services together, including the Compose file. Run `migrate`
+before reopening access. The enrollment and credential services need the
+configured IAM origin. Allow the IAM page to embed the login host's
+`/enroll/verify` page and use WebAuthn there. Keep other framing blocked.
+ZITADEL remains the source of registered keys. For new registrations the
+credential service can check a removal signature against the public key
+from enrollment. No private keys leave the authenticator.
+
 The job checks service state, the IAM database and worker, and the exact
 issuer in discovery. If the new code fails readiness, it retries with
 the previous verified code against the same live databases. It never

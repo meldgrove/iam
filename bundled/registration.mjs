@@ -75,9 +75,10 @@ export function limited(total) {
   };
 }
 
-// The account owner authorizes a spare with an existing key. This operation
-// cannot provision an identity, delete a key or approve a recovery.
-export async function additional(db, api, issuer, client, session, subject) {
+// Recheck the exact IAM and provider sessions under the same subject lock
+// as enrollment and recovery. Only reads and a new signed assertion can
+// use the normal lifetime. Adding a key or changing a label needs recent SSO.
+export async function keyOwner(db, api, issuer, client, session, subject, fresh) {
   if (typeof subject !== "string" || !/^\d{1,32}$/.test(subject)) return { denied: "iam" };
   await db.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", [subject]);
   const ownerSession = digest(session);
@@ -88,7 +89,14 @@ export async function additional(db, api, issuer, client, session, subject) {
   const { iss, sub, sid } = JSON.parse(Buffer.from(owner.claims, "base64url").toString());
   if (iss !== issuer || sub !== subject || typeof sid !== "string" || !/^\d{1,32}$/.test(sid))
     return { denied: "iam" };
-  if (!owner.recent || !(await verifiedPasskey(api, sid, sub, 300_000))) return { denied: "passkey" };
+  if ((fresh && !owner.recent) || !(await verifiedPasskey(api, sid, sub, fresh ? 300_000 : 43_200_000)))
+    return { denied: "passkey" };
+  return { ownerSession };
+}
+
+export async function additional(db, api, issuer, client, session, subject) {
+  const { denied, ownerSession } = await keyOwner(db, api, issuer, client, session, subject, true);
+  if (denied) return { denied };
   const keys = await passkeyIds(api, subject);
   if (!keys.length) return { denied: "missing" };
   if (keys.length >= 10) return { denied: "limit" };
