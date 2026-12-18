@@ -21,6 +21,39 @@ RUN = subprocess.run
 REFUSED = (ValueError, OSError, subprocess.SubprocessError)
 
 
+class BackupWitnessTest(unittest.TestCase):
+    def test_restrict_key_to_source_and_witness_command(self):
+        from scripts import install_backup_witness as setup
+
+        key = "ssh-ed25519 " + snap.base64.b64encode(
+            bytes.fromhex("0000000b") + b"ssh-ed25519" + bytes.fromhex("00000020") + secrets.token_bytes(32)
+        ).decode()
+        address = "192.0.2.11"
+        line = setup.authorization(address, key + " client comment\n")
+        self.assertEqual(line, (
+            'from="192.0.2.11",restrict,command="/usr/bin/mountpoint -q /srv/meldgrove-witness '
+            '&& exec /usr/bin/python3 -I -B /var/lib/iam-witness/witness.py '
+            '/srv/meldgrove-witness/ledger" ' + key + "\n"
+        ))
+        for invalid in ("127.0.0.1", "localhost", "*", '192.0.2.11",pty,"'):
+            with self.assertRaises(ValueError):
+                setup.authorization(invalid, key)
+        for invalid in ("", "ssh-ed25519 invalid", "ssh-rsa " + key.split()[1], key + "\n" + key):
+            with self.assertRaises(ValueError):
+                setup.authorization(address, invalid)
+
+    def test_refuse_an_ordinary_directory_or_existing_data(self):
+        from scripts import install_backup_witness as setup
+
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp).resolve()
+            with self.assertRaisesRegex(ValueError, "dedicated"):
+                setup.check_storage(path)
+            (path / "ledger").mkdir()
+            with self.assertRaisesRegex(ValueError, "existing ledger"):
+                setup.check_storage(path)
+
+
 class WitnessTest(unittest.TestCase):
     def setUp(self):
         old = os.umask(0o077)

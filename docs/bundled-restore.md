@@ -1,7 +1,7 @@
 # Cold restore for bundled sign-in
 
 Use this procedure for a planned outage on one installation. It covers the IAM
-and ZITADEL databases together. An independent SSH host, the **witness**, holds
+and ZITADEL databases together. A separate SSH host, the **witness**, holds
 one approval for their exact contents. A snapshot can be restored **once,
 while the original writers remain stopped**. Resuming the originals permanently
 retires the snapshot. A nightly copy taken before a later withdrawal or passkey
@@ -16,54 +16,102 @@ writes.
 
 ## Prepare the witness
 
-Use a separate machine with independent storage, backups and administration.
-Use a dedicated Unix user, key and ledger for each installation. The ledger
-requires Python 3 with SQLite on a local filesystem that supports locking
-and durable writes. Only the witness account may access it. Keep the script
-outside writable data directories. Never mount this ledger on the IAM host.
+The witness must run on a different machine from IAM. An existing
+**Meldgrove Backup server** works, even when one administrator manages both
+hosts. Separate administration is optional. It limits the impact of losing
+an administrator account. Anyone with root access to both systems can
+defeat the protection.
 
-1. Copy the reviewed `bundled/witness.py` to the witness under
-   `/opt/meldgrove/witness.py`. As the witness user, create a **new** ledger
-   once, from a local terminal. Its parent directory must exist.
+Give each IAM installation a dedicated Unix account, SSH key and private
+ledger. Store the ledger on durable local storage with SQLite locking and
+sync support. Keep it outside IAM, the Backup catalogue, the repository
+and all app volumes. Never mount it in an app or agent. Exclude it from
+host rollbacks. Preserve its history separately. If the latest state is
+uncertain, stop and reconcile. Never restore an old ledger or create a
+new one for an existing installation.
 
-   ```sh
-   /opt/meldgrove/witness.py init /srv/witness/ledger
-   ```
+### Create the client key
 
-2. On the IAM host, create a dedicated SSH client key in the installer's
-   private state directory. Use a simple absolute path with no spaces or
-   shell metacharacters. The witness receives only the public key.
+On IAM, create a fresh key in the installer's private state directory.
+Use a simple absolute path with no spaces or shell metacharacters.
 
-   ```sh
-   umask 077
-   ssh-keygen -q -t ed25519 -N '' -f /srv/iam/state/witness.key
-   ```
+```sh
+umask 077
+ssh-keygen -q -t ed25519 -N '' -f /srv/iam/state/witness.key
+```
 
-3. Restrict that public key on the witness. Prefix its line in
-   `authorized_keys` with the following options and one space. Disable
-   password login and any other access by the IAM host.
+Transfer only `witness.key.pub` to the witness and verify its fingerprint
+independently. Keep this key separate from administrator and Backup
+credentials. Choose one setup below.
 
-   ```text
-   restrict,command="/opt/meldgrove/witness.py /srv/witness/ledger"
-   ```
+### On the Backup server
 
-4. Verify the witness's **server** Ed25519 public key through an independent
-   trusted channel. Save `/srv/iam/state/witness.json` with mode 0600.
-   Replace the example IPv4 address and key. Use port 22. Omit the public
-   key comment. The client pins this exact host key and sends a fixed
-   command, `meldgrove-witness-v1`. Only a generation, digest, operation
-   and random request identifier cross this connection.
+For one new ledger on a Debian host, use Python 3, SQLite, util-linux
+and a key-only OpenSSH server with PAM and standard authorized keys.
+The installer supports ext4 and XFS. Mount an empty, dedicated filesystem
+at `/srv/meldgrove-witness` with root ownership and mode 0755. Check that
+the volume is independent of every Backup and IAM restore, including
+full-machine snapshots. For other suitable local storage, use manual setup.
 
-   ```json
-   {
-     "host": "192.0.2.10",
-     "user": "ledger",
-     "host_key": "ssh-ed25519 REPLACE_WITH_VERIFIED_PUBLIC_KEY"
-   }
-   ```
+From a trusted, root-controlled **IAM checkout** on the Backup server,
+run the [installer](../scripts/install_backup_witness.py) once as root.
+Replace the example address with IAM's outbound IPv4 as seen by SSH.
 
-   Local addresses are refused. Verify physical independence separately,
-   including any network address translation.
+```sh
+/usr/bin/python3 -I -B scripts/install_backup_witness.py 192.0.2.11 /root/witness.key.pub
+```
+
+The installer creates the system user `iam-witness`, a root-controlled
+home under `/var/lib` and a private ledger on the mount. It restricts the
+key to the source address and the witness command. It leaves SSH and
+Backup settings unchanged. Check host access rules separately.
+
+If setup stops, inspect the account and the intended mounted volume.
+If no ledger or authorized key ever existed, an operator may remove only
+the account and home created by this failed attempt before retrying.
+Preserve any existing ledger. For a move, follow the
+[replacement host steps](bundled-operations.md#recover-a-held-generation).
+
+### Manual setup on an SSH host
+
+Create a dedicated account with the same storage and access protections.
+Install the reviewed `bundled/witness.py` as a root-owned executable outside
+writable data directories. As the witness user, initialize the ledger once
+from a local terminal. Its parent directory must exist.
+
+```sh
+/opt/meldgrove/witness.py init /srv/witness/ledger
+```
+
+Allow only the dedicated client public key. Prefix its line in
+`authorized_keys` with the following options and one space. Replace the
+source address as above. Disable password login and any other access by IAM.
+
+```text
+from="192.0.2.11",restrict,command="/opt/meldgrove/witness.py /srv/witness/ledger"
+```
+
+### Pin the witness on IAM
+
+Verify the witness's **server** Ed25519 public key through an independent
+trusted channel. Save `/srv/iam/state/witness.json` with mode 0600.
+Replace the example IPv4 address and key. For manual setup use the
+dedicated account name. Use port 22. Omit the public key comment.
+
+```json
+{
+  "host": "192.0.2.10",
+  "user": "iam-witness",
+  "host_key": "ssh-ed25519 REPLACE_WITH_VERIFIED_PUBLIC_KEY"
+}
+```
+
+IAM pins that host key and sends a fixed command, `meldgrove-witness-v1`.
+Only an operation, generation, digest and random request ID cross this
+connection. Local addresses are refused. Verify physical separation
+including any network address translation. Test a restore in isolation
+before use. For a Backup host, restore the test Backup catalogue separately
+and confirm a spent approval still fails.
 
 ## Take a snapshot
 
