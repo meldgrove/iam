@@ -99,7 +99,7 @@ async function enroll(device, approver, reviewed = false) {
   const { code, passkeyId } = await issue(person.sub, approver);
   const rejected = await req.post(issuer + "/enroll/start", { headers: { origin: hub }, data: { code } });
   assert.equal(rejected.status(), 403);
-  await page.locator("input").fill(code);
+  await page.getByLabel("Enrollment code").fill(code);
   await page.locator("button").click();
   await page.getByText("Passkey created.", { exact: false }).waitFor();
   assert.ok(page.url() === issuer + "/enroll");

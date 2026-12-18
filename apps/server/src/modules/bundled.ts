@@ -5,6 +5,7 @@ import { Hono, type MiddlewareHandler } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { getCookie } from "hono/cookie";
 import { z } from "zod";
+import { ownPasskey } from "@iam/shared/api/access";
 import { bundledSession, identifier, identityService, passkey } from "../auth/bundled";
 import { cookieName, currentSession, personalProof } from "../auth/session";
 import { activePolicy, lockBundledEditor } from "../auth/policy";
@@ -111,7 +112,7 @@ const refused = () =>
     "Check the account, withdrawal and passkey status. Verify your passkey again before retrying.",
   );
 
-/** The session that asks for a spare passkey: staff, or "My access". */
+/** The session that manages its own passkeys: staff, or "My access". */
 type Own = { user: User; idToken: string; proof: string };
 type SelfEnv = { Variables: AppEnv["Variables"] & { own: Own } };
 const ownSession: MiddlewareHandler<SelfEnv> = async (c, next) => {
@@ -157,6 +158,76 @@ bundledSelf.post(
     });
     return c.json({ code: result.code });
   },
+);
+
+const key = ownPasskey.shape.key;
+const changeKey = z.discriminatedUnion("action", [
+  z.strictObject({
+    action: z.literal("rename"),
+    key,
+    label: z
+      .string()
+      .trim()
+      .min(1)
+      .max(80)
+      .regex(/^[^\p{Cc}\p{Bidi_Control}]+$/u),
+  }),
+  z.strictObject({ action: z.literal("challenge"), key }),
+  z.strictObject({ action: z.literal("remove"), key, assertion: z.record(z.string(), z.unknown()) }),
+]);
+const manageLimit = rateLimit<SelfEnv>({
+  name: "manage-passkeys",
+  limit: 60,
+  windowSeconds: 60,
+  keyOf: (c) => String(c.get("own").user.id),
+});
+async function manageKey(
+  { user: actor, proof, idToken }: Own,
+  op: z.infer<typeof changeKey> | { action: "list" },
+) {
+  const subject = actor.oidcSubject;
+  const reauth = () => new AppError(403, "native_reauth", "Verify your passkey again.");
+  if (!(await bundledSession(idToken, subject, op.action === "rename"))) throw reauth();
+  const audit = { actor, target: { type: "user", id: actor.id } };
+  const answer = await identityService("/control/actions", { ...op, subject, session: proof }).catch(
+    () => null,
+  );
+  const result = z
+    .object({
+      denied: z.string().optional(),
+      keys: z.array(ownPasskey).optional(),
+      options: z.record(z.string(), z.unknown()).optional(),
+      saved: z.literal(true).optional(),
+    })
+    .safeParse(answer);
+  if (op.action === "remove" || op.action === "rename") {
+    if (result.success && result.data.saved) {
+      if (op.action === "remove") await record("bundled.passkey_removed", "Removed a passkey", audit);
+      else await record("bundled.passkey_renamed", "Renamed a passkey", audit);
+      return { saved: true };
+    }
+    await record("bundled." + op.action + "_passkey_failed", "Could not confirm a passkey change", audit);
+  }
+  if (!result.success || result.data.denied === "service")
+    throw new AppError(
+      503,
+      "identity_unavailable",
+      "Could not check passkeys. Refresh the list and try again.",
+    );
+  if (result.data.denied === "passkey") throw reauth();
+  if (result.data.denied === "spare")
+    throw new AppError(409, "spare", "Set up another passkey before removing this one.");
+  if (result.data.denied === "proof")
+    throw new AppError(409, "proof", "Verify with a different passkey and try again.");
+  if (op.action === "list" && result.data.keys) return result.data.keys;
+  if (op.action === "challenge" && result.data.options) return result.data.options;
+  throw refused();
+}
+bundledSelf.get("/me/passkeys", ownSession, manageLimit, async (c) =>
+  c.json(await manageKey(c.get("own"), { action: "list" })),
+);
+bundledSelf.post("/me/passkeys/manage", bodyLimit({ maxSize: 24576 }), ownSession, manageLimit, async (c) =>
+  c.json(await manageKey(c.get("own"), await jsonBody(c, changeKey))),
 );
 
 bundledAdmin.get("/:id", async (c) => {

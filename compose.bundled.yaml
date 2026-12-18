@@ -113,6 +113,7 @@ services:
         read_only: true
     environment:
       <<: *env
+      APP_URL: ${APP_URL}
       ENROLL_DB: postgres://bundled_enroll:${ENROLL}@postgres:5432/${BUNDLED_IAM_DB:-iam}
   reader:
     <<: *service
@@ -142,6 +143,7 @@ services:
       <<: *env
       MEMBERS: ${MEMBERS:?}
       IAM_ID: ${OIDC_CLIENT_ID:?}
+      APP_URL: ${APP_URL}
       RECOVERY_DB: postgres://bundled_recovery:${RECOVERY}@postgres:5432/${BUNDLED_IAM_DB:-iam}
   gate:
     <<: *service

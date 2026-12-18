@@ -1,15 +1,24 @@
 import { useEffect, useState } from "react";
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { Button } from "@meldgrove/ui/button";
 import { SecretInput } from "@meldgrove/ui/secret-input";
 import { Section } from "@/components/detail";
 import { useT } from "@/i18n";
 import { api, errorMessage } from "@/lib/api";
+import type { OwnPasskey } from "@iam/shared/api/access";
+import { RegisteredPasskeys } from "./registered-passkeys";
 import { messages } from "./messages";
 
 export function Passkeys({ issuer }: { issuer: string }) {
   const t = useT(messages);
   const [code, setCode] = useState("");
+  const keys = useQuery({
+    queryKey: ["own-passkeys"],
+    queryFn: () => api.get<OwnPasskey[]>("/me/passkeys"),
+    staleTime: 0,
+    gcTime: 0,
+    refetchInterval: code ? 5000 : false,
+  });
   useEffect(() => {
     if (!code) return;
     const timer = setTimeout(() => setCode(""), 300_000);
@@ -24,6 +33,18 @@ export function Passkeys({ issuer }: { issuer: string }) {
   });
   return (
     <Section title={t("passkeys")} description={t("spareDescription")}>
+      {keys.isPending ? (
+        <p role="status">{t("loading")}</p>
+      ) : keys.isError ? (
+        <p role="alert" className="text-sm">
+          {t("unavailable")}{" "}
+          <Button variant="link" size="sm" onClick={() => void keys.refetch()}>
+            {t("retry")}
+          </Button>
+        </p>
+      ) : (
+        <RegisteredPasskeys items={keys.data} issuer={issuer} />
+      )}
       {code ? (
         <div className="grid gap-3 text-sm" role="status">
           <p>{t("useCode")}</p>
@@ -31,10 +52,20 @@ export function Passkeys({ issuer }: { issuer: string }) {
           <a className="w-fit break-all underline" href={issuer + "/enroll"} target="_blank" rel="noreferrer">
             {issuer}/enroll
           </a>
-          <Button className="w-fit" variant="outline" size="sm" onClick={() => setCode("")}>
+          <Button
+            className="w-fit"
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              setCode("");
+              void keys.refetch();
+            }}
+          >
             {t("dismiss")}
           </Button>
         </div>
+      ) : keys.data?.length === 10 ? (
+        <p className="text-sm">{t("limit")}</p>
       ) : (
         <Button
           className="w-fit"
