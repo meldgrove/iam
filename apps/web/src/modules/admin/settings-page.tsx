@@ -7,7 +7,7 @@ import { Card, CardContent } from "@meldgrove/ui/card";
 import { Page, PageHeader } from "@meldgrove/ui/page";
 import { Spinner } from "@meldgrove/ui/spinner";
 import { ErrorState, LoadingState } from "@meldgrove/ui/states";
-import { UpdatesSettingsCard } from "@meldgrove/ui/updates";
+import { UpdateSettings } from "@/modules/updates/updates";
 import { useIsSuperadmin } from "@/hooks/use-me";
 import {
   lifecycleSchema,
@@ -45,7 +45,7 @@ export function SettingsPage() {
       )}
       {superadmin ? (
         <div id="updates" className="scroll-mt-20">
-          <UpdatesSettingsCard repairCommand="sudo ./meldgrove repair iam" />
+          <UpdateSettings />
           <SwitcherSettings />
         </div>
       ) : null}
