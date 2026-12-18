@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { challenge, drainSessions, passkeyIds, verifiedPasskey } from "../../../bundled/provider.mjs";
-import { initial, limited, useEmailLogin } from "../../../bundled/registration.mjs";
+import { initial, limited, provision, useEmailLogin } from "../../../bundled/registration.mjs";
 
 const member = { subject: "123", login: "member-" + "a".repeat(24), email: "member+key@example.invalid" };
 const path = "/v2/users/" + member.subject;
@@ -11,6 +11,29 @@ const identity = (username) => ({
   human: { email: { email: member.email } },
   username,
   preferredLoginName: username,
+});
+
+test("provisioning keeps the IAM display name independent of the required name parts", async () => {
+  for (const [name, givenName, familyName, displayName] of [
+    ["Ada van der Meer", "Ada", "van der Meer", "Ada van der Meer"],
+    ["  Casey  ", "Casey", "Member", "Casey"],
+    ["  ", "Meldgrove", "Member", "Meldgrove Member"],
+  ]) {
+    let user;
+    const api = async (method, route, body) => {
+      if (method === "GET") {
+        assert.equal(route, path);
+        return { user };
+      }
+      assert.equal(method, "POST");
+      assert.equal(route, "/v2/users/new");
+      assert.deepEqual(body.human.profile, { givenName, familyName, displayName });
+      user = identity(body.username);
+      return { id: member.subject };
+    };
+    const account = await provision(api, "42", member.email, name, { pending: true });
+    assert.match(account.login, /^member-[a-f0-9]{24}$/);
+  }
 });
 
 test("a lost rename response can be retried on the original subject", async () => {

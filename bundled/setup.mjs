@@ -93,15 +93,16 @@ async function setup(db, action) {
     const clientId = credentials.OIDC_CLIENT_ID;
     if (app === "iam") {
       save("iam.json", JSON.stringify({ ...credentials, MEMBERS: organizationId }));
-      const { subject, login } = await provision(api, organizationId, admin, "Administrator");
+      const displayName = (plan ? plan.from.displayName : settings.adminName)?.trim() || "Administrator";
+      const { subject, login } = await provision(api, organizationId, admin, displayName);
       const user = plan
         ? await replace(db, plan, subject)
         : (
             await db.query(
               `INSERT INTO iam_user
      (email,display_name,role,is_active,role_source,oidc_subject,created_at)
-     VALUES ($1,'Administrator','superadmin',true,'local',$2,now()) RETURNING id`,
-              [admin, subject],
+     VALUES ($1,$2,'superadmin',true,'local',$3,now()) RETURNING id`,
+              [admin, displayName, subject],
             )
           ).rows[0];
       const policy = {

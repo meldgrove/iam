@@ -45,7 +45,7 @@ python3 bundled/transfer.py /srv/iam/review /srv/iam/settings.json /srv/iam/iam.
 ```
 
 Check the private output against an independent inventory. Verify the
-source subject and superadmin ID, all staff IDs, subjects, roles, active
+source subject, superadmin ID and display name, all staff IDs, subjects, roles, active
 states, person links, selected apps, destinations and dump digest.
 The last group-derived roles become local roles. For a provider role,
 `directory_expired: true` marks a missing or expired grant. Recheck
