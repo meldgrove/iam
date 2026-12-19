@@ -36,6 +36,11 @@ services:
     image: postgres:18.6-alpine@sha256:77f585114c32fbca283dc835b0596f4e52b51b4c6662d7810b2f4084f60a1873
     restart: unless-stopped
     networks: [identity]
+    # Only what the image's start needs to hand the data directory to the
+    # database user and become that user, on a first start and on every later one.
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
+    security_opt: ["no-new-privileges:true"]
     environment:
       POSTGRES_PASSWORD: ${IDENTITY_PASSWORD:?}
     volumes: [identity-db:/var/lib/postgresql]
@@ -53,6 +58,8 @@ services:
       retries: 24
     restart: unless-stopped
     user: "${BUNDLE_UID:?}"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     volumes:
       - <<: *bind
         source: ${BUNDLE_DIR:?}${BUNDLED_KEY_PATH:-/keys/master.key}
@@ -90,6 +97,8 @@ services:
     image: ghcr.io/zitadel/zitadel-login:v4.22.0@sha256:15f547506223991daf840057ab5e220e528e53576a8ce01f7178902901250d8f
     user: "${BUNDLE_UID}"
     restart: unless-stopped
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     networks: [identity]
     environment:
       ZITADEL_API_URL: http://provider:8080
@@ -191,6 +200,11 @@ services:
     image: nginx:1.30.4-alpine@sha256:dc5069ad14f19660b141b21236140b91656bf89bbc3e2417c70ae650cd66104c
     networks: [identity, default]
     restart: unless-stopped
+    # nginx starts as root, hands its cache directories to its worker user and
+    # runs the workers as that user: it needs these three privileges and no other.
+    cap_drop: [ALL]
+    cap_add: [CHOWN, SETGID, SETUID]
+    security_opt: ["no-new-privileges:true"]
     ports: ["127.0.0.1:${IAM_LOGIN_PORT:?}:8080"]
     environment:
       LOGIN_HOST: ${LOGIN_HOST}
