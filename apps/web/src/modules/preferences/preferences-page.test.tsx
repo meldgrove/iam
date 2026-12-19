@@ -1,4 +1,4 @@
-import { screen } from "@testing-library/react";
+import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { renderPage, requests, stubApi } from "@/test-utils";
@@ -156,6 +156,32 @@ describe("my settings", () => {
       key,
       label: "Desk key",
     });
+  });
+
+  it("shows sign-in history and highlights only the key verified by the server", async () => {
+    const key = "a".repeat(64);
+    const original = { key, label: "Security key", createdAt: null, canRemove: true, lastUsedAt: null };
+    const used = { ...original, key: "b".repeat(64), lastUsedAt: account.authenticatedAt };
+    const fetch = stubApi({
+      ...bundled,
+      "GET /me/passkeys": { body: [original, used] },
+      "POST /me/passkeys/manage": [{ body: { challenge: "once" } }, { body: { key: used.key } }],
+    });
+    const user = userEvent.setup();
+    renderPage(<PreferencesPage />);
+    expect(await screen.findByText("No sign-ins yet")).toBeVisible();
+    expect(screen.getByText(/Last used/)).toHaveAttribute("datetime", account.authenticatedAt);
+    await user.click(screen.getByRole("button", { name: "Test passkey" }));
+    await waitFor(() => expect(document.querySelector("iframe")).not.toBeNull());
+    const source = document.querySelector("iframe")!.contentWindow;
+    const data = { type: "test-proof", assertion: { id: "credential" } };
+    window.dispatchEvent(new MessageEvent("message", { source, origin: bundledIssuer, data }));
+    const match = await screen.findByText("Passkey verified");
+    expect(match.closest("li")).toHaveTextContent("bbbbbb");
+    expect(requests(fetch, "POST /me/passkeys/manage").map((r) => r.body)).toEqual([
+      { action: "testChallenge" },
+      { action: "test", assertion: data.assertion },
+    ]);
   });
 
   it("offers native display name and passkey settings without password instructions", async () => {

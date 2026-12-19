@@ -167,6 +167,8 @@ class MaintenanceTest(unittest.TestCase):
             snap.binding(self.state, self.values)
 
     def test_rebuild_requires_an_empty_destination_and_an_unspent_witness(self):
+        self.values["PASSKEY_HISTORY_PASSWORD"] = secrets.token_hex(32)
+        ops.install.save(self.file, self.values)
         self.prepare()
         ops.run(self.state, self.archive, self.cert, hold=True)
         vault = next(self.root.glob("snapshot-*"))
@@ -180,6 +182,8 @@ class MaintenanceTest(unittest.TestCase):
               patch.object(snap, "restore") as restore, patch.object(snap, "verify_restored")):
             attempt()
             restore.assert_called_once()
+            self.assertTrue(any(call.args[1] == "provider" and "CREATE ROLE bundled_history" in call.args[3]
+                                for call in sql.call_args_list))
             self.assertEqual(sql.call_args.args[3].count("CREATE ROLE bundled_"), len(ops.install.ROLES))
             sql.reset_mock()
             with self.assertRaises(ValueError):

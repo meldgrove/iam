@@ -231,7 +231,11 @@ def new_clusters(state, values):
 
 def create_roles(state, values):
     # Only after the independent witness has accepted this exact sealed pair.
-    # No grants here. The verified IAM dump contains its own object permissions.
+    # No grants here. Each verified dump contains its own object permissions.
+    if "PASSKEY_HISTORY_PASSWORD" in values:
+        password = values["PASSKEY_HISTORY_PASSWORD"]
+        require(re.fullmatch("[0-9a-f]{64}", password))
+        snap.sql(state, "provider", "postgres", f"CREATE ROLE bundled_history LOGIN PASSWORD '{password}';")
     roles = "".join(
         f"CREATE ROLE bundled_{role} LOGIN PASSWORD '{values[role.upper()]}';"
         for role in install.ROLES

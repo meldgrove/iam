@@ -306,7 +306,8 @@ key for each spare.
    choose **Add a passkey** again.
 3. Stay signed in. Open the displayed enrollment address on the device
    where you want to save the spare. Enter the private one-time code
-   within five minutes, optionally name the key and choose **Create passkey**. Anyone with the
+   within five minutes and choose **Create passkey**. Leave the name
+   blank for an automatic name or choose one you recognize. Anyone with the
    code could register a key for your account. Never share it.
 4. Test the new key in a separate browser session. Repeat for each spare.
    A new code invalidates any unfinished setup. Signing out of the
@@ -315,8 +316,18 @@ key for each spare.
 ## Rename or remove a passkey
 
 In **My settings** or **My access**, open **Passkeys**. Each registration
-has a short identifier. New registrations also show the date and time.
-Copies synced by a passkey manager count as one registration.
+has a short identifier. Copies synced by a passkey manager count as one
+registration. IAM uses a provider name such as **Proton Pass** when it
+recognizes the model identifier. Browsers can hide the model. In that case
+you may see **Security key** or just the short identifier. Names are editable
+and never identify a serial number automatically.
+
+- Choose **Test passkey**, then use the key you want to identify. IAM
+  highlights the matching entry. For two similar USB keys, plug in one at
+  a time. This test works even with a single registration.
+- **Last used** shows the last successful sign-in or reauthentication with
+  that registration. Testing a key does not sign you in, extend the session
+  or change that time. If history is unavailable, IAM says so.
 
 - Choose **Rename** and save a name you recognize, such as “Work laptop”.
   This changes the name in IAM only. Verify your sign-in again if prompted.

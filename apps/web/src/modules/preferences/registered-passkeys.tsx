@@ -10,7 +10,7 @@ import { messages } from "./messages";
 
 // WebAuthn must run at the login origin. Only this frame can answer this
 // request. Keep the options and assertion out of URLs and the query cache.
-function verify(issuer: string, options: unknown, signal: AbortSignal) {
+function verify(issuer: string, options: unknown, signal: AbortSignal, purpose: "removal" | "test") {
   return new Promise<unknown>((resolve) => {
     const frame = document.createElement("iframe");
     frame.src = issuer + "/enroll/verify";
@@ -28,7 +28,7 @@ function verify(issuer: string, options: unknown, signal: AbortSignal) {
       if (
         event.origin === issuer &&
         event.source === frame.contentWindow &&
-        event.data?.type === "removal-proof"
+        event.data?.type === purpose + "-proof"
       )
         finish(event.data.assertion);
     };
@@ -36,24 +36,34 @@ function verify(issuer: string, options: unknown, signal: AbortSignal) {
     if (signal.aborted) return cancel();
     signal.addEventListener("abort", cancel);
     window.addEventListener("message", receive);
-    frame.onload = () => frame.contentWindow?.postMessage({ type: "verify-removal", options }, issuer);
+    frame.onload = () => frame.contentWindow?.postMessage({ type: "verify-" + purpose, options }, issuer);
     document.body.append(frame);
   });
 }
 
-function PasskeyRow({ item, issuer }: { item: OwnPasskey; issuer: string }) {
+const path = "/me/passkeys/manage";
+
+function PasskeyRow({ item, issuer, matched }: { item: OwnPasskey; issuer: string; matched: boolean }) {
   const t = useT(messages);
   const locale = useLocale();
   const [edit, setEdit] = useState<"rename" | "remove" | null>(null);
   const [label, setLabel] = useState("");
   const controller = useRef<AbortController | null>(null);
   useEffect(() => () => controller.current?.abort(), []);
-  const { key, createdAt } = item;
+  const { key, createdAt, lastUsedAt } = item;
+  const row = useRef<HTMLLIElement>(null);
+  useEffect(() => {
+    if (matched) row.current?.scrollIntoView?.({ block: "nearest" });
+  }, [matched]);
+  const date = (value: string) =>
+    new Date(value).toLocaleString(INTL_LOCALE[locale], {
+      dateStyle: "medium",
+      timeStyle: "short",
+    });
   const short = key.slice(0, 6);
   const title = item.label || "Passkey · " + short;
   const change = useMutation({
     mutationFn: async (action: "rename" | "remove") => {
-      const path = "/me/passkeys/manage";
       if (action === "rename") {
         await api.post(path, { action, key, label: label.trim() });
         return;
@@ -61,7 +71,7 @@ function PasskeyRow({ item, issuer }: { item: OwnPasskey; issuer: string }) {
       const pending = new AbortController();
       controller.current = pending;
       const options = await api.post(path, { action: "challenge", key });
-      const assertion = await verify(issuer, options, pending.signal);
+      const assertion = await verify(issuer, options, pending.signal, "removal");
       if (!assertion || pending.signal.aborted) throw new Error(t("interrupted"));
       await api.post(path, { action, key, assertion });
     },
@@ -72,24 +82,42 @@ function PasskeyRow({ item, issuer }: { item: OwnPasskey; issuer: string }) {
     change.reset();
   };
   return (
-    <li className="grid gap-3 py-3 first:pt-0 last:pb-0">
+    <li
+      ref={row}
+      className={
+        matched
+          ? "grid gap-3 rounded-md bg-emerald-50 p-3 ring-1 ring-emerald-600 dark:bg-emerald-950"
+          : "grid gap-3 py-3 first:pt-0 last:pb-0"
+      }
+    >
       <div className="flex flex-wrap items-center gap-2">
         <KeyRound className="text-muted-foreground size-4" aria-hidden />
         <div className="mr-auto min-w-0 text-sm wrap-anywhere">
-          <p className="font-medium">{title}</p>
+          <div className="flex flex-wrap items-center gap-x-3">
+            <p className="font-medium">{title}</p>
+            {matched && (
+              <span role="status" className="text-sm font-medium text-emerald-800 dark:text-emerald-200">
+                {t("matched")}
+                <span className="sr-only">
+                  {" "}
+                  · {title} · {short}
+                </span>
+              </span>
+            )}
+          </div>
           <p className="text-muted-foreground text-xs">
             {item.label && short + " · "}
             {createdAt ? (
-              <time dateTime={createdAt}>
-                {t("added", {
-                  date: new Date(createdAt).toLocaleString(INTL_LOCALE[locale], {
-                    dateStyle: "medium",
-                    timeStyle: "short",
-                  }),
-                })}
-              </time>
+              <time dateTime={createdAt}>{t("added", { date: date(createdAt) })}</time>
             ) : (
               t("olderKey")
+            )}
+          </p>
+          <p className="text-muted-foreground text-xs">
+            {lastUsedAt ? (
+              <time dateTime={lastUsedAt}>{t("lastUsed", { date: date(lastUsedAt) })}</time>
+            ) : (
+              t(lastUsedAt === null ? "neverUsed" : "historyUnavailable")
             )}
           </p>
         </div>
@@ -164,11 +192,38 @@ function PasskeyRow({ item, issuer }: { item: OwnPasskey; issuer: string }) {
 
 export function RegisteredPasskeys({ items, issuer }: { items: OwnPasskey[]; issuer: string }) {
   const t = useT(messages);
+  const controller = useRef<AbortController | null>(null);
+  useEffect(() => () => controller.current?.abort(), []);
+  const test = useMutation({
+    mutationFn: async () => {
+      const pending = new AbortController();
+      controller.current = pending;
+      const options = await api.post(path, { action: "testChallenge" });
+      const assertion = await verify(issuer, options, pending.signal, "test");
+      if (!assertion || pending.signal.aborted) throw new Error(t("testInterrupted"));
+      const result = await api.post<{ key: string }>(path, { action: "test", assertion });
+      return result.key;
+    },
+  });
   return (
     <>
+      {items.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2">
+          <Button size="sm" variant="outline" disabled={test.isPending} onClick={() => test.mutate()}>
+            {t(test.isPending ? "testingKey" : "testKey")}
+          </Button>
+          {test.isError ? (
+            <p role="alert" className="text-destructive text-sm">
+              {errorMessage(test.error)}
+            </p>
+          ) : (
+            <p className="text-muted-foreground text-sm">{t("testHelp")}</p>
+          )}
+        </div>
+      )}
       <ul className="divide-y">
         {items.map((item) => (
-          <PasskeyRow item={item} key={item.key} issuer={issuer} />
+          <PasskeyRow item={item} key={item.key} issuer={issuer} matched={test.data === item.key} />
         ))}
       </ul>
       {items.some((item) => !item.canRemove) && (

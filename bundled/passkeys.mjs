@@ -1,17 +1,82 @@
 import { randomBytes } from "node:crypto";
 import pg from "pg";
 import { generateAuthenticationOptions, verifyAuthenticationResponse } from "@simplewebauthn/server";
+import { passkeyName } from "./passkey-name.mjs";
 import { passkeyIds } from "./provider.mjs";
 import { digest, keyOwner } from "./registration.mjs";
 
-const { ISSUER, IAM_ID, APP_URL, RECOVERY_DB } = process.env;
+const { ISSUER, IAM_ID, APP_URL, RECOVERY_DB, HISTORY_DB } = process.env;
 
-// Security: every removal challenge starts with this marker, and the
-// verification page signs no challenge without it (verify.mjs). A script in
-// the IAM page can then not have the provider's own sign-in challenge signed
-// there, which would sign it in as the person. 24 bytes, so that the marker
-// is a fixed start of the challenge in base64url too.
+// These 24-byte prefixes also have fixed base64url prefixes. The login
+// frame (verify.mjs) refuses to sign a provider sign-in challenge, and a
+// passkey test can never authorize a removal.
 export const REMOVAL_MARKER = "meldgrove:remove-passkey";
+export const TEST_MARKER = "meldgrove:verify-passkey";
+
+async function history(subject, ids) {
+  if (!HISTORY_DB || !new URL(HISTORY_DB).password) return [];
+  const db = new pg.Client({
+    connectionString: HISTORY_DB,
+    connectionTimeoutMillis: 2500,
+    statement_timeout: 3000,
+  });
+  try {
+    await db.connect();
+    const { rows } = await db.query("SELECT * FROM public.bundled_passkey_history($1,$2)", [subject, ids]);
+    return rows;
+  } finally {
+    await db.end();
+  }
+}
+
+function challenge(marker, keys) {
+  return generateAuthenticationOptions({
+    rpID: new URL(ISSUER).hostname,
+    challenge: Buffer.concat([Buffer.from(marker), randomBytes(32)]),
+    userVerification: "required",
+    timeout: 110000,
+    allowCredentials: keys.map(({ credential }) => ({ id: credential })),
+  });
+}
+
+async function match(pending, keys, assertion) {
+  const item = keys.find((item) => item.credential === assertion?.id);
+  if (!pending || !item) return;
+  const result = await verifyAuthenticationResponse({
+    response: assertion,
+    expectedOrigin: ISSUER,
+    expectedTopOrigin: APP_URL,
+    expectedRPID: new URL(ISSUER).hostname,
+    expectedChallenge: pending.challenge,
+    requireUserVerification: true,
+    credential: { id: item.credential, publicKey: item.public_key, counter: 0 },
+  }).catch(() => null);
+  if (result?.verified) return item;
+}
+
+async function testPasskey(db, subject, ownerSession, keys, assertion, begin) {
+  if (begin) {
+    if (!keys.length) return { denied: "service" };
+    const options = await challenge(TEST_MARKER, keys);
+    await db.query(
+      `INSERT INTO bundled_passkey_tests (subject,owner_session,challenge,expires)
+      VALUES ($1,$2,$3,clock_timestamp()+interval '2 minutes')
+      ON CONFLICT(subject) DO UPDATE SET owner_session=excluded.owner_session,
+        challenge=excluded.challenge,expires=excluded.expires`,
+      [subject, ownerSession, options.challenge],
+    );
+    return { options };
+  }
+  const {
+    rows: [pending],
+  } = await db.query(
+    `DELETE FROM bundled_passkey_tests WHERE subject=$1 AND owner_session=$2
+     AND expires>clock_timestamp() RETURNING challenge`,
+    [subject, ownerSession],
+  );
+  const tested = await match(pending, keys, assertion);
+  return tested ? { matched: tested.key } : { denied: "proof" };
+}
 
 // Provider search can lag a successful DELETE. Retire our copy of the
 // verification key *before* that call, even if the reply or outer commit
@@ -54,15 +119,35 @@ export async function manage(db, api, { action, subject, session, key, label, as
       key: digest(subject + ":" + passkey),
     }));
   const others = (target) => keys.filter((item) => item !== target && item.credential && item.public_key);
-  if (action === "list")
-    return {
-      keys: keys.map((item) => ({
+  if (action === "list" || action === "testChallenge" || action === "test") {
+    // Limit this lookup to active IDs after the session and subject checks.
+    // An unavailable history must not block existing passkey management.
+    const records = await history(subject, ids).catch(() => []);
+    const entries = keys.map((item) => ({
+      item,
+      record: records.find((row) => row.passkey === item.passkey),
+    }));
+    if (action === "list")
+      return {
+        keys: entries.map(({ item, record }) => ({
+          key: item.key,
+          label: item.label ?? passkeyName(record?.aaguid),
+          createdAt: item.created_at ?? record?.created_at ?? null,
+          lastUsedAt: record?.last_used_at,
+          canRemove: others(item).length > 0,
+        })),
+      };
+    // Historical public keys can identify a key, but must never restore a
+    // retired credential's ability to authorize removal.
+    const candidates = entries
+      .map(({ item, record }) => ({
         key: item.key,
-        label: item.label ?? null,
-        createdAt: item.created_at ?? null,
-        canRemove: others(item).length > 0,
-      })),
-    };
+        credential: record?.credential?.toString("base64url") ?? item.credential,
+        public_key: record?.public_key ?? item.public_key,
+      }))
+      .filter((item) => item.credential && item.public_key);
+    return testPasskey(db, subject, ownerSession, candidates, assertion, action === "testChallenge");
+  }
   const target = keys.find((item) => item.key === key);
   if (!target) return { denied: "missing" };
   const binding = [subject, target.passkey];
@@ -83,15 +168,8 @@ export async function manage(db, api, { action, subject, session, key, label, as
   }
   const eligible = others(target);
   if (!eligible.length) return { denied: "spare" };
-  const rpID = new URL(ISSUER).hostname;
   if (action === "challenge") {
-    const options = await generateAuthenticationOptions({
-      rpID,
-      challenge: Buffer.concat([Buffer.from(REMOVAL_MARKER), randomBytes(32)]),
-      userVerification: "required",
-      timeout: 110000,
-      allowCredentials: eligible.map(({ credential }) => ({ id: credential })),
-    });
+    const options = await challenge(REMOVAL_MARKER, eligible);
     await db.query(
       `INSERT INTO bundled_removals (subject,passkey,owner_session,challenge,expires)
       VALUES ($1,$2,$3,$4,clock_timestamp()+interval '2 minutes')
@@ -109,18 +187,7 @@ export async function manage(db, api, { action, subject, session, key, label, as
     AND owner_session=$3 AND expires>clock_timestamp() RETURNING challenge`,
     [...binding, ownerSession],
   );
-  const other = eligible.find((item) => item.credential === assertion?.id);
-  if (!pending || !other) return { denied: "proof" };
-  const result = await verifyAuthenticationResponse({
-    response: assertion,
-    expectedOrigin: ISSUER,
-    expectedTopOrigin: APP_URL,
-    expectedRPID: rpID,
-    expectedChallenge: pending.challenge,
-    requireUserVerification: true,
-    credential: { id: other.credential, publicKey: other.public_key, counter: 0 },
-  }).catch(() => null);
-  if (!result?.verified) return { denied: "proof" };
+  if (!(await match(pending, eligible, assertion))) return { denied: "proof" };
   await retire(...binding);
   await api("DELETE", "/v2/users/" + subject + "/passkeys/" + target.passkey);
   await db.query("DELETE FROM bundled_passkeys WHERE subject=$1 AND passkey=$2", binding);

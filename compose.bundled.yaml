@@ -154,6 +154,7 @@ services:
       IAM_ID: ${OIDC_CLIENT_ID:?}
       APP_URL: ${APP_URL}
       RECOVERY_DB: postgres://bundled_recovery:${RECOVERY}@postgres:5432/${BUNDLED_IAM_DB:-iam}
+      HISTORY_DB: postgres://bundled_history:${PASSKEY_HISTORY_PASSWORD:-}@identity-db:5432/${BUNDLED_PROVIDER_DB:-postgres}
   gate:
     <<: *service
     command: [node, bundled/gate.mjs]

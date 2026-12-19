@@ -147,8 +147,9 @@ creation response and check both first-admin commands and withdrawal.
 
 Run `node tests/browser/bundled/run.mjs --transfer` with the IAM image
 to check a native dump, invalid source links, a changed review, a wrong
-connection key, two separate administrators, passkey renaming and removal
-with a different key, and the ten-key limit for
+connection key, two separate administrators, automatic security key names,
+per-key sign-in times, testing a legacy key, refusal of reused test signatures,
+passkey renaming and removal with a different key, and the ten-key limit for
 a linked member without staff access. With `BUNDLE_HUB` set
 to a Hub image supporting `people bundle`, use `--transfer-hub` to also
 transfer a Keycloak owner and team and verify both sign-ins in Hub.

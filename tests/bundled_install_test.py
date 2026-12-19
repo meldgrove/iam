@@ -25,6 +25,21 @@ def configuration(**origins):
 
 
 class InstallTest(unittest.TestCase):
+    def test_passkey_history_upgrade_uses_the_active_provider_and_reuses_its_secret(self):
+        with tempfile.TemporaryDirectory() as root:
+            state = Path(root) / "state"
+            values = install.prepare(state, configuration())
+            values["BUNDLED_PROVIDER_DB"] = "mg_provider_" + "a" * 32
+            with patch.object(install, "compose") as command:
+                install.passkey_history(state, values)
+                password = values["PASSKEY_HISTORY_PASSWORD"]
+                self.assertIn(password, (state / ".env").read_text())
+                install.passkey_history(state, values)
+                self.assertEqual(values["PASSKEY_HISTORY_PASSWORD"], password)
+                self.assertIn(values["BUNDLED_PROVIDER_DB"], command.call_args.args)
+                self.assertNotIn(password, str(command.call_args.args))
+                self.assertIn(password, command.call_args.kwargs["data"])
+
     def test_guided_sign_in_defaults(self):
         # Exercise only argument selection. Do not fetch or install anything.
         script = (Path(__file__).resolve().parents[1] / "meldgrove").read_text().split('mkdir -p "$cache"')[0]

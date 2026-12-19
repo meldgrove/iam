@@ -156,6 +156,8 @@ const changeKey = z.discriminatedUnion("action", [
   }),
   z.strictObject({ action: z.literal("challenge"), key }),
   z.strictObject({ action: z.literal("remove"), key, assertion: z.record(z.string(), z.unknown()) }),
+  z.strictObject({ action: z.literal("testChallenge") }),
+  z.strictObject({ action: z.literal("test"), assertion: z.record(z.string(), z.unknown()) }),
 ]);
 const manageLimit = ownLimit("manage-passkeys", 60, 60);
 async function manageKey(
@@ -174,9 +176,17 @@ async function manageKey(
       denied: z.string().optional(),
       keys: z.array(ownPasskey).optional(),
       options: z.record(z.string(), z.unknown()).optional(),
+      matched: key.optional(),
       saved: z.literal(true).optional(),
     })
     .safeParse(answer);
+  if (op.action === "test") {
+    if (result.success && result.data.matched) {
+      await record("bundled.passkey_tested", "Tested a passkey", audit);
+      return { key: result.data.matched };
+    }
+    await record("bundled.test_passkey_failed", "Could not verify a passkey test", audit);
+  }
   if (op.action === "remove" || op.action === "rename") {
     if (result.success && result.data.saved) {
       if (op.action === "remove") await record("bundled.passkey_removed", "Removed a passkey", audit);
@@ -194,10 +204,13 @@ async function manageKey(
   if (result.data.denied === "passkey") throw reauth();
   if (result.data.denied === "spare")
     throw new AppError(409, "spare", "Set up another passkey before removing this one.");
+  if (result.data.denied === "proof" && op.action === "test")
+    throw new AppError(409, "proof", "Could not match this passkey. Start a new test.");
   if (result.data.denied === "proof")
     throw new AppError(409, "proof", "Verify with a different passkey and try again.");
   if (op.action === "list" && result.data.keys) return result.data.keys;
-  if (op.action === "challenge" && result.data.options) return result.data.options;
+  if ((op.action === "challenge" || op.action === "testChallenge") && result.data.options)
+    return result.data.options;
   throw refused();
 }
 bundledSelf.get("/me/passkeys", ownSession, manageLimit, async (c) =>
