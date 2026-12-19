@@ -3,6 +3,7 @@ import { overrideConfigForTests, resetConfigForTests } from "../config";
 import { answer, json, mockFetch, type Handler, type MockFetch, type SeenRequest } from "../test/mock-fetch";
 import {
   AdapterError,
+  ConfigurationError,
   TransientError,
   accountSpec,
   externalAccount,
@@ -168,6 +169,16 @@ describe("the SCIM adapter", () => {
     const result = await adapter(transport).testConnection();
     expect(result.ok).toBe(true);
     expect(transport.requests).toHaveLength(2);
+  });
+
+  it("names a token it cannot send without quoting it", async () => {
+    const transport = transportFor(() => json(200, listing()));
+    const token = "scim-secret\nwith-a-line-break";
+    const error = await raises(adapter(transport, { token }).listAccounts(), ConfigurationError);
+    expect(error.message).toContain("cannot be asked with these settings");
+    expect(error.message).not.toContain("scim-secret");
+    expect(error.cause).toBeUndefined();
+    expect(transport.requests).toEqual([]);
   });
 
   it("reports a refused connection without the secret", async () => {

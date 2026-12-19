@@ -45,7 +45,7 @@ import { reportError } from "../error-reporting";
 import * as accountsLedger from "./accounts";
 import { record, userIdOf, type AuditActor as Actor } from "./audit";
 import { adapterClassOf, buildAdapter, writesAutomatically } from "./connections";
-import { maskEmail, notifyTasks, sendEmail } from "./email";
+import { maskEmail, notifyTasks, oneLine, sendEmail } from "./email";
 import { fullName, lockPerson, loginName } from "./people";
 import { loadSettings } from "./settings";
 import { teamsOf } from "./teams";
@@ -1344,10 +1344,10 @@ async function deliverInitialPassword(job: JobState, taskId: number, password: s
       [person.personalEmail],
       `Your ${job.connection.name} account at ${organization}`,
       [
-        `Hello ${person.firstName},`,
+        `Hello ${oneLine(person.firstName)},`,
         "",
         `Your ${job.connection.name} account is ready.`,
-        `Sign-in: ${person.workEmail || loginName(person)}`,
+        `Sign-in: ${oneLine(person.workEmail || loginName(person))}`,
         `Initial password: ${password}`,
         "",
         "You will be asked to choose a new password when you first sign in.",

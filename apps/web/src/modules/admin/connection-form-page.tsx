@@ -110,6 +110,8 @@ function ConnectionFormView({ id, initial }: { id?: number; initial: ConnectionF
       id === undefined
         ? api.post<ActionResult>("/connections", body)
         : api.put<ActionResult>(`/connections/${id}`, body),
+    // What was sent holds the secrets typed in: forget it with the form.
+    gcTime: 0,
     onSuccess: async (result) => {
       toast.success(result.message);
       await navigate({ to: `/admin/connections/${result.id ?? id}` });

@@ -4,6 +4,8 @@ import {
   Adapter,
   AdapterError,
   ConfigurationError,
+  mayCarrySecrets,
+  pathSegment,
   SYNC_INTERVAL_FIELD,
   TransientError,
   displayName,
@@ -48,6 +50,8 @@ export const SCOPES = [
 /** Where a key without `token_uri` signs in; Google's keys name this one. */
 export const TOKEN_URI = "https://oauth2.googleapis.com/token";
 const JWT_GRANT_TYPE = "urn:ietf:params:oauth:grant-type:jwt-bearer";
+/** A listing ends after this many pages: a server that never stops paging must not fill the worker's memory. */
+const MAX_PAGES = 1000;
 /** How long the signed assertion is valid, in seconds (as google-auth). */
 const ASSERTION_LIFETIME_SECONDS = 3600;
 
@@ -63,20 +67,6 @@ function asRecord(value: unknown): Json {
 
 function textOf(value: unknown): string {
   return typeof value === "string" ? value : "";
-}
-
-/**
- * Percent-encodes like Python's urllib.parse.quote: letters, digits, `_.-~`
- * and the characters in `safe` stay as they are.
- */
-function quote(value: string, safe = ""): string {
-  return encodeURIComponent(value)
-    .replace(/[!'()*]/g, (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`)
-    .replace(/%([0-9A-F]{2})/g, (code, hex: string) => {
-      const byte = Number.parseInt(hex, 16);
-      const char = String.fromCharCode(byte);
-      return byte < 0x80 && safe.includes(char) ? char : code;
-    });
 }
 
 /** The reasons of a Google API error answer; never shown to anyone. */
@@ -160,7 +150,9 @@ function serviceAccountKey(raw: unknown): ServiceAccountKey {
   }
   if (privateKey.asymmetricKeyType !== "rsa") throw new ConfigurationError(INVALID_KEY);
   const tokenUri = info.token_uri === undefined ? TOKEN_URI : info.token_uri;
-  if (typeof tokenUri !== "string" || !/^https?:\/\//i.test(tokenUri) || !URL.canParse(tokenUri)) {
+  // Security: the signed assertion sent there is good for an hour at Google,
+  // so it travels over HTTPS only (or to this host, or anywhere in development).
+  if (typeof tokenUri !== "string" || !URL.canParse(tokenUri) || !mayCarrySecrets(tokenUri)) {
     throw new ConfigurationError(INVALID_KEY);
   }
   return { clientEmail: info.client_email, privateKey, keyId: textOf(info.private_key_id), tokenUri };
@@ -437,14 +429,19 @@ export class GoogleWorkspaceAdapter extends Adapter {
   ): Promise<Json[]> {
     const query = { ...params };
     const items: Json[] = [];
-    for (;;) {
+    const seen = new Set<string>();
+    for (let count = 0; count < MAX_PAGES; count += 1) {
       const data = asRecord((await this.request("GET", path, what, { params: query })).json());
       const page = data[key];
       if (Array.isArray(page)) items.push(...page.filter(isRecord));
       const token = data.nextPageToken;
       if (!token) return items;
-      query.pageToken = String(token);
+      const next = String(token);
+      if (seen.has(next)) throw new AdapterError(`Google repeated a page (${what}).`);
+      seen.add(next);
+      query.pageToken = next;
     }
+    throw new AdapterError(`Google listed more than ${MAX_PAGES} pages (${what}).`);
   }
 
   override handsOutSignIn(): boolean {
@@ -492,7 +489,7 @@ export class GoogleWorkspaceAdapter extends Adapter {
   }
 
   override async addToGroup(account: ExternalAccount, groupId: string): Promise<void> {
-    await this.request("POST", `/groups/${quote(groupId)}/members`, "add a group member", {
+    await this.request("POST", `/groups/${pathSegment(this.label, groupId)}/members`, "add a group member", {
       allow: [409],
       json: { email: account.email, role: "MEMBER" },
     });
@@ -501,7 +498,7 @@ export class GoogleWorkspaceAdapter extends Adapter {
   override async removeFromGroup(account: ExternalAccount, groupId: string): Promise<void> {
     await this.request(
       "DELETE",
-      `/groups/${quote(groupId)}/members/${quote(account.externalId)}`,
+      `/groups/${pathSegment(this.label, groupId)}/members/${pathSegment(this.label, account.externalId)}`,
       "remove a group member",
       { allow: [404] },
     );
@@ -510,7 +507,9 @@ export class GoogleWorkspaceAdapter extends Adapter {
   // -- accounts ----------------------------------------------------------------
 
   private async getUser(key: string): Promise<Json | null> {
-    const response = await this.request("GET", `/users/${quote(key, "@")}`, "read a user", { allow: [404] });
+    const response = await this.request("GET", `/users/${pathSegment(this.label, key, "@")}`, "read a user", {
+      allow: [404],
+    });
     return response.status === 404 ? null : asRecord(response.json());
   }
 
@@ -650,7 +649,7 @@ export class GoogleWorkspaceAdapter extends Adapter {
     if (refused) throw new AdapterError(refused);
     const response = await this.request(
       "PUT",
-      `/users/${quote(account.externalId)}`,
+      `/users/${pathSegment(this.label, account.externalId)}`,
       "suspend or reactivate a user",
       { json: { suspended: !active } },
     );

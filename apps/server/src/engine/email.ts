@@ -39,6 +39,19 @@ export async function sendEmail(to: string[], subject: string, body: string): Pr
 }
 
 /**
+ * A value on one line of an email. Security: names and titles come from other
+ * apps, imports and forms. With a line break, one could add lines of its own
+ * to a message IAM sends, such as a second "Review it" link or password line.
+ */
+export function oneLine(value: string): string {
+  return value
+    .replace(/\p{Bidi_Control}+/gu, "")
+    .replace(/[\p{Cc}\u2028\u2029]+/gu, " ")
+    .replace(/ {2,}/g, " ")
+    .trim();
+}
+
+/**
  * Enough of an address to notice a wrong recipient in the audit log,
  * without keeping the private address there.
  */
@@ -54,6 +67,6 @@ export async function notifyTasks(tasks: Pick<Task, "title">[]): Promise<void> {
   const recipients = notificationRecipients(await loadSettings());
   if (recipients.length === 0) return;
   const lines = ["New tasks in Meldgrove IAM:", ""];
-  for (const task of tasks) lines.push(`- ${task.title}`);
+  for (const task of tasks) lines.push(`- ${oneLine(task.title)}`);
   await sendEmail(recipients, `${tasks.length} new task(s) in Meldgrove IAM`, lines.join("\n"));
 }

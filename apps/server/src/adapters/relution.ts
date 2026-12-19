@@ -2,6 +2,7 @@ import {
   Adapter,
   AdapterError,
   ConfigurationError,
+  pathSegment,
   SYNC_INTERVAL_FIELD,
   TransientError,
   displayName,
@@ -91,14 +92,6 @@ function str(value: unknown): string {
 function entityId(item: Json): string {
   const value = truthy(item.uuid) ? item.uuid : item.id;
   return truthy(value) ? String(value) : "";
-}
-
-/** A path segment, percent-encoded like Python's quote(value, safe=''). */
-function quote(value: string): string {
-  return encodeURIComponent(value).replace(
-    /[!'()*]/g,
-    (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`,
-  );
 }
 
 export function userIsActive(user: Json): boolean {
@@ -306,7 +299,7 @@ export class RelutionAdapter extends Adapter {
   // -- users -----------------------------------------------------------------
 
   private userPath(userId: string): string {
-    return `${USERS_PATH}/${quote(userId)}`;
+    return `${USERS_PATH}/${pathSegment(this.label, userId)}`;
   }
 
   private async getUser(userId: string): Promise<Json | null> {

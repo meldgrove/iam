@@ -167,8 +167,17 @@ const URL_ATTRIBUTES = [
   "http.target",
   "http.route",
   "sentry.op.name",
+  "browser.web_vital.lcp.url",
 ];
 const QUERY_ATTRIBUTES = ["url.query", "http.query", "http.fragment", "url.fragment"];
+/**
+ * Where Sentry describes a page element for a web vital (largest paint, layout
+ * shift, slow interaction): its tag and classes, and also its `aria-label`,
+ * `title`, `name` and `alt`, which can hold a person's name.
+ */
+const ELEMENT_ATTRIBUTE = /^browser\.web_vital\.(lcp\.element|inp\.target|cls\.source\.\d+)$/;
+/** The spans that carry such a description as their name too. */
+const ELEMENT_SPAN_ORIGIN = /^auto\.ui\.browser\.(lcp|cls|inp)$/;
 
 /** An attribute value, plain or `{ value, type }`. */
 function scrubAttribute(value: unknown): unknown {
@@ -177,13 +186,25 @@ function scrubAttribute(value: unknown): unknown {
   return value;
 }
 
+/** The text of an attribute, plain or `{ value, type }`. */
+function attributeText(value: unknown): string {
+  if (typeof value === "string") return value;
+  return isFields(value) && typeof value.value === "string" ? value.value : "";
+}
+
 /**
  * A trace span with addresses scrubbed (`beforeSendSpan`): its name and the
- * attributes that hold addresses keep route patterns only; queries go.
+ * attributes that hold addresses keep route patterns only; queries go, and so
+ * does the description of a page element, which quotes the element's label.
  */
 export function scrubSpan<T extends { name: string; attributes: Record<string, unknown> }>(span: T): T {
   const attributes = { ...span.attributes };
   for (const key of URL_ATTRIBUTES) if (key in attributes) attributes[key] = scrubAttribute(attributes[key]);
   for (const key of QUERY_ATTRIBUTES) delete attributes[key];
-  return { ...span, name: scrubText(span.name), attributes };
+  for (const key of Object.keys(attributes)) if (ELEMENT_ATTRIBUTE.test(key)) delete attributes[key];
+  // A web vital's span is named after its element: keep what was measured instead.
+  const name = ELEMENT_SPAN_ORIGIN.test(attributeText(attributes["sentry.origin"]))
+    ? attributeText(attributes["sentry.op"]) || "web vital"
+    : scrubText(span.name);
+  return { ...span, name, attributes };
 }

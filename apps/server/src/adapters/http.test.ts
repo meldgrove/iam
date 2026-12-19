@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import {
   HttpClient,
+  HttpRequestError,
   HttpTimeoutError,
   HttpTooLargeError,
   HttpTransportError,
@@ -107,6 +108,23 @@ describe("the adapters' HTTP client", () => {
     const before = secondsWithoutProgress();
     await client(mockFetch(() => answer(200))).get(URL_);
     expect(secondsWithoutProgress()).toBeLessThan(before);
+  });
+
+  it("never quotes a token or URL it cannot send", async () => {
+    const fetch = mockFetch(() => answer(200));
+    const token = "secret-token\nwith-a-line-break";
+    const header = await client(fetch)
+      .get(URL_, { headers: { authorization: `Bearer ${token}` } })
+      .catch((error: unknown) => error as Error);
+    const credentials = await client(fetch)
+      .get("https://user:secret-password@app.example.invalid/users")
+      .catch((error: unknown) => error as Error);
+    for (const error of [header, credentials]) {
+      expect(error).toBeInstanceOf(HttpRequestError);
+      expect((error as Error).message).toBe("The request could not be built");
+      expect((error as Error).cause).toBeUndefined();
+    }
+    expect(fetch.requests).toEqual([]);
   });
 
   it("does not follow redirects", async () => {

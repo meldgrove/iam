@@ -186,7 +186,10 @@ own client (docs/authentication.md).
   the default groups to say so.
 - Disabling removes the managed group memberships, turns the user off and, if
   set, ends its sessions.
-- Account comparisons skip service-account users.
+- Account comparisons skip service-account users, and a job never takes one
+  as a person's account: a person whose username starts with
+  `service-account-`, or whose linked user is a client's service account,
+  stops the job with nothing changed.
 
 **Teams from groups**
 
