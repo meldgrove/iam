@@ -34,6 +34,8 @@ import {
 import type { HttpClient, HttpResponse, RequestOptions } from "./http";
 
 const PAGE_SIZE = 100;
+/** Keycloak names the user of a client's service account with this prefix. */
+const SERVICE_ACCOUNT_PREFIX = "service-account-";
 const REQUIRED_ROLES = "view-users, query-users, manage-users, query-groups and view-realm";
 const ADMIN_SCOPE = "kc-admin-api";
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "::1"]);
@@ -97,6 +99,20 @@ function toNumber(value: unknown): number | null {
   if (typeof value === "string" && /^\s*[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?\s*$/.test(value))
     return Number(value);
   return null;
+}
+
+/**
+ * Whether the user is a client's service account, never a person's account.
+ * The Admin REST API does not mark it in a user's representation (26.8.2),
+ * so the reserved username prefix decides; the two fields cover realm
+ * exports and other versions.
+ */
+function isServiceAccount(user: Json): boolean {
+  return (
+    truthy(user.serviceAccountClientLink) ||
+    truthy(user.serviceAccountClientId) ||
+    str(user.username).trim().toLowerCase().startsWith(SERVICE_ACCOUNT_PREFIX)
+  );
 }
 
 /** Seconds of a clock that never goes back (Python's time.monotonic). */
@@ -406,6 +422,13 @@ export class KeycloakAdapter extends Adapter {
       .trim()
       .toLowerCase();
     if (!username) throw new AdapterError("The person has neither a login name nor a work email.");
+    // Before any request: such a user is refused wherever it is found (refuseServiceAccount).
+    if (username.startsWith(SERVICE_ACCOUNT_PREFIX)) {
+      throw new AdapterError(
+        `The username ${username} is reserved for Keycloak's service accounts. ` +
+          "Nothing was changed. Check the person's username.",
+      );
+    }
     return username;
   }
 
@@ -509,13 +532,34 @@ export class KeycloakAdapter extends Adapter {
       (user) => str(user[attribute]).trim().toLowerCase() === value.trim().toLowerCase(),
     );
     if (matches.length > 1) throw new AdapterError(`Several Keycloak users have the ${attribute} ${value}.`);
-    return matches[0] ?? null;
+    const match = matches[0] ?? null;
+    if (match !== null) this.refuseServiceAccount(match);
+    return match;
+  }
+
+  /**
+   * Security: a client's service account is never a person's account. The
+   * exact username search returns it (the user listing does not), and it has
+   * no email that could show it belongs to someone else, so a person given
+   * its username would get it: the job would change its groups and name, and
+   * the person's offboarding would disable it.
+   */
+  private refuseServiceAccount(user: Json): void {
+    if (!isServiceAccount(user)) return;
+    throw new AdapterError(
+      "The Keycloak user found for this person is the service account of a client, " +
+        "not a person's account. Nothing was changed. Check the person's username.",
+    );
   }
 
   override async findAccount(spec: AccountSpec, externalId = ""): Promise<ExternalAccount | null> {
     if (externalId) {
       const user = await this.getUser(externalId);
-      if (user !== null) return this.remember(user);
+      if (user !== null) {
+        // Also an account linked before this check existed.
+        this.refuseServiceAccount(user);
+        return this.remember(user);
+      }
     }
     const username = this.usernameFor(spec);
     let user = await this.search("username", username);
@@ -805,7 +849,7 @@ export class KeycloakAdapter extends Adapter {
     for await (const user of this.pages(this.adminPath("users"), "list users", {
       briefRepresentation: "false",
     })) {
-      if (truthy(user.serviceAccountClientLink)) continue;
+      if (isServiceAccount(user)) continue;
       accounts.push(this.remember(user));
     }
     return accounts;

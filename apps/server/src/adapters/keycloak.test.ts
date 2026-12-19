@@ -637,6 +637,35 @@ describe("the Keycloak adapter", () => {
     expect((await adapterFor(keycloak).findAccount(volunteer))!.externalId).toBe(other);
   });
 
+  it("never takes a client's service account as a person's account", async () => {
+    // Keycloak's exact username search returns the service account; its representation has no marker.
+    const service = keycloak.addUser("service-account-iam", "", { firstName: "", lastName: "" });
+    const ensure = { groups: new Set(["g-wiki"]), managedGroups: new Set(["g-wiki"]) };
+    const byUsername = spec({ username: "Service-Account-IAM", email: "" });
+    const reserved = /reserved for Keycloak's service accounts/;
+    await raises(adapterFor(keycloak).ensureAccount(byUsername, ensure), AdapterError, reserved);
+    await raises(adapterFor(keycloak).createAccount(byUsername), AdapterError, reserved);
+    await raises(
+      adapterFor(keycloak).disableAccount(byUsername, { managedGroups: new Set() }),
+      AdapterError,
+      reserved,
+    );
+    await raises(rehearse(adapterFor(keycloak), "disable_account", byUsername), AdapterError, reserved);
+    // Found by the work email, or linked by its ID before this check existed.
+    keycloak.users.get(service)!.email = "ada@example.invalid";
+    const found = /service account of a client/;
+    await raises(adapterFor(keycloak).ensureAccount(spec(), ensure), AdapterError, found);
+    await raises(adapterFor(keycloak).findAccount(spec(), service), AdapterError, found);
+    await raises(
+      rehearse(adapterFor(keycloak), "disable_account", spec(), { externalId: service }),
+      AdapterError,
+      found,
+    );
+    expect(writes(keycloak)).toEqual([]);
+    expect(keycloak.users.get(service)!.enabled).toBe(true);
+    expect(keycloak.memberships.get(service)).toEqual(new Set());
+  });
+
   it("takes a managed default group from a new user", async () => {
     keycloak.defaultGroups = new Set(["g-sales"]);
     const result = await adapterFor(keycloak).ensureAccount(spec(), {
