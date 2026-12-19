@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { casefold, ReadOnlyError, readOnly } from "./base";
+import { AdapterError, casefold, pathSegment, ReadOnlyError, readOnly } from "./base";
 import { ManualAdapter } from "./manual";
 
 describe("casefold", () => {
@@ -10,6 +10,24 @@ describe("casefold", () => {
     expect(casefold("Ada")).toBe("ada");
     // casefold keeps the dotless ı apart from i.
     expect(casefold("ılker")).not.toBe(casefold("ilker"));
+  });
+});
+
+describe("a path segment", () => {
+  it("keeps an ID inside its segment", () => {
+    expect(pathSegment("SCIM", "a1b2-C3_d.4~")).toBe("a1b2-C3_d.4~");
+    expect(pathSegment("SCIM", "../Groups/1?x=1#y")).toBe("..%2FGroups%2F1%3Fx%3D1%23y");
+    expect(pathSegment("SCIM", "a b%2F(c)*'!")).toBe("a%20b%252F%28c%29%2A%27%21");
+    expect(pathSegment("Google", "ada@example.invalid", "@")).toBe("ada@example.invalid");
+    expect(pathSegment("Google", "ada@example.invalid")).toBe("ada%40example.invalid");
+  });
+
+  it("refuses what would be a step to another path", () => {
+    for (const value of ["", ".", ".."]) {
+      expect(() => pathSegment("Notion", value)).toThrow(AdapterError);
+      expect(() => pathSegment("Notion", value)).toThrow("Notion returned an identifier");
+    }
+    expect(pathSegment("Notion", "...")).toBe("...");
   });
 });
 

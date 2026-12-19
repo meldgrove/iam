@@ -17,7 +17,7 @@ import { atomic, onCommit, q } from "../db/tx";
 import { runInBackground } from "../core/background";
 import { AppError, conflict, notFound, validationError } from "../core/errors";
 import { record } from "./audit";
-import { sendEmail } from "./email";
+import { oneLine, sendEmail } from "./email";
 import { fullName } from "./people";
 import { loadSettings, notificationRecipients } from "./settings";
 import { logger } from "../logger";
@@ -219,7 +219,7 @@ async function notifyRequest(request: IdentityRequest): Promise<void> {
   const recipients = notificationRecipients(await loadSettings());
   if (recipients.length === 0) return;
   const lines = [
-    `New identity request in Meldgrove IAM: ${requestName(request)} (${PERSON_TYPE_LABELS[request.personType]}).`,
+    `New identity request in Meldgrove IAM: ${oneLine(requestName(request))} (${PERSON_TYPE_LABELS[request.personType]}).`,
     "",
     `Review it: ${requestUrl(request.id)}`,
   ];

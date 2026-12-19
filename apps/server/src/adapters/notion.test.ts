@@ -161,6 +161,22 @@ describe("Notion", () => {
     expect(fetch.requests).toHaveLength(1);
   });
 
+  it("keeps a saved ID inside the users path", async () => {
+    const paths: string[] = [];
+    const fetch = transport((request) => {
+      paths.push(request.url.pathname);
+      return json(404, { object: "error", code: "object_not_found" });
+    });
+    await adapter(fetch, { emails_visible: false }).findAccount(spec({ email: "" }), "x/../../search");
+    expect(paths).toEqual(["/v1/users/x%2F..%2F..%2Fsearch"]);
+    // "." and ".." would leave the users path even when encoded: no request is sent.
+    const none = transport(() => {
+      throw new Error("unexpected request");
+    });
+    expect(await failure(adapter(none).findAccount(spec(), ".."))).toBeInstanceOf(AdapterError);
+    expect(none.requests).toEqual([]);
+  });
+
   it("falls back to the email for an unknown external ID", async () => {
     const fetch = transport((request) => {
       if (request.url.pathname === "/v1/users/gone") return json(404, { object: "error" });

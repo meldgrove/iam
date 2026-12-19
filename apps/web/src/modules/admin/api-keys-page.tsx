@@ -26,6 +26,8 @@ function NewKey() {
   const [created, setCreated] = useState<ApiKeyCreated | null>(null);
   const create = useMutation({
     mutationFn: (keyName: string) => api.post<ApiKeyCreated>("/api-keys", { name: keyName }),
+    // The answer holds the new key: forget it with this card, not minutes later.
+    gcTime: 0,
     onSuccess: (result) => {
       toast.success(result.message);
       setCreated(result);

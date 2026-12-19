@@ -60,6 +60,19 @@ export class HttpTransportError extends Error {
   }
 }
 
+/**
+ * The request could not be built from the connection's settings (a line
+ * break in a token, a user name in the URL); nothing was sent. Security: its
+ * text is fixed and it keeps no cause, because the runtime's own error quotes
+ * the header value or the URL, which would put a secret into the log.
+ */
+export class HttpRequestError extends Error {
+  constructor() {
+    super("The request could not be built");
+    this.name = "HttpRequestError";
+  }
+}
+
 /** The answer is larger than MAX_ANSWER_BYTES; the rest was not read. */
 export class HttpTooLargeError extends HttpTransportError {
   constructor() {
@@ -278,13 +291,18 @@ export class HttpClient {
     };
     restart();
     try {
-      const request = new Request(url, {
-        method,
-        headers,
-        body,
-        redirect: "manual",
-        signal: controller.signal,
-      });
+      let request: Request;
+      try {
+        request = new Request(url, {
+          method,
+          headers,
+          body,
+          redirect: "manual",
+          signal: controller.signal,
+        });
+      } catch {
+        throw new HttpRequestError();
+      }
       let response: Response;
       try {
         response = await this.fetcher(request);

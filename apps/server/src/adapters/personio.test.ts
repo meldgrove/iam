@@ -286,6 +286,25 @@ describe("Personio", () => {
     expect(fetch.requests).toEqual([]);
   });
 
+  it("stops a listing that never ends", async () => {
+    // Every answer says that more pages follow.
+    const endless: Handler = (request) => {
+      if (request.url.pathname !== "/v1/company/employees") return personio([])(request);
+      return json(200, {
+        success: true,
+        data: [employee("1", "On", "E")],
+        metadata: { current_page: 0, total_pages: 2 },
+      });
+    };
+    const [personioAdapter, fetch] = adapter(endless);
+    const error = await failure(personioAdapter.listPeople());
+    expect(error).toBeInstanceOf(AdapterError);
+    expect(error.message).toBe("Personio listed more than 100000 employees.");
+    expect(fetch.requests.filter((request) => request.url.pathname === "/v1/company/employees")).toHaveLength(
+      1000,
+    );
+  });
+
   it("reports the number of employees in the connection test", async () => {
     const [personioAdapter] = adapter(personio([[employee("40", "On", "E", { status: "active" })]]));
 

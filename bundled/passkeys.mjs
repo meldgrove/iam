@@ -1,9 +1,17 @@
+import { randomBytes } from "node:crypto";
 import pg from "pg";
 import { generateAuthenticationOptions, verifyAuthenticationResponse } from "@simplewebauthn/server";
 import { passkeyIds } from "./provider.mjs";
 import { digest, keyOwner } from "./registration.mjs";
 
 const { ISSUER, IAM_ID, APP_URL, RECOVERY_DB } = process.env;
+
+// Security: every removal challenge starts with this marker, and the
+// verification page signs no challenge without it (verify.mjs). A script in
+// the IAM page can then not have the provider's own sign-in challenge signed
+// there, which would sign it in as the person. 24 bytes, so that the marker
+// is a fixed start of the challenge in base64url too.
+export const REMOVAL_MARKER = "meldgrove:remove-passkey";
 
 // Provider search can lag a successful DELETE. Retire our copy of the
 // verification key *before* that call, even if the reply or outer commit
@@ -79,6 +87,7 @@ export async function manage(db, api, { action, subject, session, key, label, as
   if (action === "challenge") {
     const options = await generateAuthenticationOptions({
       rpID,
+      challenge: Buffer.concat([Buffer.from(REMOVAL_MARKER), randomBytes(32)]),
       userVerification: "required",
       timeout: 110000,
       allowCredentials: eligible.map(({ credential }) => ({ id: credential })),

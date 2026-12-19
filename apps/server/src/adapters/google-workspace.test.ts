@@ -10,6 +10,7 @@ import {
   type Adapter,
   type JobActionName,
 } from "./base";
+import { config, overrideConfigForTests } from "../config";
 import { GoogleWorkspaceAdapter, SCOPES } from "./google-workspace";
 import {
   answer,
@@ -457,6 +458,22 @@ describe("Google Workspace", () => {
     expect(await google.signIn()).toBe("token");
   });
 
+  it("sends the signed assertion over HTTPS only", async () => {
+    const development = config().isDevelopment;
+    overrideConfigForTests({ isDevelopment: false });
+    try {
+      const fetch = transport(() => json(200, { access_token: "token" }));
+      const key = serviceAccountJson({ token_uri: "http://oauth2.example.invalid/token" });
+      const error = await failure(
+        new SignIn({ service_account_json: key, domain: "example.invalid" }, { fetch }).signIn(),
+      );
+      expect(error).toBeInstanceOf(ConfigurationError);
+      expect(fetch.requests).toEqual([]);
+    } finally {
+      overrideConfigForTests({ isDevelopment: development });
+    }
+  });
+
   it("takes a refused sign-in for a configuration error", async () => {
     const fetch = transport(() => json(400, { error: "invalid_grant", error_description: "secret detail" }));
     const config = { service_account_json: serviceAccountJson(), domain: "example.invalid" };
@@ -702,6 +719,20 @@ describe("Google Workspace", () => {
     const error = await failure(adapter.testConnection());
     expect(error).toBeInstanceOf(ConfigurationError);
     expect(error.message).not.toContain("secret body");
+  });
+
+  it("stops a listing that repeats a page or never ends", async () => {
+    const repeating = transport(() => json(200, { users: [user({ id: "u1" })], nextPageToken: "again" }));
+    const repeated = await failure(makeAdapter(repeating).listAccounts());
+    expect(repeated).toBeInstanceOf(AdapterError);
+    expect(repeated.message).toBe("Google repeated a page (list users).");
+    expect(repeating.requests).toHaveLength(2);
+    let page = 0;
+    const endless = transport(() => json(200, { users: [], nextPageToken: `page-${(page += 1)}` }));
+    const never = await failure(makeAdapter(endless).listAccounts());
+    expect(never).toBeInstanceOf(AdapterError);
+    expect(never.message).toBe("Google listed more than 1000 pages (list users).");
+    expect(endless.requests).toHaveLength(1000);
   });
 
   it("follows the pages of the account listing", async () => {

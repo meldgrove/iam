@@ -190,4 +190,43 @@ describe("scrubbing addresses", async () => {
       },
     });
   });
+  it("sends no description of a page element", () => {
+    // Sentry names a web vital's span after the element and quotes its label.
+    const element = 'main > button.icon[aria-label="Remove Ada Lovelace"][title="ada@example.invalid"]';
+    expect(
+      scrubSpan({
+        name: element,
+        attributes: {
+          "sentry.origin": "auto.ui.browser.lcp",
+          "sentry.op": "ui.webvital.lcp",
+          "browser.web_vital.lcp.element": element,
+          "browser.web_vital.lcp.url": "https://iam.example.invalid/people/12/photo?size=2",
+          "browser.web_vital.lcp.value": 812,
+          "ui.component_name": "PersonCard",
+        },
+      }),
+    ).toEqual({
+      name: "ui.webvital.lcp",
+      attributes: {
+        "sentry.origin": "auto.ui.browser.lcp",
+        "sentry.op": "ui.webvital.lcp",
+        "browser.web_vital.lcp.url": "https://iam.example.invalid/people/:number/photo",
+        "browser.web_vital.lcp.value": 812,
+        "ui.component_name": "PersonCard",
+      },
+    });
+    const shift = scrubSpan({
+      name: element,
+      attributes: {
+        "sentry.origin": { value: "auto.ui.browser.cls", type: "string" },
+        "browser.web_vital.cls.source.1": element,
+        "browser.web_vital.cls.source.2": element,
+        "browser.web_vital.inp.target": element,
+      },
+    });
+    expect(shift).toEqual({
+      name: "web vital",
+      attributes: { "sentry.origin": { value: "auto.ui.browser.cls", type: "string" } },
+    });
+  });
 });

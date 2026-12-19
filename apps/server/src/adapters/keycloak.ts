@@ -14,6 +14,7 @@ import {
   Adapter,
   AdapterError,
   ConfigurationError,
+  pathSegment,
   SYNC_INTERVAL_FIELD,
   TransientError,
   displayName,
@@ -34,6 +35,10 @@ import {
 import type { HttpClient, HttpResponse, RequestOptions } from "./http";
 
 const PAGE_SIZE = 100;
+/** A listing ends after this many pages: a server that never stops paging must not fill the worker's memory. */
+const MAX_PAGES = 1000;
+/** Keycloak names the user of a client's service account with this prefix. */
+const SERVICE_ACCOUNT_PREFIX = "service-account-";
 const REQUIRED_ROLES = "view-users, query-users, manage-users, query-groups and view-realm";
 const ADMIN_SCOPE = "kc-admin-api";
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "::1"]);
@@ -67,14 +72,6 @@ function str(value: unknown): string {
   return truthy(value) ? String(value) : "";
 }
 
-/** Python's `quote(value, safe="")`: every character but letters, digits and _.-~ percent-encoded. */
-function quote(value: string): string {
-  return encodeURIComponent(value).replace(
-    /[!'()*]/g,
-    (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`,
-  );
-}
-
 /** A string in quotes as Python's repr() writes it. */
 function pythonRepr(value: string): string {
   const mark = value.includes("'") && !value.includes('"') ? '"' : "'";
@@ -99,21 +96,23 @@ function toNumber(value: unknown): number | null {
   return null;
 }
 
+/**
+ * Whether the user is a client's service account, never a person's account.
+ * The Admin REST API does not mark it in a user's representation (26.8.2),
+ * so the reserved username prefix decides; the two fields cover realm
+ * exports and other versions.
+ */
+function isServiceAccount(user: Json): boolean {
+  return (
+    truthy(user.serviceAccountClientLink) ||
+    truthy(user.serviceAccountClientId) ||
+    str(user.username).trim().toLowerCase().startsWith(SERVICE_ACCOUNT_PREFIX)
+  );
+}
+
 /** Seconds of a clock that never goes back (Python's time.monotonic). */
 function monotonic(): number {
   return performance.now() / 1000;
-}
-
-/**
- * One URL path segment for a user or group ID. "." and ".." would be
- * resolved as relative steps out of the users path, so they are refused.
- */
-function pathSegment(value: string): string {
-  const text = value || "";
-  if (text === "" || text === "." || text === "..") {
-    throw new AdapterError("Keycloak returned an identifier that is not a valid path segment.");
-  }
-  return quote(text);
 }
 
 export class KeycloakAdapter extends Adapter {
@@ -229,8 +228,12 @@ export class KeycloakAdapter extends Adapter {
         "The Keycloak URL must use HTTPS: the client secret and user data travel " + "over this connection.",
       );
     }
-    if (parts.search || parts.hash) {
-      throw new ConfigurationError("The Keycloak URL must not contain ? or #.");
+    // Security: checked on the text, not on the parsed URL. A bare "?" or "#"
+    // at the end parses to an empty query, and every API path would then be
+    // appended behind it, so each request would go to that one exact address.
+    // A user name or password in the URL would be quoted in request errors.
+    if (/[?#]/.test(this.baseUrl) || parts.username || parts.password) {
+      throw new ConfigurationError("The Keycloak URL must not contain ?, # or a user name.");
     }
   }
 
@@ -243,12 +246,12 @@ export class KeycloakAdapter extends Adapter {
   }
 
   private adminPath(path = ""): string {
-    const root = `admin/realms/${pathSegment(this.realm)}`;
+    const root = `admin/realms/${pathSegment("Keycloak", this.realm)}`;
     return path ? `${root}/${path}` : root;
   }
 
   private userPath(userId: string, suffix = ""): string {
-    const path = this.adminPath(`users/${pathSegment(userId)}`);
+    const path = this.adminPath(`users/${pathSegment("Keycloak", userId)}`);
     return suffix ? `${path}/${suffix}` : path;
   }
 
@@ -269,7 +272,7 @@ export class KeycloakAdapter extends Adapter {
     const what = "sign in with the client credentials";
     const response = await this.transmit(
       "POST",
-      `realms/${pathSegment(this.realm)}/protocol/openid-connect/token`,
+      `realms/${pathSegment("Keycloak", this.realm)}/protocol/openid-connect/token`,
       what,
       {
         form: {
@@ -375,12 +378,13 @@ export class KeycloakAdapter extends Adapter {
   /** Every item of a paged listing, read page by page as the items are used. */
   private async *pages(path: string, what: string, params: Params = {}): AsyncGenerator<Json> {
     let first = 0;
-    for (;;) {
+    for (let count = 0; count < MAX_PAGES; count += 1) {
       const page = await this.getList(path, what, { first, max: PAGE_SIZE, ...params });
       yield* page;
       if (page.length < PAGE_SIZE) return;
       first += PAGE_SIZE;
     }
+    throw new AdapterError(`Keycloak listed more than ${MAX_PAGES * PAGE_SIZE} entries (${what}).`);
   }
 
   // -- conversions -----------------------------------------------------------------
@@ -406,6 +410,13 @@ export class KeycloakAdapter extends Adapter {
       .trim()
       .toLowerCase();
     if (!username) throw new AdapterError("The person has neither a login name nor a work email.");
+    // Before any request: such a user is refused wherever it is found (refuseServiceAccount).
+    if (username.startsWith(SERVICE_ACCOUNT_PREFIX)) {
+      throw new AdapterError(
+        `The username ${username} is reserved for Keycloak's service accounts. ` +
+          "Nothing was changed. Check the person's username.",
+      );
+    }
     return username;
   }
 
@@ -417,6 +428,10 @@ export class KeycloakAdapter extends Adapter {
       await this.accessToken();
       const response = await this.request("GET", this.adminPath("users/count"), "count users");
       count = this.readJson(response, "count users");
+      // Only a number is shown: the answer of another server is never quoted.
+      if (typeof count !== "number") {
+        throw new AdapterError("Keycloak sent an unexpected answer while trying to count users.");
+      }
       await this.getList(this.adminPath("groups"), "list groups", { first: 0, max: 1 });
     } catch (error) {
       if (error instanceof AdapterError) return { ok: false, message: error.message };
@@ -473,7 +488,7 @@ export class KeycloakAdapter extends Adapter {
       // Keycloak 23+ leaves subGroups empty in listings and counts them instead.
       if (count === 0) return;
       children = this.pages(
-        this.adminPath(`groups/${pathSegment(groupId)}/children`),
+        this.adminPath(`groups/${pathSegment("Keycloak", groupId)}/children`),
         `list the subgroups of ${path}`,
         { briefRepresentation: "false" },
       );
@@ -509,13 +524,34 @@ export class KeycloakAdapter extends Adapter {
       (user) => str(user[attribute]).trim().toLowerCase() === value.trim().toLowerCase(),
     );
     if (matches.length > 1) throw new AdapterError(`Several Keycloak users have the ${attribute} ${value}.`);
-    return matches[0] ?? null;
+    const match = matches[0] ?? null;
+    if (match !== null) this.refuseServiceAccount(match);
+    return match;
+  }
+
+  /**
+   * Security: a client's service account is never a person's account. The
+   * exact username search returns it (the user listing does not), and it has
+   * no email that could show it belongs to someone else, so a person given
+   * its username would get it: the job would change its groups and name, and
+   * the person's offboarding would disable it.
+   */
+  private refuseServiceAccount(user: Json): void {
+    if (!isServiceAccount(user)) return;
+    throw new AdapterError(
+      "The Keycloak user found for this person is the service account of a client, " +
+        "not a person's account. Nothing was changed. Check the person's username.",
+    );
   }
 
   override async findAccount(spec: AccountSpec, externalId = ""): Promise<ExternalAccount | null> {
     if (externalId) {
       const user = await this.getUser(externalId);
-      if (user !== null) return this.remember(user);
+      if (user !== null) {
+        // Also an account linked before this check existed.
+        this.refuseServiceAccount(user);
+        return this.remember(user);
+      }
     }
     const username = this.usernameFor(spec);
     let user = await this.search("username", username);
@@ -616,7 +652,9 @@ export class KeycloakAdapter extends Adapter {
         "send the setup email",
         { params: { lifespan: Math.max(hours, 1) * 3600 }, json: ["UPDATE_PASSWORD"] },
       );
-      if (status > 0 && status < 400) {
+      // Security: only a 2xx confirms it. Redirects are never followed, so a 3xx
+      // (a proxy in front of Keycloak) means the request did not reach the API.
+      if (status >= 200 && status < 300) {
         result.notes.push(`Keycloak sent the setup email to ${spec.email}.`);
         return;
       }
@@ -635,7 +673,8 @@ export class KeycloakAdapter extends Adapter {
         "set a temporary password",
         { json: { type: "password", value: password, temporary: true } },
       );
-      if (status > 0 && status < 400) {
+      // Security: only a 2xx confirms it, or a password Keycloak never set would be emailed.
+      if (status >= 200 && status < 300) {
         result.initialPassword = password;
         return;
       }
@@ -739,7 +778,7 @@ export class KeycloakAdapter extends Adapter {
   override async addToGroup(account: ExternalAccount, groupId: string): Promise<void> {
     await this.request(
       "PUT",
-      this.userPath(account.externalId, `groups/${pathSegment(groupId)}`),
+      this.userPath(account.externalId, `groups/${pathSegment("Keycloak", groupId)}`),
       `add a user to group ${groupId}`,
     );
   }
@@ -748,7 +787,7 @@ export class KeycloakAdapter extends Adapter {
     // 404: the group is gone, so the membership is too.
     await this.request(
       "DELETE",
-      this.userPath(account.externalId, `groups/${pathSegment(groupId)}`),
+      this.userPath(account.externalId, `groups/${pathSegment("Keycloak", groupId)}`),
       `remove a user from group ${groupId}`,
       { missingOk: true },
     );
@@ -805,7 +844,7 @@ export class KeycloakAdapter extends Adapter {
     for await (const user of this.pages(this.adminPath("users"), "list users", {
       briefRepresentation: "false",
     })) {
-      if (truthy(user.serviceAccountClientLink)) continue;
+      if (isServiceAccount(user)) continue;
       accounts.push(this.remember(user));
     }
     return accounts;

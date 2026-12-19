@@ -1,4 +1,4 @@
-import { generateKeyPairSync, randomBytes, randomUUID } from "node:crypto";
+import { createHash, generateKeyPairSync, randomBytes, randomUUID } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { eq } from "drizzle-orm";
 import { config, overrideConfigForTests, resetConfigForTests } from "../config";
@@ -16,6 +16,7 @@ import { loginServer, status } from "./login";
 import { once } from "node:events";
 import { request } from "node:http";
 import * as directory from "./directory";
+import * as passkeys from "./passkeys";
 import { watchAccess } from "./notifications";
 import { digest, nativeAccount } from "./directory";
 import { runNative } from "../cli/native";
@@ -25,6 +26,62 @@ const privateKey = generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKe
 const keys = Buffer.from(JSON.stringify([{ ...privateKey, kid: "test", alg: "RS256", use: "sig" }])).toString(
   "base64url",
 );
+
+const ISSUER = "https://login.example.invalid";
+
+/** A browser as the login service sees one: it keeps the cookies it is sent and follows no redirect. */
+function browser(port: number) {
+  const jar = new Map<string, string>();
+  const send = (method: string, path: string, data?: unknown) =>
+    new Promise<{ status: number; location: string; body: string }>((resolve, reject) => {
+      const req = request(
+        {
+          hostname: "127.0.0.1",
+          port,
+          path,
+          method,
+          headers: {
+            Host: "login.example.invalid",
+            ...(jar.size ? { Cookie: [...jar].map(([name, value]) => name + "=" + value).join("; ") } : {}),
+            ...(data === undefined ? {} : { "Content-Type": "application/json", Origin: ISSUER }),
+          },
+        },
+        (res) => {
+          for (const line of res.headers["set-cookie"] ?? []) {
+            const pair = line.split(";")[0]!;
+            const name = pair.slice(0, pair.indexOf("="));
+            const value = pair.slice(pair.indexOf("=") + 1);
+            if (value) jar.set(name, value);
+            else jar.delete(name);
+          }
+          let body = "";
+          res.setEncoding("utf8");
+          res.on("data", (part: string) => (body += part));
+          res.on("end", () =>
+            resolve({ status: res.statusCode ?? 0, location: String(res.headers.location ?? ""), body }),
+          );
+        },
+      );
+      req.on("error", reject);
+      req.end(data === undefined ? undefined : JSON.stringify(data));
+    });
+  /** Where a redirect leads: a path of the login service, or the address of another site. */
+  const follow = async (path: string, hops = 6): Promise<string> => {
+    for (let hop = 0; hop < hops && path.startsWith("/"); hop += 1) {
+      const { status, location } = await send("GET", path);
+      if (status !== 302 && status !== 303) return path;
+      const url = new URL(location, ISSUER);
+      path = url.origin === ISSUER ? url.pathname + url.search : url.href;
+    }
+    return path;
+  };
+  return {
+    jar,
+    follow,
+    get: (path: string) => send("GET", path),
+    post: (path: string, data: unknown) => send("POST", path, data),
+  };
+}
 
 describe("passkey issuer", () => {
   useEngineFixtures();
@@ -323,6 +380,94 @@ describe("passkey issuer", () => {
     expect(await q().select().from(nativeArtifacts).where(eq(nativeArtifacts.model, "Session"))).toHaveLength(
       0,
     );
+  });
+  it("lets only the browser that started a sign-in use it and finish it", async () => {
+    const actor = await makeUser("superadmin");
+    const team = await makeTeam([]);
+    const person = await makePerson({ status: "active", teamId: team.id });
+    const { sub } = await enrollPerson(person.id, actor, false);
+    const client = await saveClient(actor, {
+      name: "Test",
+      redirectUri: "https://app.example.invalid/callback",
+      logoutUri: "https://app.example.invalid/logout",
+      backchannelUri: null,
+      rules: [{ source: "team" as const, id: team.id, groups: [] }],
+      scopes: ["openid"],
+    });
+    const authorize =
+      "/auth?" +
+      new URLSearchParams({
+        client_id: client.id,
+        response_type: "code",
+        redirect_uri: "https://app.example.invalid/callback",
+        scope: "openid",
+        state: "state",
+        code_challenge: createHash("sha256").update(secret()).digest("base64url"),
+        code_challenge_method: "S256",
+      }).toString();
+    // The passkey itself is checked elsewhere: here everyone who tries is this person.
+    const verified = vi
+      .spyOn(passkeys, "authenticate")
+      .mockImplementation(async () => (await nativeAccount(sub))!);
+    const server = loginServer();
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("Missing test port");
+    const signIn = async (who: ReturnType<typeof browser>, page: string) => {
+      const options = await who.post(page + "/options", {});
+      const done = await who.post(page + "/verify", { id: "key", response: {} });
+      return { statuses: [options.status, done.status], body: done.body };
+    };
+    const signedIn = /^https:\/\/app\.example\.invalid\/callback\?code=/;
+    try {
+      // The browser that started the sign-in finishes it: sign-in, consent, back to the app.
+      const owner = browser(address.port);
+      const page = await owner.follow(authorize);
+      expect(page).toMatch(/^\/interaction\/[\w-]+$/);
+      expect((await owner.get(page)).status).toBe(200);
+      const done = await signIn(owner, page);
+      expect(done.statuses).toEqual([200, 200]);
+      const resume = new URL((JSON.parse(done.body) as { url: string }).url);
+      expect(await owner.follow(resume.pathname)).toMatch(signedIn);
+
+      // A site on a sibling subdomain can set cookies for the parent domain. It
+      // starts a sign-in itself and plants that sign-in's cookie in someone's browser.
+      const attacker = browser(address.port);
+      const planted = await attacker.follow(authorize);
+      const victim = browser(address.port);
+      for (const name of ["mg_interaction", "mg_interaction.sig"])
+        victim.jar.set(name, attacker.jar.get(name)!);
+      const shown = (await victim.get(planted)).status;
+      const tried = await signIn(victim, planted);
+      // What the attacker's own browser then gets: never the victim's sign-in.
+      expect(await attacker.follow(planted.replace("/interaction/", "/auth/"))).not.toMatch(signedIn);
+      expect([shown, ...tried.statuses]).toEqual([403, 403, 403]);
+
+      // The other way round: a finished sign-in, planted to sign a browser in as someone else.
+      const other = browser(address.port);
+      const theirs = await other.follow(authorize);
+      expect((await signIn(other, theirs)).statuses).toEqual([200, 200]);
+      const target = browser(address.port);
+      for (const name of ["mg_resume", "mg_resume.sig"]) target.jar.set(name, other.jar.get(name)!);
+      const resumed = await target.get(theirs.replace("/interaction/", "/auth/"));
+      expect(resumed.status).toBe(403);
+      expect([...target.jar.keys()].filter((name) => name.includes("mg_session"))).toEqual([]);
+      // Its own browser still can.
+      expect(await other.follow(theirs.replace("/interaction/", "/auth/"))).toMatch(signedIn);
+
+      // A page that keeps starting sign-ins in one browser does not fill it with cookies.
+      const flooded = browser(address.port);
+      const pages: string[] = [];
+      for (let count = 0; count < 23; count += 1) pages.push(await flooded.follow(authorize));
+      expect([...flooded.jar.keys()].filter((name) => name.includes("mg_flow.")).length).toBe(20);
+      expect([(await flooded.get(pages[0]!)).status, (await flooded.get(pages[22]!)).status]).toEqual([
+        403, 200,
+      ]);
+    } finally {
+      verified.mockRestore();
+      server.close();
+    }
   });
   it("distinguishes an unavailable access check from invalid client credentials", async () => {
     const server = loginServer();

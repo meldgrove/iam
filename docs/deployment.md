@@ -161,6 +161,12 @@ unreachable or the worker is stale, without the token too.
 `compose.yaml` gives the worker two minutes to finish the job it is running
 when a deploy stops it, and web 40 seconds to finish its requests.
 
+`compose.yaml` keeps at most five log files of 10 MB for each container
+(Docker's `json-file` log driver), so that the logs cannot fill the disk: read
+them with `docker compose logs`. To send logs elsewhere, set another `logging`
+for the services in a compose file of your own and add it to `COMPOSE_FILE`.
+On Coolify, the server's Docker settings limit the logs.
+
 ## First steps after the first sign-in
 
 [Designate a superadmin](authentication.md#designate-or-recover-a-superadmin)
