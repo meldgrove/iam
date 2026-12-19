@@ -11,7 +11,7 @@ import { digest, nativeAccount } from "./directory";
 import { startNotifications } from "./notifications";
 import { notice, passkeyPage } from "./page";
 import { authenticate, beginAuthentication, beginEnrollment, creationOptions, register } from "./passkeys";
-import { createProvider } from "./provider";
+import { createProvider, flowCookie } from "./provider";
 import { browserActive, registration, revisions } from "./store";
 
 class InvalidClient extends Error {}
@@ -57,6 +57,12 @@ function json(res: ServerResponse, data: unknown) {
 }
 
 const cookie = () => (config().oidcIssuer.startsWith("https:") ? "__Host-mg_proof" : "mg_proof");
+function cookieValue(req: IncomingMessage, name: string) {
+  return req.headers.cookie
+    ?.split(/;\s*/)
+    .find((x) => x.startsWith(name + "="))
+    ?.slice(name.length + 1);
+}
 function challenge(res: ServerResponse, proof: { options: unknown; token: string }) {
   const secure = config().oidcIssuer.startsWith("https:") ? "; Secure" : "";
   res.setHeader(
@@ -114,6 +120,10 @@ export function loginServer(provider = createProvider()) {
       return;
     }
     const match = /^\/(account|enroll|add|interaction\/([A-Za-z0-9_-]+))(?:\/(options|verify))?$/.exec(path);
+    // Security: a sign-in in progress is shown, used and finished (/auth/<uid>) only in
+    // the browser that started it. The provider's own cookies do not prove that (flowCookie).
+    const started = match?.[2] ?? /^\/auth\/([A-Za-z0-9_-]+)$/.exec(path)?.[1];
+    if (started && cookieValue(req, flowCookie(started)) !== "1") throw new Error("Foreign sign-in");
     if (!match) return oidc(req, res);
     const [, base, uid, action] = match;
     const de = /^de\b/i.test(req.headers["accept-language"] ?? "");
@@ -184,10 +194,7 @@ export function loginServer(provider = createProvider()) {
           : await beginAuthentication("/" + base);
       return challenge(res, options);
     }
-    const token = req.headers.cookie
-      ?.split(/;\s*/)
-      .find((x) => x.startsWith(cookie() + "="))
-      ?.split("=")[1];
+    const token = cookieValue(req, cookie());
     if (!token) throw new Error("Missing ceremony");
     if (settings) {
       const registration = await finishChange(settings, token, input);

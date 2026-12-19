@@ -17,6 +17,24 @@ export function matchesLogoutSession(
   return !!hint.sid && hint.sub === session?.accountId && hint.sid === session?.authorizations?.[client]?.sid;
 }
 
+/** How long a sign-in in progress may take, in seconds. */
+const INTERACTION_SECONDS = 600;
+/** How many sign-ins in progress one browser keeps. */
+const FLOW_LIMIT = 20;
+
+/**
+ * Security: the name of the cookie that ties a sign-in in progress to the
+ * browser that started it. The provider's own cookies for this are bound to a
+ * path, so they cannot carry the __Host- prefix, and a site on a sibling
+ * subdomain can plant them in another browser: that person would then sign in
+ * for the attacker's request, or be signed in as the attacker. Only this host
+ * can set a __Host- cookie, so the login service takes a sign-in only together
+ * with this one (login.ts).
+ */
+export function flowCookie(uid: string): string {
+  return (config().oidcIssuer.startsWith("https:") ? "__Host-mg_flow." : "mg_flow.") + uid;
+}
+
 export function createProvider() {
   const settings = config();
   const issuer = settings.oidcIssuer;
@@ -49,7 +67,7 @@ export function createProvider() {
     ttl: {
       Session: 43200,
       Grant: 43200,
-      Interaction: 600,
+      Interaction: INTERACTION_SECONDS,
       AuthorizationCode: 60,
       IdToken: 43200,
       AccessToken: 300,
@@ -103,7 +121,27 @@ export function createProvider() {
       }
       return fetch(input, init);
     },
-    interactions: { url: (_, interaction) => "/interaction/" + interaction.uid },
+    interactions: {
+      url(ctx, interaction) {
+        const options = { secure, httpOnly: true, sameSite: "lax", path: "/", signed: false } as const;
+        // Security: a page that keeps starting sign-ins in a visitor's browser must not fill
+        // it with cookies until it drops other ones of this site or a proxy refuses the
+        // request header. A browser sends its oldest cookies first: those are given up.
+        const open = ctx
+          .get("cookie")
+          .split(";")
+          .map((pair) => pair.split("=")[0]!.trim())
+          .filter((name) => name.startsWith(flowCookie("")));
+        for (const name of open.slice(0, Math.max(0, open.length + 1 - FLOW_LIMIT)))
+          ctx.cookies.set(name, null, options);
+        // Set where the sign-in starts, in the answer to the browser that asked for it.
+        ctx.cookies.set(flowCookie(interaction.uid), "1", {
+          ...options,
+          maxAge: INTERACTION_SECONDS * 1000,
+        });
+        return "/interaction/" + interaction.uid;
+      },
+    },
     renderError(ctx) {
       ctx.body = notice(ctx.res, "Sign-in unavailable", "Return to the app and start again.");
     },
