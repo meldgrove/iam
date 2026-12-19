@@ -4,6 +4,7 @@ import {
   Adapter,
   AdapterError,
   ConfigurationError,
+  mayCarrySecrets,
   SYNC_INTERVAL_FIELD,
   TransientError,
   displayName,
@@ -162,7 +163,9 @@ function serviceAccountKey(raw: unknown): ServiceAccountKey {
   }
   if (privateKey.asymmetricKeyType !== "rsa") throw new ConfigurationError(INVALID_KEY);
   const tokenUri = info.token_uri === undefined ? TOKEN_URI : info.token_uri;
-  if (typeof tokenUri !== "string" || !/^https?:\/\//i.test(tokenUri) || !URL.canParse(tokenUri)) {
+  // Security: the signed assertion sent there is good for an hour at Google,
+  // so it travels over HTTPS only (or to this host, or anywhere in development).
+  if (typeof tokenUri !== "string" || !URL.canParse(tokenUri) || !mayCarrySecrets(tokenUri)) {
     throw new ConfigurationError(INVALID_KEY);
   }
   return { clientEmail: info.client_email, privateKey, keyId: textOf(info.private_key_id), tokenUri };
