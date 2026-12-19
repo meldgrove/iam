@@ -34,9 +34,8 @@ them should have, and the onboarding and offboarding that follow from it.
   connect an [existing OpenID Connect provider](docs/authentication.md) directly.
   Upgrades preserve the current issuer, including legacy IAM passkeys.
 
-For shared sign-in with Hub and CRM, see [bundled ZITADEL](docs/bundled.md),
-its offline transfer procedures and release requirements. Use isolated
-validation systems until the release checks pass.
+For shared sign-in with Hub and CRM, see how to
+[set up bundled ZITADEL or transfer existing accounts](docs/bundled.md#choose-a-starting-point).
 
 ## Install on Linux
 

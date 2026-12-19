@@ -3,12 +3,10 @@
 ZITADEL is the default and only bundled login for new installations. It verifies
 passkeys and issues OpenID Connect tokens. IAM approves each numeric
 subject for specific apps. The apps still enforce their own staff roles.
-Existing installations keep their current issuer and sign-in method.
+Use compatible releases of IAM and the selected apps.
 
-**Release status.** Use isolated validation systems until the selected
-apps have compatible releases and the [physical passkey tests and independent
-human review](bundled-validation.md) pass. Ordinary upgrades keep the
-current provider. Never edit a populated installation to change issuer.
+Upgrades preserve the current issuer and sign-in method. Never edit a
+populated installation to change issuer.
 
 ## Choose a starting point
 
@@ -519,19 +517,3 @@ V2 can manage sessions. The recovery service can change credentials
 in the members organization. The withdrawal service's provider role
 also permits reactivation. Keep the internal networks, sockets,
 volumes and provider management interface private.
-
-## Before organizational use
-
-- Repeat first enrollment, sign-in, recovery on another device and
-  rejection of the old key with real platform and roaming passkeys.
-  Check cancellation and user verification in supported browsers.
-- Have two separate custodians rehearse emergency recovery. Verify
-  expiry, refusal of duplicate signatures and closure. Rehearse a
-  restore with the [witness on a separate host](bundled-restore.md#prepare-the-witness).
-- Verify the selected apps with the intended DNS, proxy, certificates and
-  release images. Check browser, personal API and AI access after
-  withdrawal with logout delivery interrupted.
-- Obtain an independent human security review of enrollment, approval,
-  provider permissions, session handling, updates and restore. Resolve
-  the findings before rollout. The [automated tests](development.md#bundled-sign-in)
-  use virtual authenticators and synthetic accounts.

@@ -1,8 +1,8 @@
 # Transfer IAM staff from an external identity provider
 
 Use a private, offline copy. Follow the [bundled sign-in guide](bundled.md)
-for release requirements, infrastructure, backups and rollback. Preserve
-the original installation and rehearse the whole transfer before cutover.
+for infrastructure, backups and rollback. Preserve the original
+installation and rehearse the whole transfer before cutover.
 Do not start a copy with the original provider's settings.
 
 ## Check the source
