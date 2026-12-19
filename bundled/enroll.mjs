@@ -4,6 +4,7 @@ import { json } from "node:stream/consumers";
 import pg from "pg";
 import { decodeAttestationObject, parseAuthenticatorData } from "@simplewebauthn/server/helpers";
 import { provider } from "./provider.mjs";
+import { passkeyName } from "./passkey-name.mjs";
 import { digest, random } from "./registration.mjs";
 
 const issuer = process.env.ISSUER;
@@ -23,7 +24,7 @@ createServer(async (req, res) => {
     );
     res.setHeader("content-type", "text/html; charset=utf-8");
     return res.end(
-      `<!doctype html><title>Verify a different passkey</title><script src="/enroll/verify.js" data-app="${app}"></script>`,
+      `<!doctype html><title>Verify a passkey</title><script src="/enroll/verify.js" data-app="${app}"></script>`,
     );
   }
   if (req.method === "GET" && req.url === "/enroll/verify.js") {
@@ -73,7 +74,9 @@ createServer(async (req, res) => {
         const attestation = decodeAttestationObject(
           Buffer.from(credential.response.attestationObject, "base64url"),
         );
-        const { credentialID, credentialPublicKey } = parseAuthenticatorData(attestation.get("authData"));
+        const { credentialID, credentialPublicKey, aaguid } = parseAuthenticatorData(
+          attestation.get("authData"),
+        );
         const id = Buffer.from(credentialID).toString("base64url");
         if (id !== credential.id || id !== credential.rawId || !credentialPublicKey) throw new Error();
         await submit("POST", "/v2/users/" + item.subject_id + "/passkeys/" + item.key_id, {
@@ -85,7 +88,7 @@ createServer(async (req, res) => {
           item.key_id,
           id,
           Buffer.from(credentialPublicKey),
-          label || null,
+          label || passkeyName(aaguid, credential),
         ]);
         if (!saved.rows[0].saved) throw new Error();
       } catch {

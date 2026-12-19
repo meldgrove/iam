@@ -220,25 +220,37 @@ describe("personal passkey management", () => {
   const headers = { ...cookie, "x-test-personal": "1" };
   it("uses the signed-in member for every action and never audits labels or assertions", async () => {
     const user = await createUser("viewer", "ada@example.invalid", { oidcSubject: "101" });
-    const item = { key, label: "Laptop", createdAt: null, canRemove: true };
+    const item = {
+      key,
+      label: "Laptop",
+      createdAt: null,
+      lastUsedAt: "2026-01-02T03:04:05Z",
+      canRemove: true,
+    };
     service.call.mockResolvedValueOnce({ keys: [{ ...item, credential: "private" }] });
     expect((await request("GET", path, { user, headers })).body).toEqual([item]);
     const change = (body: unknown) => request("POST", path + "/manage", { user, headers, body });
     expect((await change({ action: "rename", key, label: "Laptop", subject: "202" })).status).toBe(422);
     expect((await change({ action: "rename", key, label: "  " })).status).toBe(422);
+    expect((await change({ action: "testChallenge", subject: "202" })).status).toBe(422);
+    expect((await change({ action: "test", key, assertion: {} })).status).toBe(422);
     expect(service.call).toHaveBeenCalledTimes(1);
     service.call
       .mockResolvedValueOnce({ saved: true })
+      .mockResolvedValueOnce({ options: { challenge: "test" } })
+      .mockResolvedValueOnce({ matched: key, credential: "private" })
       .mockResolvedValueOnce({ options: { challenge: "once" } })
       .mockResolvedValueOnce({ saved: true });
     expect((await change({ action: "rename", key, label: "Laptop" })).status).toBe(200);
+    expect((await change({ action: "testChallenge" })).body).toEqual({ challenge: "test" });
+    expect((await change({ action: "test", assertion: { signature: "private" } })).body).toEqual({ key });
     expect((await change({ action: "challenge", key })).body).toEqual({ challenge: "once" });
     expect((await change({ action: "remove", key, assertion: { signature: "private" } })).status).toBe(200);
     for (const [, input] of service.call.mock.calls) {
       expect(input.session).toMatch(/^my-access:[a-f0-9]{64}$/);
       expect(input.subject).toBe("101");
     }
-    for (const action of ["bundled.passkey_renamed", "bundled.passkey_removed"])
+    for (const action of ["bundled.passkey_renamed", "bundled.passkey_removed", "bundled.passkey_tested"])
       expect(await events(action)).toEqual([{ actorId: user.id, targetId: String(user.id), details: {} }]);
   });
   it("records an uncertain removal without claiming it succeeded", async () => {

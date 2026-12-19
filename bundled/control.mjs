@@ -19,7 +19,7 @@ const { ISSUER, IAM_ID, RECOVERY_DB, MEMBERS } = process.env;
 const api = provider(ISSUER, readFileSync("/recovery.pat", "utf8"));
 const self = limited(16);
 const emailActions = ["email", "sendEmail", "verifyEmail"];
-const personal = ["add", "list", "rename", "challenge", "remove", ...emailActions];
+const personal = ["add", "list", "rename", "challenge", "remove", "testChallenge", "test", ...emailActions];
 
 async function enroll(input, resume = false) {
   const { action, session, userId, subject } = input;

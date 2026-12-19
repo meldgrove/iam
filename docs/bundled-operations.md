@@ -135,6 +135,24 @@ ZITADEL remains the source of registered keys. For new registrations the
 credential service can check a removal signature against the public key
 from enrollment. No private keys leave the authenticator.
 
+New installations set up passkey history automatically. To upgrade an existing
+installation, use the matching checkout and Compose file. With public traffic
+closed and both databases running, run `migrate`, then run the following
+command as the installation owner before recreating the bundled services.
+
+```sh
+python3 -B bundled/install.py passkey-history /srv/iam/state
+```
+
+The command saves a separate password in the private settings and installs
+a read-only function in the active provider database. It is safe to repeat.
+Only the control service receives the new login. It can request registration
+metadata, public keys and sign-in times by subject and passkey ID through
+that function. It has no direct access to the event tables. This depends on
+the event format of the pinned ZITADEL 4.22 build. Check the last-used times
+and test an older passkey before reopening. Older keys can be tested but
+still cannot authorize removal. Keep the updated settings with your backups.
+
 The job checks service state, the IAM database and worker, and the exact
 issuer in discovery. If the new code fails readiness, it retries with
 the previous verified code against the same live databases. It never

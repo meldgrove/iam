@@ -3,9 +3,9 @@ import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import vm from "node:vm";
-import { REMOVAL_MARKER } from "../../../bundled/passkeys.mjs";
+import { REMOVAL_MARKER, TEST_MARKER } from "../../../bundled/passkeys.mjs";
 
-test("the verification page signs a removal challenge and no other", async () => {
+test("the verification page signs only the marked challenge for the requested action", async () => {
   const app = "https://iam.example.invalid";
   const posted = [];
   const signed = [];
@@ -29,9 +29,9 @@ test("the verification page signs a removal challenge and no other", async () =>
     },
     addEventListener: (_type, listener) => (receive = listener),
   });
-  const ask = async (options, origin = app, source = parent) => {
+  const ask = async (options, origin = app, source = parent, type = "verify-removal") => {
     posted.length = 0;
-    await receive({ origin, source, data: { type: "verify-removal", options } });
+    await receive({ origin, source, data: { type, options } });
     return posted[0];
   };
   const removal = Buffer.concat([Buffer.from(REMOVAL_MARKER), randomBytes(32)]).toString("base64url");
@@ -47,7 +47,16 @@ test("the verification page signs a removal challenge and no other", async () =>
   assert.deepEqual(await ask(undefined), refused);
   assert.equal(await ask({ challenge: removal }, "https://elsewhere.example.invalid"), undefined);
   assert.equal(await ask({ challenge: removal }, app, {}), undefined);
-  assert.deepEqual(signed, [removal]);
+  const check = (challenge) => ask({ challenge }, app, parent, "verify-test");
+  const verification = Buffer.concat([Buffer.from(TEST_MARKER), randomBytes(32)]).toString("base64url");
+  assert.deepEqual(await ask({ challenge: verification }), refused);
+  for (const challenge of [removal, randomBytes(32).toString("base64url")])
+    assert.deepEqual(await check(challenge), { data: { type: "test-proof" }, target: app });
+  assert.deepEqual(await check(verification), {
+    data: { type: "test-proof", assertion: { id: "key" } },
+    target: app,
+  });
+  assert.deepEqual(signed, [removal, verification]);
   // The marker is a fixed start of the challenge as the page compares it.
   assert.equal(Buffer.from(REMOVAL_MARKER).toString("base64url"), btoa(REMOVAL_MARKER));
   assert.ok(removal.startsWith(btoa(REMOVAL_MARKER)));

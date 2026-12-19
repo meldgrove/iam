@@ -230,6 +230,22 @@ def install_config(state, cfg):
     finish(state, values)
 
 
+def passkey_history(state, values, *, staging=False):
+    database = values.get("BUNDLED_PROVIDER_DB", "postgres")
+    password = values.setdefault("PASSKEY_HISTORY_PASSWORD", secrets.token_hex(32))
+    if not re.fullmatch("[a-z][a-z0-9_]{0,62}", database) or not re.fullmatch("[0-9a-f]{64}", password):
+        raise ValueError("Check provider database settings")
+    if not staging:
+        # Persist the new secret before creating the role so a retry uses the same one.
+        save(state / ".env", values)
+    compose(
+        state, "exec", "-T", "identity-db", "psql", "-Xq", "-v", "ON_ERROR_STOP=1",
+        "-U", "postgres", "-d", database,
+        data=f"\\set password {password}\n" + (HERE / "passkey-history.sql").read_text(),
+        staging=staging,
+    )
+
+
 def finish(state, values, *, transfer=False):
     sql = "".join(f"\\set {role} {values[role.upper()]}\n" for role in ROLES)
     sql += "\n".join(
@@ -258,6 +274,7 @@ def finish(state, values, *, transfer=False):
     finally:
         # Never leave the bootstrap provider running after a partial setup.
         compose(state, "rm", "-sf", "provider", staging=True)
+    passkey_history(state, values, staging=True)
     (state / "keys/login/login.pat").chmod(0o600)
     # No public listener until retirement of the setup token is proven.
     values.update(
@@ -392,7 +409,7 @@ def guide(version):
 def main():
     os.umask(0o077)
     cli = argparse.ArgumentParser(description=__doc__)
-    cli.add_argument("action", choices=("install", "start", "first", "email-logins", "rotate", "add", "guide"))
+    cli.add_argument("action", choices=("install", "start", "first", "email-logins", "rotate", "add", "guide", "passkey-history"))
     cli.add_argument("state", type=Path)
     cli.add_argument("config", nargs="?")
     cli.add_argument("origin", nargs="?")
@@ -471,6 +488,8 @@ def main():
         pending.unlink()
     if args.action == "add":
         add_app(state, values, str(args.config), args.origin)
+    elif args.action == "passkey-history":
+        passkey_history(state, values)
     elif args.action == "start":
         start(state)
     elif args.action == "email-logins":

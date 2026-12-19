@@ -48,6 +48,14 @@ CREATE TABLE IF NOT EXISTS bundled_removals (
 );
 GRANT SELECT, INSERT, UPDATE, DELETE ON bundled_removals TO bundled_recovery;
 
+CREATE TABLE IF NOT EXISTS bundled_passkey_tests (
+  subject text PRIMARY KEY REFERENCES bundled_accounts(subject) ON DELETE CASCADE,
+  owner_session text NOT NULL,
+  challenge text NOT NULL,
+  expires timestamptz NOT NULL
+);
+GRANT SELECT, INSERT, UPDATE, DELETE ON bundled_passkey_tests TO bundled_recovery;
+
 -- The enrollment service can bind only the ticket consumed in this
 -- transaction. It cannot read keys, replace a binding or edit a label.
 CREATE OR REPLACE FUNCTION bundled_save_key(requested text, key_id text, credential_id text, cose bytea, name text)

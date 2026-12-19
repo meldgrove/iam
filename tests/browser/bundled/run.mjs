@@ -563,6 +563,8 @@ async function managePasskeys(owner, other) {
   const path = "me/passkeys/manage";
   const [original] = await list();
   assert.equal(original.canRemove, false);
+  assert.equal(original.label, "Security key");
+  assert.ok(Date.parse(original.lastUsedAt) >= Date.parse(original.createdAt));
   await api(owner, path, { action: "challenge", key: original.key }, 409);
   await api(other, path, { action: "rename", key: original.key, label: "Wrong owner" }, 409);
   await page.goto(iam + "/preferences");
@@ -570,7 +572,29 @@ async function managePasskeys(owner, other) {
   const [first, second] = await list();
   assert.equal(first.key, original.key);
   assert.equal(second.label, "Travel key");
+  assert.equal(second.lastUsedAt, null);
   assert.ok(first.canRemove && second.canRemove);
+  await signIn(spare);
+  const [unchanged, used] = await list();
+  assert.equal(unchanged.lastUsedAt, first.lastUsedAt);
+  assert.ok(Date.parse(used.lastUsedAt) >= Date.parse(second.createdAt));
+
+  // Two keys on one account. A test proves possession once in the requesting
+  // session, cannot remove a key, and does not change sign-in history.
+  await page.bringToFront();
+  await page.goto(issuer + "/enroll");
+  const test = await api(owner, path, { action: "testChallenge" });
+  assert.equal(test.allowCredentials.length, 2);
+  const proof = await page.evaluate(async (options) => {
+    const publicKey = globalThis.PublicKeyCredential.parseRequestOptionsFromJSON(options);
+    return (await navigator.credentials.get({ publicKey })).toJSON();
+  }, test);
+  await api(owner, path, { action: "challenge", key: second.key });
+  await api(owner, path, { action: "remove", key: second.key, assertion: proof }, 409);
+  const check = { action: "test", assertion: proof };
+  await api(spare, path, check, 409);
+  assert.deepEqual(await api(owner, path, check), { key: first.key });
+  await api(owner, path, check, 409);
   // A modified browser presents the very key being removed.
   const { allowCredentials } = await api(owner, path, { action: "challenge", key: second.key });
   const options = await api(owner, path, { action: "challenge", key: original.key });
@@ -597,6 +621,13 @@ async function managePasskeys(owner, other) {
   // Simulate an existing key from before IAM recorded verification data.
   sql("DELETE FROM bundled_passkeys WHERE label='Travel key'");
   await api(owner, path, { action: "challenge", key: original.key }, 409);
+  await spare.page.bringToFront();
+  await spare.page.goto(iam + "/preferences");
+  await spare.page.getByRole("button", { name: "Test passkey" }).click();
+  const match = spare.page.getByRole("listitem").filter({ hasText: "Passkey verified" });
+  await match.getByText("Passkey · " + second.key.slice(0, 6), { exact: true }).waitFor();
+  assert.equal((await list())[1].lastUsedAt, used.lastUsedAt);
+  await page.bringToFront();
   await page.goto(iam + "/preferences");
   const row = page.getByRole("listitem").filter({ hasText: second.key.slice(0, 6) });
   await row.getByRole("button", { name: "Rename" }).click();
@@ -646,7 +677,7 @@ async function testTransfer(operator, adminId) {
   const path = "admin/bundled/" + backupId;
   const { code } = await api(operator, path, { action: "enroll" });
   const [{ login, subject }] = await api(operator, path);
-  const backup = await device({ login, sub: subject, email });
+  const backup = await device({ login, sub: subject, email }, undefined, "usb");
   await enroll(backup, code);
   assert.equal(sql("SELECT count(*) FROM bundled_accounts WHERE iam_access"), "1");
   await api(operator, path, { action: "iam", allow: true, role: "superadmin" });
