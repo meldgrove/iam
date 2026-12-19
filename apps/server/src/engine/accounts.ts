@@ -1,5 +1,6 @@
 import { and, asc, eq, isNull, lte, ne, notInArray, or, sql, type SQL } from "drizzle-orm";
 import type { DisableResult, EnsureResult, ExternalAccount } from "../adapters/base";
+import { getAdapterClass } from "../adapters/registry";
 import {
   accounts,
   people,
@@ -245,7 +246,7 @@ export async function listingStart(): Promise<string> {
  * no longer lists as missing.
  */
 export async function recordListing(
-  connection: Pick<Connection, "id">,
+  connection: Pick<Connection, "id" | "adapter">,
   listed: ExternalAccount[],
   startedAt?: string,
 ): Promise<ListingSummary> {
@@ -282,7 +283,7 @@ export async function recordListing(
           };
       observe(account, external);
       if (account.personId === null || account.personId === undefined) {
-        const person = await accountSeams.matchPerson(connection.id, external);
+        const person = await accountSeams.matchPerson(connection, external);
         if (person !== null) {
           // Read again: a completed manual task may have added the person's
           // placeholder since the rows were locked.
@@ -378,7 +379,10 @@ async function personById(id: number): Promise<Person | null> {
 const iexact = (column: typeof people.workEmail | typeof people.username, value: string) =>
   sql`lower(${column}) = lower(${value})`;
 
-async function matchPerson(connectionId: number, external: ExternalAccount): Promise<Person | null> {
+async function matchPerson(
+  connection: Pick<Connection, "id" | "adapter">,
+  external: ExternalAccount,
+): Promise<Person | null> {
   const filters = [];
   if (external.email) filters.push(iexact(people.workEmail, external.email));
   if (external.username) {
@@ -401,12 +405,24 @@ async function matchPerson(connectionId: number, external: ExternalAccount): Pro
     // belongs to someone else.
     return null;
   }
+  const workEmail = (person.workEmail ?? "").trim().toLowerCase();
+  if (
+    !email &&
+    workEmail &&
+    workEmail !== external.username.trim().toLowerCase() &&
+    getAdapterClass(connection.adapter)?.usernameAloneLinks === false
+  ) {
+    // Security: as for a job (checkSameEmail). Nothing shows that an account
+    // without an email is this person's; in such an app it is likely a
+    // technical one.
+    return null;
+  }
   const linked = await q()
     .select({ id: accounts.id })
     .from(accounts)
     .where(
       and(
-        eq(accounts.connectionId, connectionId),
+        eq(accounts.connectionId, connection.id),
         eq(accounts.personId, person.id),
         ne(accounts.externalId, ""),
       ),

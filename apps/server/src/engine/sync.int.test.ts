@@ -1039,10 +1039,10 @@ describe("reads from connections", () => {
     const matchPerson = accountSeams.matchPerson;
     // The comparison holds its account locks; let the job go first. (Python
     // waits until the job replaced the placeholder; here until the job is done.)
-    accountSeams.matchPerson = async (connectionId, external) => {
+    accountSeams.matchPerson = async (connection, external) => {
       compared();
       await Promise.race([jobDoneNow, sleep(1500)]);
-      return matchPerson(connectionId, external);
+      return matchPerson(connection, external);
     };
     const errors: [string, unknown][] = [];
     const run = (name: string, work: () => Promise<unknown>) =>

@@ -637,6 +637,28 @@ describe("the Keycloak adapter", () => {
     expect((await adapterFor(keycloak).findAccount(volunteer))!.externalId).toBe(other);
   });
 
+  it("never gives a person with a work email a user without an email", async () => {
+    // A technical user, such as the realm's admin, whose username a person happens to get.
+    const technical = keycloak.addUser("ada", "", { enabled: false });
+    const refusal = /username ada belongs to a user without an email/;
+    const ensure = { groups: new Set(["g-wiki"]), managedGroups: new Set(["g-wiki"]) };
+    await raises(adapterFor(keycloak).ensureAccount(spec(), ensure), AdapterError, refusal);
+    await raises(adapterFor(keycloak).createAccount(spec()), AdapterError, refusal);
+    await raises(
+      adapterFor(keycloak).disableAccount(spec(), { managedGroups: new Set() }),
+      AdapterError,
+      refusal,
+    );
+    expect(keycloak.callsTo("PUT", `/users/${technical}`)).toEqual([]);
+    expect(keycloak.users.get(technical)!.enabled).toBe(false);
+    expect(keycloak.memberships.get(technical)).toEqual(new Set());
+    // The saved ID still proves whose account it is, and so does a username that is the work email.
+    expect((await adapterFor(keycloak).findAccount(spec(), technical))!.externalId).toBe(technical);
+    const named = keycloak.addUser("ada@example.invalid", "");
+    const byEmail = adapterFor(keycloak, { username_source: "email" });
+    expect((await byEmail.findAccount(spec()))!.externalId).toBe(named);
+  });
+
   it("never takes a client's service account as a person's account", async () => {
     // Keycloak's exact username search returns the service account; its representation has no marker.
     const service = keycloak.addUser("service-account-iam", "", { firstName: "", lastName: "" });
