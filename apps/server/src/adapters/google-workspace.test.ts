@@ -704,6 +704,20 @@ describe("Google Workspace", () => {
     expect(error.message).not.toContain("secret body");
   });
 
+  it("stops a listing that repeats a page or never ends", async () => {
+    const repeating = transport(() => json(200, { users: [user({ id: "u1" })], nextPageToken: "again" }));
+    const repeated = await failure(makeAdapter(repeating).listAccounts());
+    expect(repeated).toBeInstanceOf(AdapterError);
+    expect(repeated.message).toBe("Google repeated a page (list users).");
+    expect(repeating.requests).toHaveLength(2);
+    let page = 0;
+    const endless = transport(() => json(200, { users: [], nextPageToken: `page-${(page += 1)}` }));
+    const never = await failure(makeAdapter(endless).listAccounts());
+    expect(never).toBeInstanceOf(AdapterError);
+    expect(never.message).toBe("Google listed more than 1000 pages (list users).");
+    expect(endless.requests).toHaveLength(1000);
+  });
+
   it("follows the pages of the account listing", async () => {
     const pages: Record<string, unknown> = {
       "": { users: [user({ id: "u1" })], nextPageToken: "n" },

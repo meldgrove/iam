@@ -48,6 +48,8 @@ export const SCOPES = [
 /** Where a key without `token_uri` signs in; Google's keys name this one. */
 export const TOKEN_URI = "https://oauth2.googleapis.com/token";
 const JWT_GRANT_TYPE = "urn:ietf:params:oauth:grant-type:jwt-bearer";
+/** A listing ends after this many pages: a server that never stops paging must not fill the worker's memory. */
+const MAX_PAGES = 1000;
 /** How long the signed assertion is valid, in seconds (as google-auth). */
 const ASSERTION_LIFETIME_SECONDS = 3600;
 
@@ -437,14 +439,19 @@ export class GoogleWorkspaceAdapter extends Adapter {
   ): Promise<Json[]> {
     const query = { ...params };
     const items: Json[] = [];
-    for (;;) {
+    const seen = new Set<string>();
+    for (let count = 0; count < MAX_PAGES; count += 1) {
       const data = asRecord((await this.request("GET", path, what, { params: query })).json());
       const page = data[key];
       if (Array.isArray(page)) items.push(...page.filter(isRecord));
       const token = data.nextPageToken;
       if (!token) return items;
-      query.pageToken = String(token);
+      const next = String(token);
+      if (seen.has(next)) throw new AdapterError(`Google repeated a page (${what}).`);
+      seen.add(next);
+      query.pageToken = next;
     }
+    throw new AdapterError(`Google listed more than ${MAX_PAGES} pages (${what}).`);
   }
 
   override handsOutSignIn(): boolean {

@@ -34,6 +34,8 @@ import {
 import type { HttpClient, HttpResponse, RequestOptions } from "./http";
 
 const PAGE_SIZE = 100;
+/** A listing ends after this many pages: a server that never stops paging must not fill the worker's memory. */
+const MAX_PAGES = 1000;
 /** Keycloak names the user of a client's service account with this prefix. */
 const SERVICE_ACCOUNT_PREFIX = "service-account-";
 const REQUIRED_ROLES = "view-users, query-users, manage-users, query-groups and view-realm";
@@ -395,12 +397,13 @@ export class KeycloakAdapter extends Adapter {
   /** Every item of a paged listing, read page by page as the items are used. */
   private async *pages(path: string, what: string, params: Params = {}): AsyncGenerator<Json> {
     let first = 0;
-    for (;;) {
+    for (let count = 0; count < MAX_PAGES; count += 1) {
       const page = await this.getList(path, what, { first, max: PAGE_SIZE, ...params });
       yield* page;
       if (page.length < PAGE_SIZE) return;
       first += PAGE_SIZE;
     }
+    throw new AdapterError(`Keycloak listed more than ${MAX_PAGES * PAGE_SIZE} entries (${what}).`);
   }
 
   // -- conversions -----------------------------------------------------------------

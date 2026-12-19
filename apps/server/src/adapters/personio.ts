@@ -34,6 +34,8 @@ import type { HttpClient, HttpResponse, RequestOptions } from "./http";
  */
 
 const PAGE_SIZE = 100;
+/** A listing ends after this many pages: a server that never stops paging must not fill the worker's memory. */
+const MAX_PAGES = 1000;
 const PERSON_TYPES = new Set(["employee", "intern", "freelancer", "volunteer", "external"]);
 // Personio's employment_type is "internal" or "external".
 const DEFAULT_TYPE_MAPPING = new Map([
@@ -501,6 +503,9 @@ export class PersonioAdapter extends Adapter {
     let offset = 0;
     let pages = 0;
     for (;;) {
+      if (pages >= MAX_PAGES) {
+        throw new AdapterError(`Personio listed more than ${MAX_PAGES * PAGE_SIZE} employees.`);
+      }
       const data = await this.request(client, "GET", "/v1/company/employees", "list employees", {
         params: { offset, limit: PAGE_SIZE, "attributes[]": keys },
       });

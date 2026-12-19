@@ -710,6 +710,27 @@ describe("the Keycloak adapter", () => {
     expect(result.message).not.toContain("another server");
   });
 
+  it("stops a listing that never ends", async () => {
+    let pages = 0;
+    const handler: Handler = (request) => {
+      if (request.url.pathname !== `${ADMIN}/users`) return keycloak.handle(request);
+      pages += 1;
+      return json(
+        200,
+        Array.from({ length: 100 }, (_, index) => ({
+          id: `u${pages}-${index}`,
+          username: `u${pages}-${index}`,
+        })),
+      );
+    };
+    const adapter = new KeycloakAdapter(
+      { base_url: BASE, realm: REALM, client_id: "iam", client_secret: "s" },
+      { fetch: mockFetch(checked(handler)) },
+    );
+    await raises(adapter.listAccounts(), AdapterError, /listed more than 100000 entries/);
+    expect(pages).toBe(1000);
+  });
+
   it("takes a managed default group from a new user", async () => {
     keycloak.defaultGroups = new Set(["g-sales"]);
     const result = await adapterFor(keycloak).ensureAccount(spec(), {
