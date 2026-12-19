@@ -294,8 +294,7 @@ Cleanup destroys the ledger and all keys. A real operator needs
 independent custody of emergency keys, off-host audit and alerting,
 and storage that survives loss or rollback of the entire host. Losing
 the ledger stops recovery. A backup alone cannot prove which credentials
-were revoked later. Real authenticators, separate human custodians and
-independent security review remain release requirements.
+were revoked later.
 
 ## Six-app passkey check
 

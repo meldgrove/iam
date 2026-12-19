@@ -1,8 +1,9 @@
 # Deployment
 
-New installations default to [bundled ZITADEL](bundled.md). Run
-`./meldgrove install iam` without sudo after reading its release checks and
-setup instructions. The rest of this page covers direct external OpenID Connect.
+New installations default to [bundled ZITADEL](bundled.md). Follow the
+[setup instructions](bundled.md#prepare-a-fresh-installation) and run
+`./meldgrove install iam` without sudo. The rest of this page covers
+direct external OpenID Connect.
 
 One Docker image, `ghcr.io/meldgrove/iam`, runs the app processes.
 [Legacy IAM passkeys](native-login.md) remain available on existing installations.
