@@ -4,6 +4,7 @@ import {
   Adapter,
   AdapterError,
   ConfigurationError,
+  pathSegment,
   SYNC_INTERVAL_FIELD,
   displayName,
   ensureResult,
@@ -53,14 +54,6 @@ function str(value: unknown): string {
 /** The entries of a JSON list; none for anything else. */
 function entries(value: unknown): unknown[] {
   return Array.isArray(value) ? value : [];
-}
-
-/** Python's `quote(value, safe="")`: every character but letters, digits and _.-~ percent-encoded. */
-function quote(value: string): string {
-  return encodeURIComponent(value).replace(
-    /[!'()*]/g,
-    (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`,
-  );
 }
 
 function flag(value: unknown): boolean {
@@ -312,9 +305,14 @@ export class ScimAdapter extends Adapter {
 
   override async findAccount(spec: AccountSpec, externalId = ""): Promise<ExternalAccount | null> {
     if (externalId) {
-      const response = await this.transmit("GET", `/Users/${quote(externalId)}`, "read a user", {
-        allow: [404],
-      });
+      const response = await this.transmit(
+        "GET",
+        `/Users/${pathSegment(this.label, externalId)}`,
+        "read a user",
+        {
+          allow: [404],
+        },
+      );
       if (response.status !== 404) {
         const resource = jsonObject(response);
         // A page that is no user (maintenance, a sign-in page) must not stand
@@ -391,7 +389,7 @@ export class ScimAdapter extends Adapter {
   }
 
   override async setActive(account: ExternalAccount, active: boolean): Promise<ExternalAccount> {
-    const path = `/Users/${quote(account.externalId)}`;
+    const path = `/Users/${pathSegment(this.label, account.externalId)}`;
     if (!active && this.deletesUsers()) {
       await this.transmit("DELETE", path, "delete a user", { allow: [404] });
       return { ...account, active: false, groups: new Set() };
@@ -474,7 +472,7 @@ export class ScimAdapter extends Adapter {
   }
 
   override async addToGroup(account: ExternalAccount, groupId: string): Promise<void> {
-    await this.transmit("PATCH", `/Groups/${quote(groupId)}`, "add a user to a group", {
+    await this.transmit("PATCH", `/Groups/${pathSegment(this.label, groupId)}`, "add a user to a group", {
       body: {
         schemas: [PATCH_SCHEMA],
         Operations: [{ op: "add", path: "members", value: [{ value: account.externalId }] }],
@@ -483,11 +481,16 @@ export class ScimAdapter extends Adapter {
   }
 
   override async removeFromGroup(account: ExternalAccount, groupId: string): Promise<void> {
-    await this.transmit("PATCH", `/Groups/${quote(groupId)}`, "remove a user from a group", {
-      body: {
-        schemas: [PATCH_SCHEMA],
-        Operations: [{ op: "remove", path: `members[value eq ${filterValue(account.externalId)}]` }],
+    await this.transmit(
+      "PATCH",
+      `/Groups/${pathSegment(this.label, groupId)}`,
+      "remove a user from a group",
+      {
+        body: {
+          schemas: [PATCH_SCHEMA],
+          Operations: [{ op: "remove", path: `members[value eq ${filterValue(account.externalId)}]` }],
+        },
       },
-    });
+    );
   }
 }

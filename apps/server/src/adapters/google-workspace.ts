@@ -5,6 +5,7 @@ import {
   AdapterError,
   ConfigurationError,
   mayCarrySecrets,
+  pathSegment,
   SYNC_INTERVAL_FIELD,
   TransientError,
   displayName,
@@ -66,20 +67,6 @@ function asRecord(value: unknown): Json {
 
 function textOf(value: unknown): string {
   return typeof value === "string" ? value : "";
-}
-
-/**
- * Percent-encodes like Python's urllib.parse.quote: letters, digits, `_.-~`
- * and the characters in `safe` stay as they are.
- */
-function quote(value: string, safe = ""): string {
-  return encodeURIComponent(value)
-    .replace(/[!'()*]/g, (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`)
-    .replace(/%([0-9A-F]{2})/g, (code, hex: string) => {
-      const byte = Number.parseInt(hex, 16);
-      const char = String.fromCharCode(byte);
-      return byte < 0x80 && safe.includes(char) ? char : code;
-    });
 }
 
 /** The reasons of a Google API error answer; never shown to anyone. */
@@ -502,7 +489,7 @@ export class GoogleWorkspaceAdapter extends Adapter {
   }
 
   override async addToGroup(account: ExternalAccount, groupId: string): Promise<void> {
-    await this.request("POST", `/groups/${quote(groupId)}/members`, "add a group member", {
+    await this.request("POST", `/groups/${pathSegment(this.label, groupId)}/members`, "add a group member", {
       allow: [409],
       json: { email: account.email, role: "MEMBER" },
     });
@@ -511,7 +498,7 @@ export class GoogleWorkspaceAdapter extends Adapter {
   override async removeFromGroup(account: ExternalAccount, groupId: string): Promise<void> {
     await this.request(
       "DELETE",
-      `/groups/${quote(groupId)}/members/${quote(account.externalId)}`,
+      `/groups/${pathSegment(this.label, groupId)}/members/${pathSegment(this.label, account.externalId)}`,
       "remove a group member",
       { allow: [404] },
     );
@@ -520,7 +507,9 @@ export class GoogleWorkspaceAdapter extends Adapter {
   // -- accounts ----------------------------------------------------------------
 
   private async getUser(key: string): Promise<Json | null> {
-    const response = await this.request("GET", `/users/${quote(key, "@")}`, "read a user", { allow: [404] });
+    const response = await this.request("GET", `/users/${pathSegment(this.label, key, "@")}`, "read a user", {
+      allow: [404],
+    });
     return response.status === 404 ? null : asRecord(response.json());
   }
 
@@ -660,7 +649,7 @@ export class GoogleWorkspaceAdapter extends Adapter {
     if (refused) throw new AdapterError(refused);
     const response = await this.request(
       "PUT",
-      `/users/${quote(account.externalId)}`,
+      `/users/${pathSegment(this.label, account.externalId)}`,
       "suspend or reactivate a user",
       { json: { suspended: !active } },
     );

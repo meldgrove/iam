@@ -303,6 +303,27 @@ export type TestResult = { ok: boolean; message: string };
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
 /**
+ * Security: one segment of a request path, for an ID from the connected app
+ * or a value from a person's record. Percent-encoded as Python's `quote`
+ * does (all but letters, digits and _.-~), so a "/" or "?" in it stays in
+ * this segment; the characters in `safe` stay as they are. An empty value,
+ * "." and ".." are refused: they are steps to another path, encoded or not,
+ * so the request would reach an address other than the one meant.
+ */
+export function pathSegment(label: string, value: string, safe = ""): string {
+  if (value === "" || value === "." || value === "..") {
+    throw new AdapterError(`${label} returned an identifier that is not a valid path segment.`);
+  }
+  return encodeURIComponent(value)
+    .replace(/[!'()*]/g, (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`)
+    .replace(/%([0-9A-F]{2})/g, (code, hex: string) => {
+      const byte = Number.parseInt(hex, 16);
+      const char = String.fromCharCode(byte);
+      return byte < 0x80 && safe.includes(char) ? char : code;
+    });
+}
+
+/**
  * Whether credentials may go to this URL: over HTTPS, or to this host itself
  * (and anywhere in development). On plain HTTP, everyone on the way could
  * read the connection's secrets and people's data.

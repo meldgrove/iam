@@ -2,6 +2,7 @@ import {
   Adapter,
   AdapterError,
   ConfigurationError,
+  pathSegment,
   SYNC_INTERVAL_FIELD,
   displayName,
   externalAccount,
@@ -98,7 +99,12 @@ export class NotionAdapter extends Adapter {
   /** One user by ID, or null when Notion does not know the ID. */
   private async getUser(userId: string): Promise<Json | null> {
     const what = "read a user";
-    const response = await this.send(this.client(), "GET", `/v1/users/${userId}`, what);
+    const response = await this.send(
+      this.client(),
+      "GET",
+      `/v1/users/${pathSegment(this.label, userId)}`,
+      what,
+    );
     // 400: not a valid user ID; 404: unknown or no longer a member.
     if (response.status === 400 || response.status === 404) return null;
     this.raiseForStatus(response, what);

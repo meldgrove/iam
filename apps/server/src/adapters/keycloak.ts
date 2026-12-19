@@ -14,6 +14,7 @@ import {
   Adapter,
   AdapterError,
   ConfigurationError,
+  pathSegment,
   SYNC_INTERVAL_FIELD,
   TransientError,
   displayName,
@@ -71,14 +72,6 @@ function str(value: unknown): string {
   return truthy(value) ? String(value) : "";
 }
 
-/** Python's `quote(value, safe="")`: every character but letters, digits and _.-~ percent-encoded. */
-function quote(value: string): string {
-  return encodeURIComponent(value).replace(
-    /[!'()*]/g,
-    (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`,
-  );
-}
-
 /** A string in quotes as Python's repr() writes it. */
 function pythonRepr(value: string): string {
   const mark = value.includes("'") && !value.includes('"') ? '"' : "'";
@@ -120,18 +113,6 @@ function isServiceAccount(user: Json): boolean {
 /** Seconds of a clock that never goes back (Python's time.monotonic). */
 function monotonic(): number {
   return performance.now() / 1000;
-}
-
-/**
- * One URL path segment for a user or group ID. "." and ".." would be
- * resolved as relative steps out of the users path, so they are refused.
- */
-function pathSegment(value: string): string {
-  const text = value || "";
-  if (text === "" || text === "." || text === "..") {
-    throw new AdapterError("Keycloak returned an identifier that is not a valid path segment.");
-  }
-  return quote(text);
 }
 
 export class KeycloakAdapter extends Adapter {
@@ -265,12 +246,12 @@ export class KeycloakAdapter extends Adapter {
   }
 
   private adminPath(path = ""): string {
-    const root = `admin/realms/${pathSegment(this.realm)}`;
+    const root = `admin/realms/${pathSegment("Keycloak", this.realm)}`;
     return path ? `${root}/${path}` : root;
   }
 
   private userPath(userId: string, suffix = ""): string {
-    const path = this.adminPath(`users/${pathSegment(userId)}`);
+    const path = this.adminPath(`users/${pathSegment("Keycloak", userId)}`);
     return suffix ? `${path}/${suffix}` : path;
   }
 
@@ -291,7 +272,7 @@ export class KeycloakAdapter extends Adapter {
     const what = "sign in with the client credentials";
     const response = await this.transmit(
       "POST",
-      `realms/${pathSegment(this.realm)}/protocol/openid-connect/token`,
+      `realms/${pathSegment("Keycloak", this.realm)}/protocol/openid-connect/token`,
       what,
       {
         form: {
@@ -507,7 +488,7 @@ export class KeycloakAdapter extends Adapter {
       // Keycloak 23+ leaves subGroups empty in listings and counts them instead.
       if (count === 0) return;
       children = this.pages(
-        this.adminPath(`groups/${pathSegment(groupId)}/children`),
+        this.adminPath(`groups/${pathSegment("Keycloak", groupId)}/children`),
         `list the subgroups of ${path}`,
         { briefRepresentation: "false" },
       );
@@ -797,7 +778,7 @@ export class KeycloakAdapter extends Adapter {
   override async addToGroup(account: ExternalAccount, groupId: string): Promise<void> {
     await this.request(
       "PUT",
-      this.userPath(account.externalId, `groups/${pathSegment(groupId)}`),
+      this.userPath(account.externalId, `groups/${pathSegment("Keycloak", groupId)}`),
       `add a user to group ${groupId}`,
     );
   }
@@ -806,7 +787,7 @@ export class KeycloakAdapter extends Adapter {
     // 404: the group is gone, so the membership is too.
     await this.request(
       "DELETE",
-      this.userPath(account.externalId, `groups/${pathSegment(groupId)}`),
+      this.userPath(account.externalId, `groups/${pathSegment("Keycloak", groupId)}`),
       `remove a user from group ${groupId}`,
       { missingOk: true },
     );

@@ -1,6 +1,7 @@
 import {
   Adapter,
   AdapterError,
+  pathSegment,
   SYNC_INTERVAL_FIELD,
   displayName,
   ensureResult,
@@ -68,14 +69,6 @@ function isActive(user: Json): boolean {
   if (flags.some((name) => user[name] === true) || user.active === false) return false;
   const states = [user.status, user.state, user.userStatus];
   return !states.some((state) => state && INACTIVE_STATES.has(String(state).trim().toLowerCase()));
-}
-
-/** A path segment, percent-encoded like Python's quote(value, safe=''). */
-function quote(value: string): string {
-  return encodeURIComponent(value).replace(
-    /[!'()*]/g,
-    (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`,
-  );
 }
 
 export class HubSpotAdapter extends Adapter {
@@ -207,19 +200,29 @@ export class HubSpotAdapter extends Adapter {
   }
 
   private async getUser(userId: string): Promise<Json | null> {
-    const response = await this.request("GET", `${USERS_PATH}/${quote(userId)}`, "read a user", {
-      allow: [404],
-    });
+    const response = await this.request(
+      "GET",
+      `${USERS_PATH}/${pathSegment(this.label, userId)}`,
+      "read a user",
+      {
+        allow: [404],
+      },
+    );
     if (response.status === 404) return null;
     return HubSpotAdapter.parse(response);
   }
 
   private async getUserByEmail(email: string): Promise<Json | null> {
     // Encoded whole, so a '/' in the value cannot reach another path segment.
-    const response = await this.request("GET", `${USERS_PATH}/${quote(email)}`, "look up a user", {
-      allow: [404],
-      params: { idProperty: "EMAIL" },
-    });
+    const response = await this.request(
+      "GET",
+      `${USERS_PATH}/${pathSegment(this.label, email)}`,
+      "look up a user",
+      {
+        allow: [404],
+        params: { idProperty: "EMAIL" },
+      },
+    );
     if (response.status === 404) {
       await this.requireUsersRoute();
       return null;
@@ -301,9 +304,14 @@ export class HubSpotAdapter extends Adapter {
     if (active) throw new AdapterError(CANNOT_REACTIVATE);
     // HubSpot has no deactivation in its API: removing the user ends access.
     // Records the user owns stay in HubSpot and keep the user's name.
-    await this.request("DELETE", `${USERS_PATH}/${quote(account.externalId)}`, "remove a user", {
-      allow: [404],
-    });
+    await this.request(
+      "DELETE",
+      `${USERS_PATH}/${pathSegment(this.label, account.externalId)}`,
+      "remove a user",
+      {
+        allow: [404],
+      },
+    );
     return { ...account, active: false, groups: new Set() };
   }
 
@@ -337,9 +345,14 @@ export class HubSpotAdapter extends Adapter {
   }
 
   private async setTeams(account: ExternalAccount, primary: string, secondary: string[]): Promise<void> {
-    await this.request("PUT", `${USERS_PATH}/${quote(account.externalId)}`, "change a user's teams", {
-      body: { primaryTeamId: primary || null, secondaryTeamIds: secondary },
-    });
+    await this.request(
+      "PUT",
+      `${USERS_PATH}/${pathSegment(this.label, account.externalId)}`,
+      "change a user's teams",
+      {
+        body: { primaryTeamId: primary || null, secondaryTeamIds: secondary },
+      },
+    );
     account.groups = new Set([primary, ...secondary].filter((team) => team !== ""));
   }
 
