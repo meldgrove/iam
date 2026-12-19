@@ -5,6 +5,7 @@ import {
   type HttpResponse,
   HttpTimeoutError,
   HttpTooLargeError,
+  HttpRequestError,
   HttpTransportError,
   MAX_ANSWER_BYTES,
   type FetchLike,
@@ -574,6 +575,13 @@ export abstract class Adapter {
       }
       if (error instanceof HttpTransportError) {
         throw new TransientError(`Could not reach ${this.label} (${what}).`, { cause: error });
+      }
+      // Not retried, and without the cause: the settings must change first.
+      if (error instanceof HttpRequestError) {
+        throw new ConfigurationError(
+          `${this.label} cannot be asked with these settings (${what}). Check the connection's ` +
+            "URL and credentials: no line breaks, and no user name in the URL.",
+        );
       }
       throw error;
     }

@@ -152,7 +152,8 @@ function toInt(value: unknown): number {
   if (typeof value === "number" && Number.isFinite(value)) return Math.trunc(value);
   if (typeof value === "boolean") return Number(value);
   if (typeof value === "string" && /^\s*[+-]?\d+\s*$/.test(value)) return Number(value);
-  throw new TypeError(`Not a whole number: ${String(value)}`);
+  // Without the value: it can come from Personio's answer, and this error reaches the log.
+  throw new TypeError("Not a whole number");
 }
 
 /** One employee record cannot be read. */
