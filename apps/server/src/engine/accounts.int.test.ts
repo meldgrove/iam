@@ -5,7 +5,7 @@ import { getDb } from "../db/client";
 import { accounts, connections, jobs, people, tasks, type Account } from "../db/schema";
 import { STORE, type FakeAccount } from "../test/fake-adapter";
 import { makeUser, standardSetup, useEngineFixtures } from "../test/fixtures";
-import { recordJobResult } from "./accounts";
+import { recordJobResult, recordListing } from "./accounts";
 import { completeTask, loadJob } from "./jobs";
 import { startWorkflow } from "./lifecycle";
 import { readConnection } from "./sync";
@@ -57,6 +57,22 @@ describe("accounts", () => {
     expect((await accountOf(person.id)).externalId).toBe("x1");
     STORE.accounts.get("x1")!.email = "alan.smith@example.invalid";
     await readConnection(connection, "accounts");
+    expect((await accountOf(person.id)).externalId).toBe("x1");
+  });
+
+  it("never links a Keycloak account without an email to a person with a work email by username", async () => {
+    const { connection, person } = await standardSetup();
+    await getDb().update(people).set({ username: "admin" }).where(eq(people.id, person.id));
+    const technical = externalAccount("x1", { username: "admin" });
+    await recordListing({ id: connection.id, adapter: "keycloak" }, [technical]);
+    expect(await accountOf(person.id)).toBeUndefined();
+    // A username that is the work email shows whose account it is.
+    const named = externalAccount("x2", { username: "Ada@example.invalid" });
+    await recordListing({ id: connection.id, adapter: "keycloak" }, [technical, named]);
+    expect((await accountOf(person.id)).externalId).toBe("x2");
+    // Other apps may have no emails at all: there the username links.
+    await getDb().delete(accounts);
+    await recordListing(connection, [technical]);
     expect((await accountOf(person.id)).externalId).toBe("x1");
   });
 

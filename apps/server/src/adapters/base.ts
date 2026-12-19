@@ -400,6 +400,13 @@ export interface AdapterInfo {
   readonly removeGroupsOnDisable: boolean;
   /** What a group is called in this app (shown in forms). */
   readonly groupLabel: string;
+  /**
+   * Whether an account without an email is taken for a person with a work
+   * email when only the username matches. No where every person's account
+   * can carry their email: there an account without one is likely a
+   * technical one (Keycloak's admin), and nothing shows whose it is.
+   */
+  readonly usernameAloneLinks: boolean;
   /** Whether a connection with these (non-secret) settings has groups. */
   groupsEnabled(settings: Record<string, unknown>): boolean;
   /** Whether the adapter can import its groups. */
@@ -425,6 +432,7 @@ export abstract class Adapter {
   static readonly manualGroups: boolean = false;
   static readonly removeGroupsOnDisable: boolean = true;
   static readonly groupLabel: string = "Groups";
+  static readonly usernameAloneLinks: boolean = true;
 
   static groupsEnabled(this: AdapterInfo, _settings: Record<string, unknown>): boolean {
     return this.supportsGroups;
@@ -542,6 +550,10 @@ export abstract class Adapter {
    * the person's work email. A username can belong to someone else (another
    * J. Smith); a different email shows it does. A person without a work
    * email cannot show that such a user is theirs, so it stops for them too.
+   *
+   * Security: where the username alone does not link (usernameAloneLinks),
+   * it also stops at a user without an email when the person has a work
+   * email, unless the username is that email.
    */
   checkSameEmail(username: string, emails: Iterable<unknown>, spec: AccountSpec): void {
     const known = new Set<string>();
@@ -552,7 +564,15 @@ export abstract class Adapter {
       if (value) known.add(value);
     }
     const email = spec.email.trim().toLowerCase();
-    if (known.size === 0 || known.has(email)) return;
+    if (known.has(email)) return;
+    if (known.size === 0) {
+      if (!email || this.info.usernameAloneLinks || username.trim().toLowerCase() === email) return;
+      throw new AdapterError(
+        `The ${this.label} username ${username} belongs to a user without an email, so nothing ` +
+          `shows that it is this person's. Nothing was changed. Set the user's email in ${this.label} ` +
+          "to the person's work email, or check the person's username.",
+      );
+    }
     throw new AdapterError(
       `The ${this.label} username ${username} belongs to a user with ` +
         (email ? "a different email" : "an email, but the person has no work email") +

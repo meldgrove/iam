@@ -123,6 +123,7 @@ export class KeycloakAdapter extends Adapter {
     "memberships. Signs in as a confidential client with a service account.";
   static override readonly supportsGroups = true;
   static override readonly groupLabel = "Groups";
+  static override readonly usernameAloneLinks = false;
   static override readonly fields = [
     field("base_url", "Keycloak URL", {
       kind: "url",

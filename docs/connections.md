@@ -88,7 +88,9 @@ A comparison reads accounts and changes nothing in the app. In this app it:
 - links an unlinked account to a person when exactly one person has its email
   as work email or its username in the person's Username field, and that
   person has no other linked account there. An account with an email is
-  never linked by username to a person with another work email or none;
+  never linked by username to a person with another work email or none. A
+  Keycloak user without an email is linked by username only to a person
+  without a work email, or when the username is the work email;
 - marks accounts the app no longer lists as "not found";
 - reports drift: active people without an active account, accounts that are
   active although the person has no access (including planned, offboarded and
@@ -171,6 +173,11 @@ own client (docs/authentication.md).
   Several matches stop the job, and so does a user with that username whose
   email differs from the work email, or who has an email when the person has
   no work email.
+- A user without an email that has the person's username is not taken for a
+  person with a work email: nothing shows that it is theirs, and it may be a
+  technical user such as the realm's admin. The job stops with nothing
+  changed. If it is the person's user, set its email in Keycloak to their
+  work email. A username that is the work email is enough.
 - If Keycloak already has the user (HTTP 409), the app links it and enables it
   again, unless its email differs from the work email.
 - An account found by its email is taken over even if Keycloak marks that email
@@ -524,7 +531,9 @@ email connection that is turned on. Notification recipients are set in
    implements `listPeople()`, an email adapter `sendMessage()`.
    `findAccount` returns only an account that is the person's: after a match
    by username, call `checkSameEmail`, which stops at a user whose email is
-   not the person's work email.
+   not the person's work email. Where every person's account can carry an
+   email, set `usernameAloneLinks = false`: then a user without an email is
+   not taken for a person with a work email, by a job or a comparison.
 4. Make HTTP calls with `this.http()` and `this.call()`. They map timeouts,
    429 and 5xx to `TransientError` (the job retries) and 401/403 to
    `ConfigurationError`; other errors are `AdapterError` (the job fails and
