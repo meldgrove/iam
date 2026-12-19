@@ -245,8 +245,12 @@ export class KeycloakAdapter extends Adapter {
         "The Keycloak URL must use HTTPS: the client secret and user data travel " + "over this connection.",
       );
     }
-    if (parts.search || parts.hash) {
-      throw new ConfigurationError("The Keycloak URL must not contain ? or #.");
+    // Security: checked on the text, not on the parsed URL. A bare "?" or "#"
+    // at the end parses to an empty query, and every API path would then be
+    // appended behind it, so each request would go to that one exact address.
+    // A user name or password in the URL would be quoted in request errors.
+    if (/[?#]/.test(this.baseUrl) || parts.username || parts.password) {
+      throw new ConfigurationError("The Keycloak URL must not contain ?, # or a user name.");
     }
   }
 
@@ -440,6 +444,10 @@ export class KeycloakAdapter extends Adapter {
       await this.accessToken();
       const response = await this.request("GET", this.adminPath("users/count"), "count users");
       count = this.readJson(response, "count users");
+      // Only a number is shown: the answer of another server is never quoted.
+      if (typeof count !== "number") {
+        throw new AdapterError("Keycloak sent an unexpected answer while trying to count users.");
+      }
       await this.getList(this.adminPath("groups"), "list groups", { first: 0, max: 1 });
     } catch (error) {
       if (error instanceof AdapterError) return { ok: false, message: error.message };
@@ -660,7 +668,9 @@ export class KeycloakAdapter extends Adapter {
         "send the setup email",
         { params: { lifespan: Math.max(hours, 1) * 3600 }, json: ["UPDATE_PASSWORD"] },
       );
-      if (status > 0 && status < 400) {
+      // Security: only a 2xx confirms it. Redirects are never followed, so a 3xx
+      // (a proxy in front of Keycloak) means the request did not reach the API.
+      if (status >= 200 && status < 300) {
         result.notes.push(`Keycloak sent the setup email to ${spec.email}.`);
         return;
       }
@@ -679,7 +689,8 @@ export class KeycloakAdapter extends Adapter {
         "set a temporary password",
         { json: { type: "password", value: password, temporary: true } },
       );
-      if (status > 0 && status < 400) {
+      // Security: only a 2xx confirms it, or a password Keycloak never set would be emailed.
+      if (status >= 200 && status < 300) {
         result.initialPassword = password;
         return;
       }

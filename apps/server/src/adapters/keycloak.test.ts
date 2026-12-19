@@ -666,6 +666,50 @@ describe("the Keycloak adapter", () => {
     expect(keycloak.memberships.get(service)).toEqual(new Set());
   });
 
+  it("takes only a 2xx as proof that the sign-in was arranged", async () => {
+    // A proxy in front of Keycloak answers with a redirect, which is never followed.
+    keycloak.failures.set(`PUT ${ADMIN}/users/user-1/reset-password`, 302);
+    const password = await adapterFor(keycloak, {
+      send_setup_email: false,
+      set_temporary_password: true,
+    }).createAccount(spec());
+    expect(password.initialPassword).toBeNull();
+    expect(password.credentialsProblem).toContain("did not set a temporary password (302)");
+    keycloak.failures.set(`PUT ${ADMIN}/users/user-2/execute-actions-email`, 302);
+    const email = await adapterFor(keycloak).createAccount(
+      spec({ username: "bob", email: "bob@example.invalid" }),
+    );
+    expect(email.credentialsProblem).toContain("could not send the setup email (302)");
+    expect(email.notes.some((note) => note.includes("sent the setup email"))).toBe(false);
+  });
+
+  it("refuses a URL that would send every request to one address", () => {
+    const settings = { realm: "example", client_id: "iam", client_secret: "secret" };
+    for (const base_url of [
+      "https://sso.example.invalid/x#",
+      "https://sso.example.invalid/x?",
+      "https://sso.example.invalid/?a=b",
+      "https://user:password@sso.example.invalid",
+    ]) {
+      const adapter = new KeycloakAdapter({ ...settings, base_url });
+      expect(() => adapter["checkConfig"](), base_url).toThrow(/must not contain \?, # or a user name/);
+    }
+  });
+
+  it("shows only a number as the user count", async () => {
+    const handler: Handler = (request) =>
+      request.url.pathname.endsWith("/users/count")
+        ? json(200, "text of another server")
+        : keycloak.handle(request);
+    const adapter = new KeycloakAdapter(
+      { base_url: BASE, realm: REALM, client_id: "iam", client_secret: "s" },
+      { fetch: mockFetch(checked(handler)) },
+    );
+    const result = await adapter.testConnection();
+    expect(result.ok).toBe(false);
+    expect(result.message).not.toContain("another server");
+  });
+
   it("takes a managed default group from a new user", async () => {
     keycloak.defaultGroups = new Set(["g-sales"]);
     const result = await adapterFor(keycloak).ensureAccount(spec(), {
