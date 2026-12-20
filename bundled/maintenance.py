@@ -2,6 +2,7 @@
 """Scheduled maintenance of one live bundled installation. See bundled-operations.md."""
 
 import argparse
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 import fcntl
 import http.client
@@ -14,6 +15,8 @@ import subprocess
 import sys
 import tarfile
 import time
+from urllib.parse import urlsplit
+from uuid import UUID
 
 import install
 import snapshot as snap
@@ -317,6 +320,56 @@ def run(state, destination, cert, *, check=False, updates=False, hold=False, rec
         require(not problem)
 
 
+def backup_settings(path, state, destination):
+    # The agent can read the entire destination, and the state goes into the archive.
+    require(not any(path.is_relative_to(root.resolve()) for root in (state, destination, snap.ROOT)))
+    config = json.loads(snap.read(path))
+    origin = urlsplit(config["url"])
+    require(origin.scheme == "https" and origin.hostname and origin.username is None
+            and origin.path in ("", "/") and not origin.query and not origin.fragment)
+    require(re.fullmatch(r"mgp_[a-zA-Z0-9_-]{43}", config["token"]))
+    return origin.hostname, origin.port, config["token"]
+
+
+def report(settings, status, run_id=None):
+    """Report only the phase and Backup's receipt. Never follow redirects or print responses."""
+    host, port, token = settings
+    try:
+        conn = http.client.HTTPSConnection(host, port, timeout=5)
+        try:
+            event = {"status": status}
+            if run_id:
+                event["runId"] = run_id
+            conn.request("POST", "/api/preparation/v1/report", json.dumps(event), {
+                "Authorization": "Bearer " + token, "Content-Type": "application/json",
+            })
+            response = conn.getresponse()
+            require(response.status == 200)
+            receipt = str(UUID(json.loads(response.read(1024))["runId"]))
+            require(not run_id or receipt == run_id)
+            return receipt
+        finally:
+            conn.close()
+    except (ValueError, KeyError, TypeError, AttributeError, OSError, http.client.HTTPException):
+        # The scheduler may keep traffic closed on a nonzero exit. Delivery must
+        # neither prevent service recovery nor mask a maintenance failure.
+        print("Could not report preparation to Backup:", status, file=sys.stderr)
+
+
+@contextmanager
+def preparation(settings):
+    run_id = report(settings, "started") if settings else None
+    outcome = "failed"
+    try:
+        yield
+        # run() returns only after start() has verified the original services,
+        # IAM readiness and the issuer in discovery, including after an update.
+        outcome = "succeeded"
+    finally:
+        if run_id:
+            report(settings, outcome, run_id)
+
+
 def main():
     os.umask(0o077)
     cli = argparse.ArgumentParser(description=__doc__)
@@ -324,6 +377,8 @@ def main():
     cli.add_argument("destination", type=Path, nargs="?")
     cli.add_argument("certificate", type=Path, nargs="?")
     cli.add_argument("--updates", action="store_true")
+    cli.add_argument("--backup-report", type=Path, metavar="FILE",
+                     help="Private JSON file with Backup URL and preparation token")
     mode = cli.add_mutually_exclusive_group()
     mode.add_argument("--check", action="store_true")
     mode.add_argument("--hold", action="store_true")
@@ -335,8 +390,14 @@ def main():
             cli.error("Use recovery actions with only the state path")
     elif not args.certificate or (args.hold and args.updates):
         cli.error("Supply destination and certificate. --hold excludes --updates")
-    run(args.state, args.destination, args.certificate, check=args.check, updates=args.updates,
-        hold=args.hold, recover=args.recover_update, rebuild=args.rebuild)
+    settings = None
+    if args.backup_report:
+        if args.hold or args.recover_update or args.rebuild:
+            cli.error("Backup reporting is only for scheduled maintenance")
+        settings = backup_settings(args.backup_report, args.state, args.destination)
+    with preparation(None if args.check else settings):
+        run(args.state, args.destination, args.certificate, check=args.check, updates=args.updates,
+            hold=args.hold, recover=args.recover_update, rebuild=args.rebuild)
 
 
 if __name__ == "__main__":

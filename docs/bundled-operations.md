@@ -166,6 +166,32 @@ For a failed capture keep writers stopped and inspect the private snapshot
 path and independent ledger as in [cold restore](bundled-restore.md).
 Never clear a pending marker manually.
 
+### Optional preparation reports to Meldgrove Backup
+
+On the archive source in [Backup](https://github.com/meldgrove/backup/blob/main/docs/sources.md#monitoring-and-alerts),
+set a daily preparation deadline after the expected finish, in Backup's
+time zone. Create a preparation token. Keep it separate from the agent
+token. Create a file such as `/srv/iam/backup-report.json` owned by the
+installation account with mode 0600, outside the checkout, state and
+archives. Use the HTTPS origin of Backup and the full token.
+
+```json
+{"url":"https://backup.example.invalid","token":"<preparation token>"}
+```
+
+Append `--backup-report /srv/iam/backup-report.json` to both the preflight
+and scheduled commands. Preflight checks the file without sending a report.
+Leave the option off for holds, recovery and rebuilds.
+
+The scheduled command reports a start before maintenance. It reports success
+only after the archive is ready and the local services, IAM readiness and
+issuer discovery have passed. A maintenance error reports failure. Delivery
+errors produce a warning and leave the maintenance exit status unchanged.
+The deadline catches a missing report, including a job that never starts.
+External traffic is controlled separately. Configure Backup's public health
+check for the login issuer's `/.well-known/openid-configuration` endpoint
+to verify that the proxy also reopened.
+
 ### Optional off-host storage with Meldgrove Backup
 
 Use a separate **Meldgrove app** source in Backup. Put its `BACKUP_URL`,
