@@ -185,7 +185,9 @@ be less than five minutes old. The temporary service tokens expire
 one hour after the image builds.
 
 The launcher refuses an existing `.env`. It builds IAM from the checkout
-and the other five apps from pinned commits. The runner creates a private
+and four clients from pinned commits. Both browser suites use the published
+Event image pinned by digest in [pins.json](../tests/browser/bundled/pins.json)
+because the standalone repository is archived. The runner creates a private
 Compose project, loopback ports, a TLS certificate and seven empty databases.
 It removes the stack and temporary files on exit. Use only the synthetic
 accounts and virtual passkeys. The direct developer command

@@ -65,8 +65,12 @@ jobs:
           set -euo pipefail
           export BUNDLE_VERSION="check-$GITHUB_SHA"
           docker build -t "ghcr.io/meldgrove/iam:$BUNDLE_VERSION" .
-          for app in hub crm event helpdesk backup; do
-            commit=$(jq -er --arg app "$app" '.[$app]' tests/browser/bundled/commits.json)
+          pins=tests/browser/bundled/pins.json
+          BUNDLE_EVENT=$(jq -er .event "$pins")
+          [[ "$BUNDLE_EVENT" =~ ^ghcr\.io/meldgrove/event@sha256:[a-f0-9]{64}$ ]]
+          export BUNDLE_EVENT
+          for app in hub crm helpdesk backup; do
+            commit=$(jq -er --arg app "$app" '.[$app]' "$pins")
             [[ "$commit" =~ ^[a-f0-9]{40}$ ]]
             image="bundled-$app:$BUNDLE_VERSION"
             docker build -t "$image" "https://github.com/meldgrove/$app.git#$commit"

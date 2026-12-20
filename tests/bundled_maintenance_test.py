@@ -92,6 +92,81 @@ class MaintenanceTest(unittest.TestCase):
             change.start()
             self.addCleanup(change.stop)
 
+    def reporting(self):
+        path = self.root / "backup.json"
+        token = "mgp_" + secrets.token_urlsafe(32)
+        path.write_text(json.dumps({"url": "https://backup.example.invalid", "token": token}))
+        argv = ["maintenance", str(self.state), str(self.archive), str(self.cert),
+                "--backup-report", str(path)]
+        return argv, token
+
+    def test_reports_only_after_readiness(self):
+        self.prepare()
+        argv, token = self.reporting()
+        run_id = "f780b56e-31cf-4227-b194-e92e832e3d90"
+        events = []
+
+        def send(method, path, body, headers):
+            self.assertEqual((method, path), ("POST", "/api/preparation/v1/report"))
+            self.assertEqual(headers["Authorization"], "Bearer " + token)
+            events.append(json.loads(body))
+
+        with patch.object(ops.http.client, "HTTPSConnection") as https, \
+                patch.object(ops.install, "rotate"), patch.object(ops, "start") as start:
+            conn = https.return_value
+            conn.request.side_effect = send
+            response = conn.getresponse.return_value
+            response.status = 200
+            response.read.return_value = json.dumps({"runId": run_id}).encode()
+            with patch.object(sys, "argv", [*argv, "--check"]):
+                ops.main()
+            https.assert_not_called()
+            start.side_effect = lambda *_: events.append("ready")
+            with patch.object(sys, "argv", argv):
+                ops.main()
+            https.assert_called_with("backup.example.invalid", None, timeout=5)
+            self.assertEqual(events, [{"status": "started"}, "ready",
+                                      {"status": "succeeded", "runId": run_id}])
+            events.clear()
+            start.side_effect = ValueError("Readiness failed")
+            with patch.object(sys, "argv", argv), self.assertRaisesRegex(ValueError, "Readiness failed"):
+                ops.main()
+            self.assertEqual(events, [{"status": "started"}, {"status": "failed", "runId": run_id}])
+
+    def test_reporting_failure_does_not_change_maintenance_result(self):
+        argv, token = self.reporting()
+        with patch.object(sys, "argv", argv), patch.object(ops, "run") as run, \
+                patch.object(ops.http.client, "HTTPSConnection") as https, \
+                patch.object(sys, "stderr", new_callable=io.StringIO) as log:
+            response = https.return_value.getresponse.return_value
+            response.status = 307
+            ops.main()
+            run.assert_called_once()
+            self.assertEqual(https.call_count, 1)
+            response.status = 200
+            response.read.side_effect = [b'{"runId":"f780b56e-31cf-4227-b194-e92e832e3d90"}',
+                                         TimeoutError(token)]
+            run.side_effect = ValueError("Preflight failed")
+            with self.assertRaisesRegex(ValueError, "Preflight failed"):
+                ops.main()
+            self.assertIn("Could not report", log.getvalue())
+            self.assertNotIn(token, log.getvalue())
+
+    def test_rejects_exposed_report_settings(self):
+        argv, token = self.reporting()
+        path = Path(argv[-1])
+        path.chmod(0o644)
+        with self.assertRaises(ValueError):
+            ops.backup_settings(path, self.state, self.archive)
+        path.chmod(0o600)
+        path.write_text(json.dumps({"url": "http://backup.example.invalid", "token": token}))
+        with self.assertRaises(ValueError):
+            ops.backup_settings(path, self.state, self.archive)
+        path.write_text(json.dumps({"url": "https://backup.example.invalid", "token": token}))
+        exposed = path.rename(self.archive / path.name)
+        with self.assertRaises(ValueError):
+            ops.backup_settings(exposed, self.state, self.archive)
+
     def test_schedule_encryption_and_spent_approval(self):
         self.prepare()
         args = (self.state, self.archive, self.cert)

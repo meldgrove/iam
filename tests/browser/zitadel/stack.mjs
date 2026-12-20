@@ -1,4 +1,4 @@
-import commits from "../bundled/commits.json" with { type: "json" };
+import pins from "../bundled/pins.json" with { type: "json" };
 import { rotate } from "../../../bundled/rotate.mjs";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -74,7 +74,7 @@ const env = {
   IAM_KEY: randomBytes(32).toString("base64url") + "=",
   HEALTH: hex(),
 };
-for (const app of Object.keys(commits)) {
+for (const app of Object.keys(pins)) {
   const name = app.toUpperCase();
   env["PILOT_" + name] = process.env["PILOT_" + name] || project + "-" + app;
   env[name] = origin(app);
@@ -278,14 +278,17 @@ export async function start() {
     });
     built.push(project);
   }
-  for (const [app, commit] of Object.entries(commits)) {
+  for (const [app, pin] of Object.entries(pins)) {
     const key = "PILOT_" + app.toUpperCase();
     if (process.env[key]) continue;
-    execFileSync(
-      "docker",
-      ["build", "-t", env[key], "https://github.com/meldgrove/" + app + ".git#" + commit],
-      { stdio: "inherit" },
-    );
+    // The standalone Event repository is archived. Compose pulls its pinned image.
+    if (app === "event") {
+      env[key] = pin;
+      continue;
+    }
+    execFileSync("docker", ["build", "-t", env[key], "https://github.com/meldgrove/" + app + ".git#" + pin], {
+      stdio: "inherit",
+    });
     built.push(env[key]);
   }
   env.EXPIRY = new Date(Date.now() + 3600_000).toISOString();
