@@ -1,11 +1,6 @@
 import { config } from "../config";
-import { and, asc, eq, gte, inArray, isNull, notInArray, sql } from "drizzle-orm";
-import {
-  OPEN_WORKFLOW_STATUSES,
-  PERSON_STATUS_LABELS,
-  ROLE_RANK,
-  WORKFLOW_KIND_LABELS,
-} from "@iam/shared/labels";
+import { and, asc, eq, gte, inArray, notInArray } from "drizzle-orm";
+import { OPEN_WORKFLOW_STATUSES, PERSON_STATUS_LABELS, WORKFLOW_KIND_LABELS } from "@iam/shared/labels";
 import {
   accounts,
   accessSources,
@@ -26,7 +21,6 @@ import {
 } from "../db/schema";
 import { atomic, q } from "../db/tx";
 import { revokeForOffboarding } from "../native/enrollment";
-import { protectedSuperadmin } from "../auth/policy";
 import { AppError } from "../core/errors";
 import { addDays, formatDate, today } from "../core/time";
 import { removableGroups } from "./accounts";
@@ -34,6 +28,7 @@ import { isOperator, record, userIdOf, type Operator } from "./audit";
 import { replaceJobs, openPersonTask, refreshWorkflow, startJobs, stopWorkflow, type JobState } from "./jobs";
 import { fullName, lockPerson } from "./people";
 import { desiredAccess, entitledAccess, managedGroupIds, provisioningConnections, snapshot } from "./policy";
+import { higherRoleAppUser, unlinkedAppUsers } from "./rank";
 import { loadSettings } from "./settings";
 import { aRole, groupAndRole, staffGroupIn } from "./staff-groups";
 
@@ -303,40 +298,6 @@ async function supersedeOpenWorkflows(personId: number): Promise<number[]> {
     ids.push(workflow.id);
   }
   return ids;
-}
-
-/**
- * Active app users with the person's work email that are linked to nobody.
- * The link is optional (the first superadmin starts without one), so such a
- * user is most likely the person's.
- */
-async function unlinkedAppUsers(personId: number): Promise<User[]> {
-  return q()
-    .select()
-    .from(users)
-    .where(
-      and(
-        isNull(users.personId),
-        eq(users.isActive, true),
-        sql`lower(${users.email}) = (select lower(${people.workEmail}) from ${people} where ${people.id} = ${personId})`,
-      ),
-    )
-    .orderBy(asc(users.id));
-}
-
-/** The person's app user, linked or with their work email, when it has a higher role than the actor. */
-export async function higherRoleAppUser(
-  person: Pick<Person, "id">,
-  actor: Pick<User, "role">,
-): Promise<User | null> {
-  const linked = await q().select().from(users).where(eq(users.personId, person.id)).limit(1);
-  const theirs = [...linked, ...(await unlinkedAppUsers(person.id))];
-  if (actor.role !== "superadmin") {
-    for (const user of theirs) if (await protectedSuperadmin(user)) return { ...user, role: "superadmin" };
-  }
-  return (
-    theirs.find((user) => user.isActive && (ROLE_RANK[user.role] ?? 0) > (ROLE_RANK[actor.role] ?? 0)) ?? null
-  );
 }
 
 /**
