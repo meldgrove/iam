@@ -318,6 +318,7 @@ export class HubSpotAdapter extends Adapter {
   override async listAccounts(): Promise<ExternalAccount[]> {
     const accounts: ExternalAccount[] = [];
     let after: unknown = null;
+    const seen = new Set<string>();
     for (let page = 0; page < MAX_PAGES; page += 1) {
       const params: Record<string, string> = { limit: String(PAGE_SIZE) };
       if (after) params.after = String(after);
@@ -328,8 +329,10 @@ export class HubSpotAdapter extends Adapter {
       for (const user of users) accounts.push(this.toAccount(user));
       after = asRecord(asRecord(data.paging).next).after;
       if (!after) return accounts;
+      if (seen.has(String(after))) throw new AdapterError("HubSpot repeated a page (list users).");
+      seen.add(String(after));
     }
-    return accounts;
+    throw new AdapterError(`HubSpot listed more than ${MAX_PAGES} pages (list users).`);
   }
 
   // -- teams -------------------------------------------------------------------

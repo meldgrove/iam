@@ -382,6 +382,29 @@ describe("the SCIM adapter", () => {
     expect(groups.at(-1)!.name).toBe("Last");
   });
 
+  it("never takes a listing cut short for the whole list", async () => {
+    const pages = (second: Loose) =>
+      transportFor((request) =>
+        json(200, param(request, "startIndex") === "1" ? listing([user("u1")], 300) : second),
+      );
+    const short = await raises(adapter(pages(listing([], 300))).listAccounts(), AdapterError);
+    expect(short.message).toMatch(/announced 300 entries but sent only 1 \(list users\)/);
+    // The total counts what there is now: users can go while the app reads.
+    expect(await adapter(pages(listing([], 1))).listAccounts()).toHaveLength(1);
+    // Without a total, an empty page is the end.
+    expect(await adapter(pages({ Resources: [] })).listAccounts()).toHaveLength(1);
+    const same = await raises(adapter(pages(listing([user("u1")], 300))).listAccounts(), AdapterError);
+    expect(same.message).toMatch(/repeated a page \(list users\)/);
+    const cycle = transportFor((request) =>
+      json(200, listing([user(Number(param(request, "startIndex")) % 2 ? "u1" : "u2")], 300)),
+    );
+    expect((await raises(adapter(cycle).listAccounts(), AdapterError)).message).toMatch(/repeated a page/);
+    let next = 0;
+    const endless = transportFor(() => json(200, { Resources: [user(`u${(next += 1)}`)] }));
+    const never = await raises(adapter(endless).listAccounts(), AdapterError);
+    expect(never.message).toMatch(/listed more than 1000 pages \(list users\)/);
+  });
+
   it("skips the group calls when groups are off", async () => {
     const transport = transportFor((request) => {
       if (request.method === "GET") return json(200, listing([user("u1")]));

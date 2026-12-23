@@ -288,6 +288,17 @@ describe("HubSpot", () => {
     expect(groups.map((group) => [group.externalId, group.name])).toEqual([["7", "Sales"]]);
   });
 
+  it("never takes a listing that does not end for the whole list", async () => {
+    const page = (after: string) => json(200, { results: [hsUser()], paging: { next: { after } } });
+    const repeated = await failure(adapter(transport(() => page("same"))).listAccounts());
+    expect(repeated).toBeInstanceOf(AdapterError);
+    expect(repeated.message).toBe("HubSpot repeated a page (list users).");
+    let next = 0;
+    const endless = await failure(adapter(transport(() => page(String((next += 1))))).listAccounts());
+    expect(endless).toBeInstanceOf(AdapterError);
+    expect(endless.message).toBe("HubSpot listed more than 1000 pages (list users).");
+  });
+
   it("takes a listing that is not JSON for an error", async () => {
     const handler: Handler = () => answer(200, "<html>Maintenance</html>");
     const accounts = await failure(adapter(transport(handler)).listAccounts());

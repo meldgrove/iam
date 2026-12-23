@@ -424,12 +424,14 @@ export class ScimAdapter extends Adapter {
   // -- groups ---------------------------------------------------------------------
 
   /**
-   * Every page of a listing. With `unsupported`, a server that refuses
-   * the request (400, 501) raises that message.
+   * Every page of a listing, or an error: a list cut short would read as
+   * accounts that are gone or groups the user is not in. With `unsupported`,
+   * a server that refuses the request (400, 501) raises that message.
    */
   private async paged(url: string, what: string, params: Params = {}, unsupported = ""): Promise<Json[]> {
     const all: Json[] = [];
     let start = 1;
+    const starts = new Set<unknown>();
     for (let page = 0; page < MAX_PAGES; page += 1) {
       const response = await this.transmit("GET", url, what, {
         allow: unsupported ? UNSUPPORTED : [],
@@ -437,13 +439,22 @@ export class ScimAdapter extends Adapter {
       });
       if (UNSUPPORTED.includes(response.status) && unsupported) throw new AdapterError(unsupported);
       const { resources, total } = this.listing(response, what);
+      // A server that ignores startIndex sends its first page every time.
+      const first = resources[0]?.id;
+      if (first && starts.has(first)) throw new AdapterError(`${this.label} repeated a page (${what}).`);
+      starts.add(first);
       all.push(...resources);
       start += resources.length;
-      if (resources.length === 0 || (typeof total === "number" && Number.isInteger(total) && start > total)) {
-        break;
+      const announced = typeof total === "number" && Number.isInteger(total) ? total : null;
+      if (announced !== null && start > announced) return all;
+      if (resources.length === 0) {
+        if (announced === null) return all;
+        throw new AdapterError(
+          `${this.label} announced ${announced} entries but sent only ${all.length} (${what}).`,
+        );
       }
     }
-    return all;
+    throw new AdapterError(`${this.label} listed more than ${MAX_PAGES} pages (${what}).`);
   }
 
   override async listGroups(): Promise<ExternalGroup[]> {
