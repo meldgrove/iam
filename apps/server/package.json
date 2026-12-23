@@ -21,7 +21,7 @@
     "@sentry/node": "11.23.0",
     "@simplewebauthn/server": "14.2.0",
     "drizzle-orm": "0.45.4",
-    "hono": "4.13.23",
+    "hono": "4.13.26",
     "jose": "6.2.19",
     "nodemailer": "10.6.3",
     "oidc-provider": "9.16.1",
