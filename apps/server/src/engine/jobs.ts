@@ -47,6 +47,7 @@ import { record, userIdOf, type AuditActor as Actor } from "./audit";
 import { adapterClassOf, buildAdapter, writesAutomatically } from "./connections";
 import { maskEmail, notifyTasks, oneLine, sendEmail } from "./email";
 import { fullName, lockPerson, loginName } from "./people";
+import { refuseSuperadmins } from "./rank";
 import { loadSettings } from "./settings";
 import { teamsOf } from "./teams";
 
@@ -1183,6 +1184,7 @@ export class ActionError extends AppError {
 export async function retryJob(jobId: number, options: { actor: User }): Promise<void> {
   await atomic(async () => {
     const job = await locked(await jobRef(jobId));
+    await refuseSuperadmins(job.personId, options.actor, "jobs");
     if (job.status !== "failed" && job.status !== "manual") {
       throw new ActionError("Only failed jobs and jobs with a manual task can run again.");
     }
@@ -1208,6 +1210,7 @@ export async function retryJob(jobId: number, options: { actor: User }): Promise
 export async function approveJob(jobId: number, options: { actor: User }): Promise<void> {
   await atomic(async () => {
     const job = await locked(await jobRef(jobId));
+    await refuseSuperadmins(job.personId, options.actor, "jobs");
     if (job.status !== "held") throw new ActionError("This job is not waiting for approval.");
     await q()
       .update(jobs)
@@ -1225,6 +1228,7 @@ export async function approveJob(jobId: number, options: { actor: User }): Promi
 export async function rejectJob(jobId: number, options: { actor: User }): Promise<void> {
   await atomic(async () => {
     const job = await locked(await jobRef(jobId));
+    await refuseSuperadmins(job.personId, options.actor, "jobs");
     if (job.status !== "held") throw new ActionError("This job is not waiting for approval.");
     await cancelJob(job, { actor: options.actor, note: "Rejected by an admin." });
     await record("job.rejected", `Rejected: ${jobLabel(job)}`, {
@@ -1265,6 +1269,7 @@ export async function completeTask(taskId: number, options: { actor: User; note?
   const note = options.note ?? "";
   await atomic(async () => {
     const task = await lockedTask(taskId);
+    if (task.personId !== null) await refuseSuperadmins(task.personId, options.actor, "tasks");
     if (task.status !== "open") throw new ActionError("This task is already closed.");
     await closeTasks([task.id], "done", { actor: options.actor, note });
     const job = task.kind === "change" || task.kind === "failure" ? await openJobOfTask(task) : null;
@@ -1290,6 +1295,7 @@ export async function cancelTask(taskId: number, options: { actor: User; note?: 
   const note = options.note ?? "";
   await atomic(async () => {
     const task = await lockedTask(taskId);
+    if (task.personId !== null) await refuseSuperadmins(task.personId, options.actor, "tasks");
     if (task.status !== "open") throw new ActionError("This task is already closed.");
     const job = task.kind === "change" || task.kind === "failure" ? await openJobOfTask(task) : null;
     if (job !== null) {

@@ -6,7 +6,7 @@ import { AppError, conflict, validationError } from "../core/errors";
 import { accessProfiles, people, teams, type Person, type User } from "../db/schema";
 import { atomic, q } from "../db/tx";
 import { isOperator, record, type Actor } from "./audit";
-import { higherRoleAppUser } from "./lifecycle";
+import { higherRoleAppUser } from "./rank";
 import {
   canManage,
   changePerson,

@@ -1,7 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { and, eq, isNull } from "drizzle-orm";
 import { getDb } from "../db/client";
-import { people, sessions, tasks, users } from "../db/schema";
+import { jobs, people, sessions, tasks, users } from "../db/schema";
+import { approveJob, cancelTask, completeTask, rejectJob, retryJob } from "./jobs";
 import { startWorkflow } from "./lifecycle";
 import {
   makeConnection,
@@ -35,6 +36,35 @@ describe("people with a higher role in this app", () => {
     );
     const admin = await makeUser("admin", "boss@example.invalid");
     expect((await startWorkflow(person.id, "access_update", { actor: admin })).kind).toBe("access_update");
+  });
+
+  it("keep their jobs and tasks from everyone else when they are superadmins", async () => {
+    const { person } = await standardSetup();
+    const owner = await makeUser("superadmin", "ada@example.invalid", { personId: person.id });
+    const admin = await makeUser("admin", "boss@example.invalid");
+    const workflow = await startWorkflow(person.id, "onboarding", { actor: owner });
+    const [job] = await getDb().select().from(jobs).where(eq(jobs.workflowId, workflow.id));
+    const newTask = async (personId: number | null) =>
+      (await getDb().insert(tasks).values({ kind: "change", title: "Do it", personId }).returning())[0]!.id;
+    const task = await newTask(person.id);
+    const jobsOnly = "Only superadmins can manage a superadmin's jobs.";
+    const tasksOnly = "Only superadmins can manage a superadmin's tasks.";
+    for (const change of [retryJob, approveJob, rejectJob])
+      await expect(change(job!.id, { actor: admin })).rejects.toThrow(jobsOnly);
+    for (const change of [completeTask, cancelTask])
+      await expect(change(task, { actor: admin })).rejects.toThrow(tasksOnly);
+    for (const path of ["retry", "approve", "reject"]) {
+      const { status, body } = await request("POST", `/api/v1/jobs/${job!.id}/${path}`, {
+        user: admin,
+        body: {},
+      });
+      expect([status, body.error.code, body.error.message]).toEqual([403, "forbidden", jobsOnly]);
+    }
+    const [after] = await getDb().select().from(jobs).where(eq(jobs.id, job!.id));
+    expect(after!.status).toBe("queued");
+    await completeTask(task, { actor: owner });
+    // A task about nobody has no one to protect.
+    await completeTask(await newTask(null), { actor: admin });
   });
 
   it("are protected by their work email when the app user is not linked", async () => {

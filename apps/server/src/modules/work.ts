@@ -21,9 +21,9 @@ import {
 import { q } from "../db/tx";
 import type { AppEnv } from "../http/env";
 import { idParam, jsonBody, parseId, requireRole } from "../http/middleware";
-import { AppError, notFound } from "../core/errors";
+import { notFound } from "../core/errors";
 import { approveJob, cancelTask, completeTask, loadJob, rejectJob, retryJob } from "../engine/jobs";
-import { higherRoleAppUser, cancelWorkflow, tooLateFor } from "../engine/lifecycle";
+import { cancelWorkflow, tooLateFor } from "../engine/lifecycle";
 import { countOf, eventRows, iso, jobRows, pageNumber, paginate, taskRows, workflowRows } from "./rows";
 
 /** Workflows, jobs, tasks and the audit log. */
@@ -128,13 +128,8 @@ for (const [path, role, run, message] of [
   router.post(`/jobs/:id/${path}`, async (c) => {
     const user = requireRole(c, role);
     const id = idParam(c);
-    const [job] = await q()
-      .select({ id: jobs.id, personId: jobs.personId })
-      .from(jobs)
-      .where(eq(jobs.id, id));
+    const [job] = await q().select({ id: jobs.id }).from(jobs).where(eq(jobs.id, id));
     if (!job) throw notFound();
-    if ((await higherRoleAppUser({ id: job.personId }, user))?.role === "superadmin")
-      throw new AppError(403, "forbidden", "Only superadmins can manage a superadmin's jobs.");
     await run(id, { actor: user });
     return c.json({ id, message });
   });
@@ -181,13 +176,8 @@ for (const [path, run, message] of [
   router.post(`/tasks/:id/${path}`, async (c) => {
     const user = requireRole(c, "approver");
     const id = idParam(c);
-    const [task] = await q()
-      .select({ id: tasks.id, personId: tasks.personId })
-      .from(tasks)
-      .where(eq(tasks.id, id));
+    const [task] = await q().select({ id: tasks.id }).from(tasks).where(eq(tasks.id, id));
     if (!task) throw notFound();
-    if (task.personId && (await higherRoleAppUser({ id: task.personId }, user))?.role === "superadmin")
-      throw new AppError(403, "forbidden", "Only superadmins can manage a superadmin's tasks.");
     const { note } = await jsonBody(c, taskCloseSchema);
     await run(id, { actor: user, note: (note ?? "").trim() });
     return c.json({ id, message });

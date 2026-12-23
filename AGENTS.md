@@ -25,7 +25,8 @@ labels). One image runs `migrate`, `web`, `worker` and the optional `login` proc
   `finish`, the only code that settles a claimed job), `accounts.ts` (the only
   writer of Account rows), `sync.ts` (reads from connections, one at a time:
   start one with `readConnection`), `schedule.ts`, `staff-groups.ts` (who may
-  hand out a group that gives a role in this app). Transactions go through
+  hand out a group that gives a role in this app), `rank.ts` (whether a person
+  has a higher role in this app than the actor). Transactions go through
   `db/tx.ts` (`atomic`, `q()`, `onCommit`); keep the lock order person, then
   job or workflow.
 - The database keeps the table, column, constraint and index names of the
