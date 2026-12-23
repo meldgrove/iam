@@ -17,6 +17,7 @@ import {
   type User,
 } from "../db/schema";
 import { startWorkflow } from "../engine/lifecycle";
+import { createApp } from "../http/app";
 import { makePerson, makeTeam, makeUser, useEngineFixtures } from "../test/fixtures";
 import { request, signInWithTestHeader } from "../test/helpers";
 import { nativeAccount, nativeClient, consumeEnrollment } from "./directory";
@@ -115,6 +116,39 @@ describe("native sign-in administration", () => {
     vi.mocked(session.freshNativeSession).mockResolvedValue(true);
     expect((await change("offer")).status).toBe(200);
     expect((await change("disconnect")).status).toBe(200);
+  });
+
+  it("requires a fresh passkey for every change that is not a listed exception", async () => {
+    const user = await makeUser("superadmin");
+    vi.mocked(session.freshNativeSession).mockResolvedValue(false);
+    const changes = new Set(
+      createApp()
+        .routes.filter(({ method, path }) => !["GET", "ALL"].includes(method) && path.startsWith("/api/v1/"))
+        .map(({ method, path }) => `${method} ${path.slice("/api/v1".length)}`),
+    );
+    const unchecked: string[] = [];
+    for (const change of changes) {
+      const [method, path] = change.split(" ") as [string, string];
+      const answer = await request(method, "/api/v1" + path.replace(/:\w+/g, "1"), { user, body: {} });
+      if (answer.body?.error?.code !== "native_reauth") unchecked.push(change);
+    }
+    expect(changes.size).toBeGreaterThan(50);
+    expect(unchecked.sort()).toEqual([
+      "POST /auth/dev-login",
+      "POST /auth/forget-account",
+      "POST /auth/logout",
+      // Other apps, with a token of their own instead of a session.
+      "POST /bundled/:kind",
+      "POST /hooks/switcher",
+      "POST /me/browser",
+      "POST /me/email/send",
+      "POST /me/email/verify",
+      "POST /me/passkeys",
+      "POST /me/passkeys/manage",
+      "POST /my-access",
+      "POST /tasks/:id/cancel",
+      "POST /tasks/:id/complete",
+    ]);
   });
 
   it("requires a fresh passkey to decide about jobs and workflows, not to close a task", async () => {
