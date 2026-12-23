@@ -16,7 +16,7 @@ import { record } from "../engine/audit";
 import type { AppEnv } from "../http/env";
 import { AppError, notFound } from "../core/errors";
 import { idParam, jsonBody, requireRole } from "../http/middleware";
-import { ownLimit, ownSession, type Own } from "./account-security";
+import { ownCredentials, ownLimit, ownSession, reauth, type Own } from "./account-security";
 
 export const bundledStatus = new Hono<AppEnv>();
 const access = z.object({
@@ -122,23 +122,23 @@ bundledSelf.post(
   ownLimit("own-passkeys", 20, 60),
   async (c) => {
     await jsonBody(c, z.strictObject({}));
-    const { user: actor, idToken, proof } = c.get("own");
-    const subject = actor.oidcSubject;
-    const reauth = () => new AppError(403, "native_reauth", "Verify your passkey again.");
-    if (!(await bundledSession(idToken, subject, true))) throw reauth();
-    const result = response.parse(
-      await identityService("/control/actions", { action: "add", session: proof, subject }).catch(() => {
-        throw new AppError(503, "identity_unavailable", "Passkey setup is unavailable. Try again later.");
-      }),
-    );
-    if (result.denied === "passkey") throw reauth();
-    if (result.denied === "limit") throw new AppError(409, "passkey_limit", "You already have 10 passkeys.");
-    if (result.denied || !result.code) throw refused();
-    await record("bundled.add_passkey", "Issued a code for an additional passkey", {
-      actor,
-      target: { type: "user", id: actor.id },
-    });
-    return c.json({ code: result.code });
+    const own = c.get("own");
+    const audit = { actor: own.user, target: { type: "user", id: own.user.id } };
+    if (!(await bundledSession(own.idToken, own.user.oidcSubject, true))) throw reauth();
+    const unavailable = () =>
+      new AppError(503, "identity_unavailable", "Passkey setup is unavailable. Try again later.");
+    try {
+      const result = await ownCredentials(own, { action: "add" }, response, unavailable);
+      if (result.denied === "limit")
+        throw new AppError(409, "passkey_limit", "You already have 10 passkeys.");
+      if (result.denied) throw refused();
+      if (!result.code) throw unavailable();
+      await record("bundled.add_passkey", "Issued a code for an additional passkey", audit);
+      return c.json({ code: result.code });
+    } catch (error) {
+      await record("bundled.add_passkey_failed", "Could not issue a code for an additional passkey", audit);
+      throw error;
+    }
   },
 );
 
@@ -160,58 +160,54 @@ const changeKey = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("test"), assertion: z.record(z.string(), z.unknown()) }),
 ]);
 const manageLimit = ownLimit("manage-passkeys", 60, 60);
-async function manageKey(
-  { user: actor, proof, idToken }: Own,
-  op: z.infer<typeof changeKey> | { action: "list" },
-) {
-  const subject = actor.oidcSubject;
-  const reauth = () => new AppError(403, "native_reauth", "Verify your passkey again.");
-  if (!(await bundledSession(idToken, subject, op.action === "rename"))) throw reauth();
+const keyAnswer = z.object({
+  denied: z.string().optional(),
+  keys: z.array(ownPasskey).optional(),
+  options: z.record(z.string(), z.unknown()).optional(),
+  matched: key.optional(),
+  saved: z.literal(true).optional(),
+});
+async function manageKey(own: Own, op: z.infer<typeof changeKey> | { action: "list" }) {
+  const actor = own.user;
+  if (!(await bundledSession(own.idToken, actor.oidcSubject, op.action === "rename"))) throw reauth();
   const audit = { actor, target: { type: "user", id: actor.id } };
-  const answer = await identityService("/control/actions", { ...op, subject, session: proof }).catch(
-    () => null,
-  );
-  const result = z
-    .object({
-      denied: z.string().optional(),
-      keys: z.array(ownPasskey).optional(),
-      options: z.record(z.string(), z.unknown()).optional(),
-      matched: key.optional(),
-      saved: z.literal(true).optional(),
-    })
-    .safeParse(answer);
-  if (op.action === "test") {
-    if (result.success && result.data.matched) {
+  try {
+    const result = await ownCredentials(
+      own,
+      op,
+      keyAnswer,
+      () =>
+        new AppError(
+          503,
+          "identity_unavailable",
+          "Could not check passkeys. Refresh the list and try again.",
+        ),
+    );
+    if (op.action === "test" && result.matched) {
       await record("bundled.passkey_tested", "Tested a passkey", audit);
-      return { key: result.data.matched };
+      return { key: result.matched };
     }
-    await record("bundled.test_passkey_failed", "Could not verify a passkey test", audit);
-  }
-  if (op.action === "remove" || op.action === "rename") {
-    if (result.success && result.data.saved) {
+    if ((op.action === "remove" || op.action === "rename") && result.saved) {
       if (op.action === "remove") await record("bundled.passkey_removed", "Removed a passkey", audit);
       else await record("bundled.passkey_renamed", "Renamed a passkey", audit);
       return { saved: true };
     }
-    await record("bundled." + op.action + "_passkey_failed", "Could not confirm a passkey change", audit);
+    if (result.denied === "spare")
+      throw new AppError(409, "spare", "Set up another passkey before removing this one.");
+    if (result.denied === "proof" && op.action === "test")
+      throw new AppError(409, "proof", "Could not match this passkey. Start a new test.");
+    if (result.denied === "proof")
+      throw new AppError(409, "proof", "Verify with a different passkey and try again.");
+    if (op.action === "list" && result.keys) return result.keys;
+    if ((op.action === "challenge" || op.action === "testChallenge") && result.options) return result.options;
+    throw refused();
+  } catch (error) {
+    if (op.action === "test")
+      await record("bundled.test_passkey_failed", "Could not verify a passkey test", audit);
+    if (op.action === "remove" || op.action === "rename")
+      await record("bundled." + op.action + "_passkey_failed", "Could not confirm a passkey change", audit);
+    throw error;
   }
-  if (!result.success || result.data.denied === "service")
-    throw new AppError(
-      503,
-      "identity_unavailable",
-      "Could not check passkeys. Refresh the list and try again.",
-    );
-  if (result.data.denied === "passkey") throw reauth();
-  if (result.data.denied === "spare")
-    throw new AppError(409, "spare", "Set up another passkey before removing this one.");
-  if (result.data.denied === "proof" && op.action === "test")
-    throw new AppError(409, "proof", "Could not match this passkey. Start a new test.");
-  if (result.data.denied === "proof")
-    throw new AppError(409, "proof", "Verify with a different passkey and try again.");
-  if (op.action === "list" && result.data.keys) return result.data.keys;
-  if ((op.action === "challenge" || op.action === "testChallenge") && result.data.options)
-    return result.data.options;
-  throw refused();
 }
 bundledSelf.get("/me/passkeys", ownSession, manageLimit, async (c) =>
   c.json(await manageKey(c.get("own"), { action: "list" })),
