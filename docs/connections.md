@@ -293,6 +293,8 @@ token. Note the SCIM base URL that `/Users` and `/Groups` follow.
 - Deactivation sends a PATCH on `active`; if the app refuses that form, the app
   retries with the value form. In delete mode it deletes the user.
 - Group memberships change with PATCH on `/Groups/{id}`.
+- A listing that stops before the total the app announced, or repeats a page,
+  is an error. The app never takes part of a list for all of it.
 
 ## HubSpot
 
