@@ -208,6 +208,23 @@ describe("a spare passkey", () => {
     expect((await add(other)).status).toBe(200);
   });
 
+  it("says that setup is unavailable, and leaves a trace, when no usable answer comes", async () => {
+    const user = await createUser("viewer", "ada@example.invalid", { oidcSubject: "101" });
+    for (const answer of [{ denied: "service" }, { code: "short" }, {}, null]) {
+      service.call.mockResolvedValueOnce(answer);
+      const { status, body } = await add(user);
+      expect([status, body.error.code]).toEqual([503, "identity_unavailable"]);
+    }
+    service.call.mockRejectedValueOnce(new Error("Identity service refused request"));
+    expect((await add(user)).status).toBe(503);
+    service.call.mockResolvedValueOnce({ denied: "limit" });
+    expect((await add(user)).body.error.code).toBe("passkey_limit");
+    service.call.mockResolvedValueOnce({ denied: "passkey" });
+    expect((await add(user)).body.error.code).toBe("native_reauth");
+    expect(await events("bundled.add_passkey_failed")).toHaveLength(7);
+    expect(await events("bundled.add_passkey")).toHaveLength(0);
+  });
+
   it("needs a session", async () => {
     expect((await request("POST", "/api/v1/me/passkeys", { body: {}, headers: cookie })).status).toBe(401);
     expect(service.call).not.toHaveBeenCalled();

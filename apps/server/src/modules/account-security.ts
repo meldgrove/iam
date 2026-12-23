@@ -56,22 +56,45 @@ const unavailable = () =>
     "Could not check email verification. Refresh the page and try again.",
   );
 
-async function emailAction(
+export const reauth = () => new AppError(403, "native_reauth", "Verify your passkey again.");
+
+/**
+ * An action of the credential service on the person's own account. Without a
+ * usable answer (none, an unreadable one, or "it failed") nobody knows what
+ * happened: `unavailable` says so. The caller handles every other refusal,
+ * and audits a change that failed.
+ */
+export async function ownCredentials<T extends object>(
   { user, proof }: Own,
-  operation: { action: "email" | "sendEmail" } | { action: "verifyEmail"; code: string },
-) {
-  const result = emailResponse.safeParse(
+  operation: { action: string } & Record<string, unknown>,
+  answer: z.ZodType<T>,
+  unavailable: () => AppError,
+): Promise<T> {
+  const result = answer.safeParse(
     await identityService("/control/actions", {
       ...operation,
       subject: user.oidcSubject,
-      email: user.email,
       session: proof,
     }).catch(() => null),
   );
   if (!result.success) throw unavailable();
-  const response = result.data;
+  const denied = "denied" in result.data ? result.data.denied : undefined;
+  if (denied === "service") throw unavailable();
+  if (denied === "passkey") throw reauth();
+  return result.data;
+}
+
+async function emailAction(
+  own: Own,
+  operation: { action: "email" | "sendEmail" } | { action: "verifyEmail"; code: string },
+) {
+  const response = await ownCredentials(
+    own,
+    { ...operation, email: own.user.email },
+    emailResponse,
+    unavailable,
+  );
   if (!("denied" in response)) return response;
-  if (response.denied === "passkey") throw new AppError(403, "native_reauth", "Verify your passkey again.");
   if (response.denied === "verified")
     throw new AppError(409, "already_verified", "This email is already verified. Refresh the page.");
   if (response.denied === "code")
