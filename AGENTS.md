@@ -34,6 +34,9 @@ labels). One image runs `migrate`, `web`, `worker` and the optional `login` proc
   Django version still runs after a rollback. Migrations: `npm run db:generate`.
 - Every change by a person or the worker writes an audit event without secret
   values.
+- With bundled or native sign-in every changing route needs a fresh passkey
+  check. An exception goes into `UNCHECKED_CHANGES` (`http/middleware.ts`) with
+  its reason, and into the test that walks all routes.
 - To refuse something, throw an `AppError` (`core/errors.ts`) where the rule is,
   also in the engine: pages and commands show its message untranslated.
 - The web app sends every change with `useMutation`: when one succeeds, the

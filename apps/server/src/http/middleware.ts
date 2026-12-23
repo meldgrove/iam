@@ -42,13 +42,22 @@ export const authentication: { resolve: (c: Context<AppEnv>) => Promise<User | n
 };
 
 /**
- * Changes that need a passkey check of the last five minutes, so that a
- * session left open or stolen cannot make them. Deciding about jobs and
- * workflows counts: it can release held removals or stop an offboarding.
- * Tasks don't: closing them is everyday work. `admin/native` checks itself.
+ * Every change needs a passkey check of the last five minutes, so that a
+ * session left open or stolen cannot make it. These are the exceptions; a
+ * new route is protected until it is listed here with its reason:
+ * - tasks: closing them is everyday work;
+ * - auth: signing in and out;
+ * - me: each action checks the session itself, as strictly as it needs;
+ * - my-access: a person's own requests, which someone else decides;
+ * - admin/native: checks itself, after the sign-in mode and the role.
  */
-const SENSITIVE_CHANGES =
-  /^\/api\/v1\/(admin\/bundled|access-groups|access-requests|applications|users|api-keys|identity-requests|connections|settings|teams|profiles|people|jobs|workflows|switcher|admin\/updates)(?:\/|$)/;
+const UNCHECKED_CHANGES = [
+  /^\/api\/v1\/tasks\/[^/]+\/(complete|cancel)$/,
+  /^\/api\/v1\/auth\/(forget-account|logout|dev-login)$/,
+  /^\/api\/v1\/me\/(passkeys|passkeys\/manage|browser|email\/send|email\/verify)$/,
+  /^\/api\/v1\/my-access$/,
+  /^\/api\/v1\/admin\/native\//,
+];
 
 export const authenticate: MiddlewareHandler<AppEnv> = async (c, next) => {
   c.set("user", await authentication.resolve(c));
@@ -56,7 +65,7 @@ export const authenticate: MiddlewareHandler<AppEnv> = async (c, next) => {
     (config().IAM_NATIVE || config().IAM_BUNDLED) &&
     c.get("user") &&
     !SAFE_METHODS.has(c.req.method) &&
-    SENSITIVE_CHANGES.test(c.req.path) &&
+    !UNCHECKED_CHANGES.some((path) => path.test(c.req.path)) &&
     !(await freshNativeSession(c))
   )
     throw new AppError(403, "native_reauth", "Verify your passkey again.");
