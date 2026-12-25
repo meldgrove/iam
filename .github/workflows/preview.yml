@@ -31,7 +31,7 @@ jobs:
       id-token: write # sign the attestation
       attestations: write
       artifact-metadata: write
-    uses: meldgrove/.github/.github/workflows/release.yml@2ef9a63e0607eda4dc80504732a61c05f3b372e8
+    uses: meldgrove/.github/.github/workflows/release.yml@718f5dbeddaad73856e3d51b0707997bb673526a
     with:
       preview: true
       revision: ${{ github.event.workflow_run.head_sha }}
