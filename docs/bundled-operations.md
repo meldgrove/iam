@@ -149,7 +149,7 @@ a read-only function in the active provider database. It is safe to repeat.
 Only the control service receives the new login. It can request registration
 metadata, public keys and sign-in times by subject and passkey ID through
 that function. It has no direct access to the event tables. This depends on
-the event format of the pinned ZITADEL 4.22 build. Check the last-used times
+the event format of the pinned ZITADEL 4.23 build. Check the last-used times
 and test an older passkey before reopening. Older keys can be tested but
 still cannot authorize removal. Keep the updated settings with your backups.
 
