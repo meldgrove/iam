@@ -18,7 +18,7 @@
   "dependencies": {
     "@hono/node-server": "2.1.13",
     "@iam/shared": "*",
-    "@sentry/node": "11.27.0",
+    "@sentry/node": "11.28.0",
     "@simplewebauthn/server": "14.2.1",
     "drizzle-orm": "0.45.4",
     "hono": "4.13.26",
