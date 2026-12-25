@@ -202,7 +202,7 @@ stopped, it
 upgrades a copy of the restored provider database, switches back to
 the untouched source and upgrades that source. Each step must preserve
 the withdrawal and replacement key. This only tests rollback before
-reopening traffic. Login V2 stays on 4.22.0 throughout.
+reopening traffic. Login V2 stays on 4.22.1 throughout.
 
 ```sh
 node tests/browser/zitadel/pilot.mjs --upgrade
