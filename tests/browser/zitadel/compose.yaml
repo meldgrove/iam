@@ -1,6 +1,6 @@
 # Disposable six-app pilot. Only the proxy and operator API bind host ports.
 x-database: &database
-  image: postgres:18.6-alpine@sha256:77f585114c32fbca283dc835b0596f4e52b51b4c6662d7810b2f4084f60a1873
+  image: postgres:18.6-alpine@sha256:9ba53c7d41ea093baf5c1ba635ba5434c4f979880527d49bb7d9237d3193085b
   tmpfs: [/var/lib/postgresql]
   healthcheck:
     test: ["CMD-SHELL", "pg_isready -U postgres"]
@@ -58,7 +58,7 @@ services:
       ZITADEL_DEFAULTINSTANCE_LOGINPOLICY_HIDEPASSWORDRESET: true
   login:
     networks: [identity]
-    image: ghcr.io/zitadel/zitadel-login:v4.22.0@sha256:15f547506223991daf840057ab5e220e528e53576a8ce01f7178902901250d8f
+    image: ghcr.io/zitadel/zitadel-login:v4.22.1@sha256:a2a4cf615afddd950d775678c3dcde034f627ffecbfe325f8c9659972703e209
     user: "${PILOT_USER}"
     environment:
       ZITADEL_API_URL: http://provider.example.invalid:8080
