@@ -36,8 +36,8 @@ const run = mkdtempSync(tmpdir() + "/iam-zitadel-");
 export const vault = run + "/vault";
 // Only the explicit upgrade rehearsal starts on the previous minor.
 const upgrade = process.argv.includes("--upgrade");
-const currentProvider = "v4.22.1@sha256:51439038cac3dfeaf866581875ef38152538cc9068f66eed8066581f303cb228";
-const earlierProvider = "v4.21.0@sha256:07029b6b0690a089f4f518f6c0ef8a9b9ec30045a2514af139de4170e7b933c4";
+const currentProvider = "v4.23.2@sha256:4faf6b9c782592d2292f608baa730b9f93d24bba0104d0eb77475e7f6be95323";
+const earlierProvider = "v4.22.1@sha256:51439038cac3dfeaf866581875ef38152538cc9068f66eed8066581f303cb228";
 const project = "iam-zitadel-" + hex(6);
 const env = {
   ...process.env,

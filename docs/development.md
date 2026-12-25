@@ -202,7 +202,7 @@ stopped, it
 upgrades a copy of the restored provider database, switches back to
 the untouched source and upgrades that source. Each step must preserve
 the withdrawal and replacement key. This only tests rollback before
-reopening traffic. Login V2 stays on 4.22.1 throughout.
+reopening traffic. Login V2 stays on 4.23.2 throughout.
 
 ```sh
 node tests/browser/zitadel/pilot.mjs --upgrade
@@ -221,7 +221,7 @@ node tests/browser/zitadel/pilot.mjs --upgrade
   same accounts. The apps receive no management credentials.
 - The [provider policy](../bundled/policy.mjs) requires
   user-verified WebAuthn and removes alternate factors and upstream
-  providers. ZITADEL 4.22 shares a local sign-in switch between passwords
+  providers. ZITADEL 4.23 shares a local sign-in switch between passwords
   and passkeys. The test checks the effective settings, refuses alternate
   setup pages and verifies API refusals for service accounts.
 - One code authorizes one enrollment for five minutes. It travels only
