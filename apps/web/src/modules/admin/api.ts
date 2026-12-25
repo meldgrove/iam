@@ -51,6 +51,9 @@ export const usersQuery = { queryKey: ["users"], queryFn: () => api.get<UserRow[
 export const userQuery = (id: number) => ({
   queryKey: ["users", id],
   queryFn: () => api.get<UserRow>(`/users/${id}`),
+  // Always the saved state: a form opens with what the server has now.
+  staleTime: 0,
+  gcTime: 0,
 });
 
 /** The people an app user can be linked to. */
