@@ -1,7 +1,8 @@
 import { updateTransport } from "@/lib/update-transport";
 import type { ReactNode } from "react";
-import { UpdatesProvider } from "@meldgrove/ui/updates";
-import { useIsSuperadmin } from "@/hooks/use-me";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@meldgrove/ui/card";
+import { UpdatesProvider, UpdatesSettingsCard } from "@meldgrove/ui/updates";
+import { useMe } from "@/hooks/use-me";
 import { sessionEnded } from "@/lib/api";
 
 /**
@@ -12,12 +13,12 @@ import { sessionEnded } from "@/lib/api";
 const UPDATES_GUIDE = "https://github.com/meldgrove/iam/blob/stable/docs/updates.md";
 
 /**
- * Superadmins: the update status that the header button and the Updates page
- * share (polling, installing, following the restart). Everyone else gets
- * 403 from the routes, so nothing asks for them.
+ * The header button and settings share one poller. Bundled installations
+ * use server maintenance and have no standalone updater to poll.
  */
 export function AdminUpdates({ appName, children }: { appName: string; children: ReactNode }) {
-  if (!useIsSuperadmin()) return children;
+  const me = useMe();
+  if (me.role !== "superadmin" || me.bundledIssuer) return children;
   return (
     <UpdatesProvider
       appName={appName}
@@ -35,5 +36,25 @@ export function AdminUpdates({ appName, children }: { appName: string; children:
     >
       {children}
     </UpdatesProvider>
+  );
+}
+
+export function UpdateSettings() {
+  const { bundledIssuer, version } = useMe();
+  if (!bundledIssuer) return <UpdatesSettingsCard repairCommand="sudo ./meldgrove repair iam" />;
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle role="heading" aria-level={2}>
+          Updates
+        </CardTitle>
+        <CardDescription>
+          IAM and bundled sign-in are updated together during server maintenance.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="text-sm">
+        Installed version <span className="font-medium">{version || "Development build"}</span>
+      </CardContent>
+    </Card>
   );
 }

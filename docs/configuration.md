@@ -66,6 +66,10 @@ For external sign-in, review and apply the [staff mapping](authentication.md#the
 | `SENTRY_DSN`, `SENTRY_ENVIRONMENT`, `SENTRY_RELEASE` | empty | Error reporting. Request headers, query strings, bodies, cookies, local variables, and calls to connected apps are excluded. The release defaults to `iam@<version>`. |
 | `SENTRY_TRACES_SAMPLE_RATE` | `0` | Performance tracing share. |
 
+[Bundled sign-in](bundled-operations.md) uses server maintenance for updates.
+IAM disables the standalone updater connection even when Compose supplies
+`UPDATER_URL` and `UPDATER_TOKEN`.
+
 The Caddy example in [deployment.md](deployment.md) leaves proxy access
 logging off. If you enable access logs on a proxy, log the request path and
 omit queries and the `Referer` header there too.

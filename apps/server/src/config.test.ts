@@ -34,7 +34,10 @@ describe("config", () => {
       OIDC_CLIENT_ID: "12345",
       OIDC_CLIENT_SECRET: "test-client-secret-test-client-secret",
     };
-    expect(configWith(options)().OIDC_SCOPES).toBe("openid email profile");
+    const bundled = configWith({ ...options, UPDATER_URL: "http://updater:8080", UPDATER_TOKEN: "test" })();
+    expect(bundled.OIDC_SCOPES).toBe("openid email profile");
+    expect(bundled.UPDATER_URL).toBe("");
+    expect(bundled.UPDATER_TOKEN).toBeUndefined();
     for (const override of [
       { IAM_NATIVE: "1" },
       { OIDC_CLIENT_ID: "client" },
