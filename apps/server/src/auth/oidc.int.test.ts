@@ -283,6 +283,22 @@ describe("sign-in with OpenID Connect", () => {
     expect(location.searchParams.get("redirect_uri")).toBe(`${config().APP_URL}/oidc/callback/`);
   });
 
+  it("keeps a deep link after a single silent check and consumes the state", async () => {
+    const next = "/preferences?tab=profile#account";
+    const start = await testApp().request("/oidc/authenticate/?silent=1&next=" + encodeURIComponent(next));
+    const params = new URL(start.headers.get("location")!).searchParams;
+    expect(params.get("prompt")).toBe("none");
+    const response = await testApp().request(
+      "/oidc/callback/?error=login_required&state=" + params.get("state"),
+      {
+        headers: { cookie: "iam_oidc=" + setCookie(start, "iam_oidc") },
+      },
+    );
+    expect(response.headers.get("location")).toBe("/login?" + new URLSearchParams({ next }));
+    expect(setCookie(response, "iam_oidc")).toBe("");
+    expect(await getDb().$count(sessions)).toBe(0);
+  });
+
   it("shows the unavailable page while the provider is down", async () => {
     provider.discovery = new TypeError("fetch failed", { cause: new Error("down") });
     const response = await authenticate();

@@ -30,7 +30,7 @@ export async function requireSignIn({
     await context.queryClient.ensureQueryData(meQuery);
   } catch (error) {
     if (error instanceof ApiError && error.status === 401) {
-      throw redirect({ to: "/login", search: { next: location.href } });
+      throw redirect({ to: "/login", search: { next: location.href, auto: true } });
     }
     throw error;
   }

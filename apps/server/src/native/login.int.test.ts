@@ -431,6 +431,23 @@ describe("passkey issuer", () => {
       const resume = new URL((JSON.parse(done.body) as { url: string }).url);
       expect(await owner.follow(resume.pathname)).toMatch(signedIn);
 
+      // A different registered app can use the existing login on its first visit.
+      const second = await saveClient(actor, {
+        name: "Second",
+        redirectUri: "https://second.example.invalid/callback",
+        logoutUri: "https://second.example.invalid/logout",
+        backchannelUri: null,
+        rules: [{ source: "team", id: team.id, groups: [] }],
+        scopes: ["openid"],
+      });
+      const silent = new URL(authorize, ISSUER);
+      silent.searchParams.set("client_id", second.id);
+      silent.searchParams.set("redirect_uri", "https://second.example.invalid/callback");
+      silent.searchParams.set("prompt", "none");
+      const check = silent.pathname + silent.search;
+      expect(await browser(address.port).follow(check)).toContain("error=login_required");
+      expect(await owner.follow(check)).toMatch(/^https:\/\/second\.example\.invalid\/callback\?code=/);
+
       // A site on a sibling subdomain can set cookies for the parent domain. It
       // starts a sign-in itself and plants that sign-in's cookie in someone's browser.
       const attacker = browser(address.port);

@@ -10,7 +10,7 @@ import { hasRole, jsonBody, requireRole } from "../http/middleware";
 import { notFound } from "../core/errors";
 import { accountUrl, providerLogoutUrl } from "../auth/oidc";
 import { activePolicy, devLoginEnabled } from "../auth/policy";
-import { endSession, startSession } from "../auth/session";
+import { currentSession, endSession, startSession } from "../auth/session";
 import { forgetAccount, rememberedAccount } from "../auth/remembered-account";
 import { loadSettings } from "../engine/settings";
 import { countOf } from "./rows";
@@ -22,7 +22,10 @@ router.get("/auth-config", async (c) => {
   const body: AuthConfig = {
     appName: "Meldgrove IAM",
     ...(settings.IAM_BUNDLED ? { myAccess: true, rememberedLogin: (await rememberedAccount(c))?.login } : {}),
-    signedIn: c.get("user") !== null,
+    // A personal session can return only to My access. It cannot enter the staff app.
+    signedIn:
+      c.get("user") !== null ||
+      (settings.IAM_BUNDLED && c.req.query("personal") === "1" && !!(await currentSession(c, true))),
     providerName: settings.oidcProviderName,
     oidcEnabled: Boolean(await activePolicy()),
     devLogin: await devLoginEnabled(),

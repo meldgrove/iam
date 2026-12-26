@@ -121,6 +121,24 @@ export function createProvider() {
       }
       return fetch(input, init);
     },
+    // A first visit normally goes through login.ts for automatic consent.
+    // prompt=none cannot open that interaction. Apply the same scope check
+    // here, after findAccount has admitted this person to this client.
+    async loadExistingGrant({ oidc }) {
+      if (!oidc.client || !oidc.session) return;
+      const id = oidc.client.clientId;
+      const saved = oidc.result?.consent?.grantId ?? oidc.session.grantIdFor(id);
+      if (saved) return oidc.provider.Grant.find(saved);
+      const sub = oidc.account?.accountId;
+      if (!sub || oidc.params?.prompt !== "none") return;
+      const client = await registration(id);
+      const scopes = [...oidc.requestParamScopes];
+      if (!client || !scopes.every((scope) => client.scopes.includes(scope))) return;
+      const grant = new oidc.provider.Grant({ clientId: id, accountId: sub });
+      grant.addOIDCScope(scopes.join(" "));
+      await grant.save();
+      return grant;
+    },
     interactions: {
       url(ctx, interaction) {
         const options = { secure, httpOnly: true, sameSite: "lax", path: "/", signed: false } as const;

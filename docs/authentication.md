@@ -7,6 +7,16 @@ Start with [ZITADEL](bundled.md) for a new installation. Existing
 [IAM passkey installations](native-login.md) keep their issuer. The external provider setup
 and migration instructions below apply to direct external sign-in.
 
+Opening a protected page without a local session checks the shared
+login once. With an active login and access to IAM, the requested
+page opens directly. Otherwise sign in or check the error shown.
+The app switcher, bookmarks and direct links work the same way.
+
+For account choices such as **Remember this account** or **My access**,
+open `/login` directly. Bundled ZITADEL can show its username page when
+a protected page opens without an active login. **Sign out** ends the
+shared login when the provider supports it.
+
 ## Roles
 
 | Role | May |
