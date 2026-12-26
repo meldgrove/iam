@@ -2,7 +2,12 @@ import { toast } from "sonner";
 import { api } from "./api";
 import { queryClient } from "./query";
 
+// Keep a failed sign-out retryable even if a background request gets a 401.
+// Successful sign-out or a new explicit sign-in leaves this document.
+export let signingOut = false;
+
 export async function signOut() {
+  signingOut = true;
   const result = await api
     .post<{ redirect: string; idToken?: string; postLogout?: string }>("/auth/logout")
     .catch(() => null);

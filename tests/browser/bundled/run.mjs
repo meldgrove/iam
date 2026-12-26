@@ -842,10 +842,17 @@ async function test() {
   await person.page.getByRole("checkbox", { name: "Remember this account on this browser" }).check();
   await person.page.getByRole("button", { name: "My access" }).click();
   await person.page.waitForURL(iam + "/my-access");
+  await person.page.getByRole("heading", { name: "My access", exact: true }).waitFor();
   await api(person, "auth/logout", {});
   await person.page.goto(iam + "/login");
   await person.page.getByRole("button", { name: "Continue as " + member.login }).click();
   await person.page.waitForURL(iam + "/my-access");
+  await person.page.getByRole("heading", { name: "My access", exact: true }).waitFor();
+  const assertions = person.assertions();
+  await person.page.context().clearCookies({ name: "__Host-iam_session" });
+  await person.page.goto(iam + "/my-access");
+  await person.page.getByRole("heading", { name: "My access", exact: true }).waitFor();
+  assert.equal(person.assertions(), assertions);
   await api(person, "me", null, 401);
   assert.equal((await api(person, "my-access")).passkeysOnly, true);
   await api(person, "my-access", { cancel: 1 }, 403);

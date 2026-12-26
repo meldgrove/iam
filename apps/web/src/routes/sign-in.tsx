@@ -13,36 +13,47 @@ import { Spinner } from "@meldgrove/ui/spinner";
 import { CheckboxField } from "@/components/form-fields";
 import { authConfigQuery, DEFAULT_APP_NAME, useAuthConfig } from "@/lib/auth-config";
 import { api, apiUrl, errorMessage } from "@/lib/api";
+import { signingOut } from "@/lib/sign-out";
 import { REPOSITORY_URL } from "@/lib/repository";
 import { rootRoute } from "./root";
 
 const TAGLINE = "People, access profiles, onboarding and offboarding across your connected apps.";
 
 const searchSchema = z.object({
+  auto: z.boolean().optional().catch(undefined),
   next: z.string().optional().catch(undefined),
   error: z.enum(["denied", "unavailable"]).optional().catch(undefined),
 });
 
 /** Only paths of this app, never another origin. */
 export function safeNext(target: string | undefined): string {
-  return target &&
-    target.startsWith("/") &&
-    !target.startsWith("//") &&
-    !target.startsWith("/\\") &&
-    !target.startsWith("/login")
-    ? target
-    : "/";
+  if (!target?.startsWith("/") || target.startsWith("//") || target.includes("\\")) return "/";
+  const resolved = URL.parse(target, window.location.origin);
+  if (
+    !resolved ||
+    resolved.origin !== window.location.origin ||
+    resolved.pathname.startsWith("/login") ||
+    resolved.pathname.startsWith("//")
+  )
+    return "/";
+  return target;
 }
 
 /** Sends the browser away from a sign-in page when a session exists already. */
 async function leaveWhenSignedIn(next: string | undefined) {
   // The public settings say whether a session came along: no 401 for people who are signed out.
-  const response = await fetch(apiUrl("/auth-config"), {
-    credentials: "same-origin",
-    headers: { accept: "application/json" },
-  }).catch(() => null);
-  const config = response?.ok ? ((await response.json()) as { signedIn?: boolean }) : null;
-  if (config?.signedIn) throw redirect({ to: safeNext(next) });
+  const response = await fetch(
+    apiUrl("/auth-config", next === "/my-access" ? { personal: "1" } : undefined),
+    {
+      credentials: "same-origin",
+      headers: { accept: "application/json" },
+    },
+  ).catch(() => null);
+  const config = response?.ok
+    ? ((await response.json()) as { signedIn?: boolean; oidcEnabled?: boolean })
+    : null;
+  if (config?.signedIn) throw redirect({ href: safeNext(next), replace: true });
+  return config?.oidcEnabled;
 }
 
 function BundledSignIn(props: { provider: string; next: string; login?: string }) {
@@ -160,7 +171,14 @@ export const signInRoute = createRoute({
   path: "/login",
   validateSearch: searchSchema,
   // With an error to show, the page stays, signed in or not (a refused switch of accounts).
-  beforeLoad: ({ search }) => (search.error ? undefined : leaveWhenSignedIn(search.next)),
+  beforeLoad: async ({ search, preload }) => {
+    if (search.error || preload) return;
+    const enabled = await leaveWhenSignedIn(search.next);
+    // Only check on the way to a protected page. Never retry a callback or sign-out.
+    if (signingOut || !enabled || !search.next || !search.auto) return;
+    const query = new URLSearchParams({ next: safeNext(search.next), silent: "1" });
+    throw redirect({ href: "/oidc/authenticate/?" + query, reloadDocument: true, replace: true });
+  },
   component: SignInPage,
 });
 

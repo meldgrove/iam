@@ -35,6 +35,7 @@ const MAX_STATES = 5;
 type StoredState = SignInState & {
   expires: number;
   revision: string;
+  silent?: boolean;
   remember?: boolean;
   selectedSubject?: string;
 };
@@ -96,6 +97,7 @@ export function signInRoutes() {
       // elsewhere must never cause the browser to remember a sign-in.
       const choice = policy.policy.bundled && c.req.method === "POST" ? c.req.query("account") : undefined;
       const reauth = c.req.query("reauth") === "1";
+      const silent = c.req.method === "GET" && !reauth && c.req.query("silent") === "1";
       const next = safeNext(c.req.query("next"));
       let selected;
       if (choice === "continue") selected = await rememberedAccount(c);
@@ -107,11 +109,13 @@ export function signInRoutes() {
         selected && !selected.iam_access && next === "/" ? "/my-access" : next,
         reauth || choice === "continue" || choice === "other",
         selected?.login,
+        silent,
       );
       const states = [
         ...readStates(c),
         {
           ...state,
+          silent,
           revision: policy.id,
           expires: Date.now() + STATE_SECONDS * 1000,
           ...(choice === "remember" && { remember: true }),
@@ -137,8 +141,23 @@ export function signInRoutes() {
       c,
       states.filter((item) => item !== state),
     );
-    if (!state || !state.revision || state.revision !== (await activePolicy())?.id || c.req.query("error"))
+    if (!state || !state.revision || state.revision !== (await activePolicy())?.id)
       return toSignIn(c, "denied");
+    const error = c.req.query("error");
+    const checked = "/login?" + new URLSearchParams({ next: state.next });
+    if (error) {
+      if (
+        state.silent &&
+        ["login_required", "interaction_required", "account_selection_required", "consent_required"].includes(
+          error,
+        )
+      )
+        return c.redirect(checked, 302);
+      return toSignIn(
+        c,
+        error === "temporarily_unavailable" || error === "server_error" ? "unavailable" : "denied",
+      );
+    }
     let signedIn: { claims: Record<string, unknown>; idToken: string };
     try {
       // The provider redirected to the callback URL of APP_URL; behind a
@@ -163,7 +182,7 @@ export function signInRoutes() {
     });
     if (!session) return toSignIn(c, "denied");
     if (state.remember && typeof signedIn.claims.sub === "string") rememberAccount(c, signedIn.claims.sub);
-    return c.redirect(state.next, 302);
+    return c.redirect(state.silent ? checked : state.next, 302);
   });
 
   return app;
