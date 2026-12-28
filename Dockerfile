@@ -7,7 +7,7 @@
 #   migrate  apply database migrations (taking over a database of the Django version), then exit
 #   cli      operator commands, e.g. `cli settings list` (apps/server/src/cli.ts); also on the PATH
 
-FROM node:26.15.0-bookworm-slim@sha256:4a5807762790d6e489c993634938788d597859e636be4c5219f4f3690119ba2f AS base
+FROM node:26.15.1-bookworm-slim@sha256:91800df00693b328158b9ed5ed77eb28d63afdba500fed37789eed57dc17e214 AS base
 WORKDIR /app
 COPY package.json package-lock.json ./
 COPY apps/server/package.json apps/server/
@@ -45,7 +45,7 @@ FROM base AS prod-deps
 # optional peers (vitest, drizzle-kit, esbuild): the server needs none of them.
 RUN npm ci --omit=dev --omit=optional --workspace @iam/server --include-workspace-root=false --no-audit --no-fund
 
-FROM node:26.15.0-bookworm-slim@sha256:4a5807762790d6e489c993634938788d597859e636be4c5219f4f3690119ba2f AS runtime
+FROM node:26.15.1-bookworm-slim@sha256:91800df00693b328158b9ed5ed77eb28d63afdba500fed37789eed57dc17e214 AS runtime
 # The user of the Django version (uid 10001), which compose.yaml's backup
 # agent runs as too.
 RUN groupadd --gid 10001 iam && useradd --uid 10001 --gid iam --no-create-home --shell /usr/sbin/nologin iam
