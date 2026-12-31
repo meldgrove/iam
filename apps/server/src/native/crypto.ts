@@ -17,17 +17,18 @@ export function signingKeys() {
     throw new Error("NATIVE_SIGNING_KEYS must contain a private signing key and distinct key IDs");
   }
 }
-const named = { use: z.literal("sig"), kid: z.string().min(1), d: z.string().optional() };
+const text = z.string().min(1);
+const named = { use: z.literal("sig"), kid: text, d: text.optional() };
 const rsa = {
   ...named,
   kty: z.literal("RSA"),
   n: z.string().min(342),
-  e: z.string(),
-  p: z.string().optional(),
-  q: z.string().optional(),
-  dp: z.string().optional(),
-  dq: z.string().optional(),
-  qi: z.string().optional(),
+  e: text,
+  p: text.optional(),
+  q: text.optional(),
+  dp: text.optional(),
+  dq: text.optional(),
+  qi: text.optional(),
 };
 /** One kind of key per algorithm in SIGNING_ALGORITHMS, which every Meldgrove app accepts. */
 const signingKey = z.discriminatedUnion("alg", [
@@ -38,15 +39,15 @@ const signingKey = z.discriminatedUnion("alg", [
     ...named,
     kty: z.literal("EC"),
     crv: z.literal("P-256"),
-    x: z.string(),
-    y: z.string(),
+    x: text,
+    y: text,
   }),
   z.object({
     alg: z.literal("EdDSA"),
     ...named,
     kty: z.literal("OKP"),
     crv: z.literal("Ed25519"),
-    x: z.string(),
+    x: text,
   }),
 ]);
 

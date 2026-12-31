@@ -17,11 +17,15 @@ const SECRETS: SecretColumn[] = [
 /** `cli rotate-secrets`: encrypts stored secrets again with the first key in ENCRYPTION_KEY. */
 export async function runRotateSecrets(args: string[], io: Io): Promise<number> {
   if (args.length > 0) throw new UsageError("rotate-secrets takes no arguments.");
-  // First: a run that stops halfway has changed secrets too.
-  await record("connection.secrets_rotated", "Encrypted stored secrets again with the first key", {
-    actor: operator("cli rotate-secrets"),
-  });
+  const actor = operator("cli rotate-secrets");
+  // Before the first change: a run that stops halfway has changed secrets too.
+  await record("connection.secrets_rotation_started", "Started to encrypt stored secrets again", { actor });
   const { lines, done } = describeRotation(await rotateSecrets(getPool(), SECRETS, storedSecrets));
+  await record(
+    done ? "connection.secrets_rotated" : "connection.secrets_rotation_incomplete",
+    done ? lines[0]! : lines.join(" "),
+    { actor },
+  );
   (done ? io.out : io.err)(`${lines.join("\n")}\n`);
   return done ? 0 : 1;
 }

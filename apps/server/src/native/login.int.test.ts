@@ -280,28 +280,37 @@ describe("passkey issuer", () => {
     expect(() => createProvider()).toThrow("must contain a private signing key");
   });
   it("refuses a damaged signing key without showing it", () => {
-    const { x, y, d, ...jwk } = generateKeyPairSync("ec", { namedCurve: "P-256" }).privateKey.export({
-      format: "jwk",
+    const make = (type: "ec" | "ed25519" | "rsa", options: object, alg: string) => ({
+      ...generateKeyPairSync(type as "rsa", options as { modulusLength: number }).privateKey.export({
+        format: "jwk",
+      }),
+      alg,
+      use: "sig",
+      kid: "next",
     });
-    for (const damaged of [
-      { x: "", y, d },
-      { x, y: "", d },
-      { x, y, d: "AA" },
-      { x: y, y: x },
-    ]) {
-      const all = [
-        ...(JSON.parse(Buffer.from(keys, "base64url").toString()) as object[]),
-        { ...jwk, ...damaged, kid: "next", alg: "ES256", use: "sig" },
-      ];
-      overrideConfigForTests({ NATIVE_SIGNING_KEYS: Buffer.from(JSON.stringify(all)).toString("base64url") });
-      let error: unknown;
+    const ec = make("ec", { namedCurve: "P-256" }, "ES256");
+    const ed = make("ed25519", {}, "EdDSA");
+    const rsa = make("rsa", { modulusLength: 2048 }, "RS256");
+    const damaged = [
+      ...[{ x: "" }, { y: "" }, { d: "AA" }, { x: ec.y, y: ec.x }].map((change) => ({ ...ec, ...change })),
+      { ...ed, x: "" },
+      { ...rsa, e: "" },
+      { ...rsa, qi: "" },
+      { ...rsa, p: undefined },
+    ];
+    for (const key of damaged) {
+      overrideConfigForTests({
+        NATIVE_SIGNING_KEYS: Buffer.from(JSON.stringify([key])).toString("base64url"),
+      });
+      let error: Error | undefined;
       try {
         createProvider();
       } catch (thrown) {
-        error = thrown;
+        error = thrown as Error;
       }
-      expect(error).toMatchObject({ message: expect.stringContaining("must contain a private signing key") });
-      expect((error as Error).cause).toBeUndefined();
+      expect(error).toBeInstanceOf(Error);
+      expect(error!.cause).toBeUndefined();
+      expect(error!.message).not.toContain(key.d);
     }
   });
   it("does not add an absent client to the session during browser sign-out", () => {
