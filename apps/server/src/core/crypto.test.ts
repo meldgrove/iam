@@ -70,12 +70,16 @@ describe("crypto", () => {
     expect(encrypt("secret")).toMatch(/^v2:/);
   });
 
-  it("moves a secret to the first key", () => {
+  it("moves a secret to the first key and to v2", () => {
     const [old, fresh] = [generateKey(), generateKey()];
     const stored = envelope(FORMATS, "v2").encrypt([Buffer.from(old, "base64url")], "secret");
     overrideConfigForTests({ encryptionKeys: [fresh, old] });
     expect(decrypt(stored)).toBe("secret");
-    expect(storedSecrets.renew(stored)).toMatch(/^v2:/);
+    const renewed = storedSecrets.renew(stored);
+    overrideConfigForTests({ encryptionKeys: [PYTHON_KEY] });
+    expect(storedSecrets.renew(PYTHON_TOKEN)).toMatch(/^v2:/);
+    overrideConfigForTests({ encryptionKeys: [fresh] });
+    expect(decrypt(renewed)).toBe("secret");
     expect(() => decrypt("v9:from-the-future")).toThrow(SecretUnreadable);
   });
 });
