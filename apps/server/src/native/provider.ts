@@ -35,11 +35,21 @@ export function flowCookie(uid: string): string {
   return (config().oidcIssuer.startsWith("https:") ? "__Host-mg_flow." : "mg_flow.") + uid;
 }
 
+/** The library's errors about a signing key carry the key as their cause. */
+function withoutCause(...options: ConstructorParameters<typeof Provider>) {
+  try {
+    return new Provider(...options);
+  } catch (error) {
+    // eslint-disable-next-line preserve-caught-error -- the cause can hold the key
+    throw new Error(error instanceof Error ? error.message : "The sign-in provider cannot start");
+  }
+}
+
 export function createProvider() {
   const settings = config();
   const issuer = settings.oidcIssuer;
   const secure = issuer.startsWith("https:");
-  const provider = new Provider(issuer, {
+  const provider = withoutCause(issuer, {
     adapter: Store,
     enableHttpPostMethods: true,
     jwks: { keys: signingKeys() },

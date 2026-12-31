@@ -8,13 +8,16 @@ import { makePerson, makeTeam, makeUser, useEngineFixtures } from "../test/fixtu
 import { authenticate, beginAuthentication, beginEnrollment, creationOptions, register } from "./passkeys";
 import { createProvider, matchesLogoutSession } from "./provider";
 import { seal, open } from "./crypto";
+import { acceptedAlgorithm, SIGNING_ALGORITHMS } from "../core/signing";
 import { changeIdentity, enrollPerson } from "./enrollment";
 import { browserActive, revisions, Store } from "./store";
 import { accountSettings, beginChange, finishChange, saveChange } from "./account";
 import { saveClient } from "./clients";
 import { loginServer, status } from "./login";
 import { once } from "node:events";
-import { request } from "node:http";
+import { createServer, request } from "node:http";
+import type { AddressInfo } from "node:net";
+import { createLocalJWKSet, decodeProtectedHeader, jwtVerify, type JSONWebKeySet } from "jose";
 import * as directory from "./directory";
 import * as passkeys from "./passkeys";
 import { watchAccess } from "./notifications";
@@ -232,6 +235,83 @@ describe("passkey issuer", () => {
     const ciphertext = seal("Session:one", { credential: "private" });
     expect(() => open("Session:two", ciphertext)).toThrow();
     expect(open("Session:one", ciphertext)).toEqual({ credential: "private" });
+  });
+  it.each([
+    ["ES256", "ec", { namedCurve: "P-256" }],
+    ["EdDSA", "ed25519", {}],
+    ["PS256", "rsa", { modulusLength: 2048 }],
+  ] as const)(
+    "signs with the first key's algorithm (%s) and still publishes the previous key",
+    async (alg, type, options) => {
+      const jwk = generateKeyPairSync(type as "rsa", options as { modulusLength: number }).privateKey.export({
+        format: "jwk",
+      });
+      const previous = JSON.parse(Buffer.from(keys, "base64url").toString()) as object[];
+      const all = [{ ...jwk, kid: "next", alg, use: "sig" }, ...previous];
+      overrideConfigForTests({ NATIVE_SIGNING_KEYS: Buffer.from(JSON.stringify(all)).toString("base64url") });
+      const provider = createProvider();
+      const client = (await provider.Client.find("iam"))!;
+      const token = new provider.IdToken({ sub: "subject" }, { client, ctx: undefined as never });
+      const signed = await token.issue({ use: "idtoken" });
+      expect(decodeProtectedHeader(signed)).toMatchObject({ alg, kid: "next" });
+      expect(acceptedAlgorithm(signed)).toBe(true);
+      const server = createServer(provider.callback()).listen(0, "127.0.0.1");
+      try {
+        await once(server, "listening");
+        const { port } = server.address() as AddressInfo;
+        const published = await fetch(`http://127.0.0.1:${port}/jwks`).then(
+          (r) => r.json() as Promise<JSONWebKeySet>,
+        );
+        expect(published.keys.map(({ kid }) => kid)).toEqual(["next", "test"]);
+        expect(JSON.stringify(published)).not.toContain('"d":');
+        const { payload } = await jwtVerify(signed, createLocalJWKSet(published), {
+          algorithms: SIGNING_ALGORITHMS,
+        });
+        expect(payload.aud).toBe("iam");
+      } finally {
+        server.close();
+      }
+    },
+  );
+  it("refuses a signing key for an algorithm the apps do not accept", () => {
+    const jwk = generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey.export({ format: "jwk" });
+    const all = [{ ...jwk, kid: "next", alg: "RS384", use: "sig" }];
+    overrideConfigForTests({ NATIVE_SIGNING_KEYS: Buffer.from(JSON.stringify(all)).toString("base64url") });
+    expect(() => createProvider()).toThrow("must contain a private signing key");
+  });
+  it("refuses a damaged signing key without showing it", () => {
+    const make = (type: "ec" | "ed25519" | "rsa", options: object, alg: string) => ({
+      ...generateKeyPairSync(type as "rsa", options as { modulusLength: number }).privateKey.export({
+        format: "jwk",
+      }),
+      alg,
+      use: "sig",
+      kid: "next",
+    });
+    const ec = make("ec", { namedCurve: "P-256" }, "ES256");
+    const ed = make("ed25519", {}, "EdDSA");
+    const rsa = make("rsa", { modulusLength: 2048 }, "RS256");
+    const damaged = [
+      ...[{ x: "" }, { y: "" }, { d: "AA" }, { x: ec.y, y: ec.x }].map((change) => ({ ...ec, ...change })),
+      { ...ed, x: "" },
+      { ...rsa, e: "" },
+      { ...rsa, qi: "" },
+      { ...rsa, p: undefined },
+    ];
+    for (const key of damaged) {
+      overrideConfigForTests({
+        NATIVE_SIGNING_KEYS: Buffer.from(JSON.stringify([key])).toString("base64url"),
+      });
+      let error: Error | undefined;
+      try {
+        createProvider();
+      } catch (thrown) {
+        error = thrown as Error;
+      }
+      expect(error).toBeInstanceOf(Error);
+      expect(error!.cause).toBeUndefined();
+      expect(error!.message).not.toContain(key.d);
+    }
   });
   it("does not add an absent client to the session during browser sign-out", () => {
     const provider = createProvider();

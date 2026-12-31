@@ -1,13 +1,10 @@
 import type { ReadStream } from "node:tty";
-import { eq, ne } from "drizzle-orm";
 import { closeDb } from "./db/client";
 import { runMigrations } from "./db/migrate";
 import { runNative } from "./cli/native";
-import { connections, nativeClients } from "./db/schema";
-import { atomic, q } from "./db/tx";
-import { generateKey, rotate } from "./core/crypto";
+import { runRotateSecrets } from "./cli/rotate-secrets";
+import { generateKey } from "./core/crypto";
 import { runStaff } from "./cli/staff";
-import { operator, record } from "./engine/audit";
 import { seedDemo } from "./engine/demo";
 import { config } from "./config";
 import { adapterNames, runSettings, SETTING_NAMES } from "./cli/settings";
@@ -61,7 +58,7 @@ const HELP = `Meldgrove IAM operator commands. On a server: docker compose run -
   staff apply --review HASH                  apply the same reviewed mapping
   staff rollback --revision UUID             restore the previous provider mapping
   generate-key                               print a new ENCRYPTION_KEY value
-  rotate-secrets                             re-encrypt connection secrets with the first ENCRYPTION_KEY
+  rotate-secrets                             encrypt stored secrets again with the first ENCRYPTION_KEY
   migrate                                    apply database migrations
   seed-demo [--admin-email <address>]        demo data (development only)
   help                                       this list
@@ -139,36 +136,6 @@ function option(args: string[], name: string): string | undefined {
   return index === -1 ? undefined : args[index + 1];
 }
 
-async function rotateSecrets() {
-  let count = 0;
-  let clients = 0;
-  await atomic(async () => {
-    const rows = await q().select().from(connections).where(ne(connections.secretData, "")).for("update");
-    for (const connection of rows) {
-      await q()
-        .update(connections)
-        .set({ secretData: rotate(connection.secretData) })
-        .where(eq(connections.id, connection.id));
-      count += 1;
-    }
-    const registrations = await q().select().from(nativeClients).for("update");
-    for (const client of registrations) {
-      await q()
-        .update(nativeClients)
-        .set({ secret: rotate(client.secret) })
-        .where(eq(nativeClients.id, client.id));
-      clients++;
-    }
-    await record(
-      "connection.secrets_rotated",
-      `Re-encrypted the secrets of ${count} connection(s) and ${clients} native client(s)`,
-      { actor: operator("cli rotate-secrets") },
-    );
-  });
-  if (clients) process.stdout.write(`Re-encrypted ${clients} native client secret(s).\n`);
-  process.stdout.write(`Re-encrypted the secrets of ${count} connection(s).\n`);
-}
-
 async function main(args: string[]) {
   const [command, ...rest] = args;
   switch (command) {
@@ -182,7 +149,8 @@ async function main(args: string[]) {
       process.exitCode = await runStaff(rest, processIo);
       return;
     case "rotate-secrets":
-      return rotateSecrets();
+      process.exitCode = await runRotateSecrets(rest, processIo);
+      return;
     case "migrate":
       return runMigrations();
     case "seed-demo":

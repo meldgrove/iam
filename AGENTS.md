@@ -33,6 +33,10 @@ labels). One image runs `migrate`, `web`, `worker` and the optional `login` proc
   Django version (`db/schema.ts`); `db/django.ts` takes over a Django database
   in place. Add columns to existing tables with a database default, so the
   Django version still runs after a rollback. Migrations: `npm run db:generate`.
+- Stored secrets are encrypted with `core/crypto.ts`. Name a new column with
+  them in `cli/rotate-secrets.ts`. Keep `core/envelope.ts`,
+  `core/rotate-secrets.ts`, `core/signing.ts` and `core/envelope-vectors.json`
+  the same as in the other Meldgrove apps.
 - Every change by a person or the worker writes an audit event without secret
   values.
 - With bundled or native sign-in every changing route needs a fresh passkey
