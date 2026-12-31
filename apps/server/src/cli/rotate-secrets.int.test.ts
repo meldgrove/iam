@@ -92,6 +92,22 @@ describe("cli rotate-secrets", () => {
     expect(await sealedValues()).toEqual(before);
   });
 
+  it("records a run that an error stops", async () => {
+    await seed();
+    overrideConfigForTests({ encryptionKeys: [NEW, OLD] });
+    await getPool().query("ALTER TABLE native_client RENAME TO native_client_gone");
+    try {
+      await expect(rotate()).rejects.toThrow("native_client");
+    } finally {
+      await getPool().query("ALTER TABLE native_client_gone RENAME TO native_client");
+    }
+    const events = await q()
+      .select()
+      .from(auditEvents)
+      .where(eq(auditEvents.action, "connection.secrets_rotation_incomplete"));
+    expect(events).toHaveLength(1);
+  });
+
   it("reports a damaged secret", async () => {
     await seed();
     await getPool().query("UPDATE iam_connection SET secret_data = substr(secret_data, 2)");

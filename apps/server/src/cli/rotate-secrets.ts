@@ -20,7 +20,13 @@ export async function runRotateSecrets(args: string[], io: Io): Promise<number> 
   const actor = operator("cli rotate-secrets");
   // Before the first change: a run that stops halfway has changed secrets too.
   await record("connection.secrets_rotation_started", "Started to encrypt stored secrets again", { actor });
-  const { lines, done } = describeRotation(await rotateSecrets(getPool(), SECRETS, storedSecrets));
+  const rotation = await rotateSecrets(getPool(), SECRETS, storedSecrets).catch(async (error: unknown) => {
+    const summary = "Stopped with an error; some secrets may be encrypted again";
+    // The error that stopped the run counts, also when the database is gone.
+    await record("connection.secrets_rotation_incomplete", summary, { actor }).catch(() => undefined);
+    throw error;
+  });
+  const { lines, done } = describeRotation(rotation);
   await record(
     done ? "connection.secrets_rotated" : "connection.secrets_rotation_incomplete",
     done ? lines[0]! : lines.join(" "),
