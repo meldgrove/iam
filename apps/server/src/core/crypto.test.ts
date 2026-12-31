@@ -62,20 +62,20 @@ describe("crypto", () => {
     expect(secretsOf({ secretData: PYTHON_TOKEN })).toEqual({ token: "made by Python" });
   });
 
-  it("opens the examples shared by all Meldgrove apps, and writes the format earlier releases read", () => {
+  it("opens the examples shared by all Meldgrove apps, and writes v2", () => {
     for (const { key, plain, stored } of examples.vectors) {
       overrideConfigForTests({ encryptionKeys: [key] });
       expect(decrypt(stored)).toBe(plain);
     }
-    expect(encrypt("secret")).toMatch(/^gAAAA/);
+    expect(encrypt("secret")).toMatch(/^v2:/);
   });
 
-  it("reads what a later release writes, also after a key change", () => {
+  it("moves a secret to the first key", () => {
     const [old, fresh] = [generateKey(), generateKey()];
     const stored = envelope(FORMATS, "v2").encrypt([Buffer.from(old, "base64url")], "secret");
     overrideConfigForTests({ encryptionKeys: [fresh, old] });
     expect(decrypt(stored)).toBe("secret");
-    expect(storedSecrets.renew(stored)).toMatch(/^gAAAA/);
+    expect(storedSecrets.renew(stored)).toMatch(/^v2:/);
     expect(() => decrypt("v9:from-the-future")).toThrow(SecretUnreadable);
   });
 });

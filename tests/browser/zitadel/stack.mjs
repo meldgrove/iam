@@ -2,7 +2,7 @@ import pins from "../bundled/pins.json" with { type: "json" };
 import { rotate } from "../../../bundled/rotate.mjs";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, hkdfSync, randomBytes } from "node:crypto";
 import {
   existsSync,
   chmodSync,
@@ -226,14 +226,33 @@ export function people(...args) {
 // session (Fernet, apps/server/src/core/crypto.ts). The SQL under test belongs
 // to the bundled sign-in, which keeps the token readable: so does the trigger
 // in sessions.sql, with this function.
-function readableToken() {
-  const key = Buffer.from(env.IAM_KEY, "base64url").subarray(16).toString("hex");
+/** Lets the database read a stored ID token, as IAM writes it (v2: AES-256-GCM) and as earlier releases did (Fernet). */
+export function readableToken(ikm = Buffer.from(env.IAM_KEY, "base64url")) {
+  const fernet = ikm.subarray(16).toString("hex");
+  const v2 = Buffer.from(hkdfSync("sha256", ikm, "", "meldgrove secret v2", 32)).toString("hex");
   return `CREATE EXTENSION pgcrypto;
-    CREATE FUNCTION pilot_token(stored text) RETURNS text LANGUAGE sql AS $$
-      SELECT convert_from(decrypt_iv(substring(raw FROM 26 FOR length(raw) - 57), '\\x${key}',
-        substring(raw FROM 10 FOR 16), 'aes-cbc/pad:pkcs'), 'UTF8')
-      FROM (SELECT decode(translate(stored, '-_', '+/'), 'base64') AS raw) AS token
-    $$;\n`;
+    CREATE FUNCTION pilot_token(stored text) RETURNS text LANGUAGE plpgsql AS $$
+    DECLARE
+      encoded text := translate(split_part(stored, ':', 3), '-_', '+/');
+      raw bytea; body bytea; pad bytea;
+    BEGIN
+      IF stored NOT LIKE 'v2:%' THEN
+        raw := decode(translate(stored, '-_', '+/'), 'base64');
+        RETURN convert_from(decrypt_iv(substring(raw FROM 26 FOR length(raw) - 57), '\\x${fernet}',
+          substring(raw FROM 10 FOR 16), 'aes-cbc/pad:pkcs'), 'UTF8');
+      END IF;
+      -- pgcrypto has no GCM: its text is XORed with the encrypted counter, from 2 on. The tag is not checked.
+      raw := decode(encoded || repeat('=', (4 - length(encoded) % 4) % 4), 'base64');
+      body := substring(raw FROM 13 FOR length(raw) - 28);
+      FOR i IN 0..length(body) - 1 LOOP
+        IF i % 16 = 0 THEN
+          pad := encrypt(substring(raw FROM 1 FOR 12) || decode(lpad(to_hex(i / 16 + 2), 8, '0'), 'hex'),
+            '\\x${v2}', 'aes-ecb/pad:none');
+        END IF;
+        body := set_byte(body, i, get_byte(body, i) # get_byte(pad, i % 16));
+      END LOOP;
+      RETURN convert_from(body, 'UTF8');
+    END $$;\n`;
 }
 
 export function sql(app, statement) {
