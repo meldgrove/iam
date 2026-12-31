@@ -8,10 +8,10 @@ import { fernet } from "./fernet";
  * keys, separated by commas: the first one encrypts, every key decrypts. How
  * to change a key: docs/configuration.md.
  *
- * Written in the format of the Django version. A later release writes `v2`,
- * once every installation runs a release that reads it.
+ * Also reads Fernet, the format of the Django version. A new format is read by
+ * one release before a later one writes it, so a rollback can read everything.
  */
-const secrets = envelope({ ...FORMATS, fernet }, "fernet");
+const secrets = envelope({ ...FORMATS, fernet }, "v2");
 
 /** A stored secret was encrypted with a key that is no longer configured. */
 export class SecretUnreadable extends Error {
