@@ -432,7 +432,13 @@ describe("sign-in with OpenID Connect", () => {
       const query = new URLSearchParams(provider.authorize(url));
       return completeSignIn(new URL(`${callbackUrl()}?${query}`), state);
     };
-    for (const signer of [{}, { algorithm: "ES256", key: provider.ecKey }])
+    const { ecKey, edKey } = provider;
+    for (const signer of [
+      { algorithm: "RS256" },
+      { algorithm: "PS256" },
+      { algorithm: "ES256", key: ecKey },
+      { algorithm: "EdDSA", key: edKey },
+    ])
       expect((await complete(signer)).claims).toMatchObject({ sub: "subject-1" });
     await expect(complete({ algorithm: "RS384" })).rejects.toThrow();
     await expect(

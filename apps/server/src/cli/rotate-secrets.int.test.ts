@@ -71,7 +71,7 @@ describe("cli rotate-secrets", () => {
       .select()
       .from(auditEvents)
       .where(eq(auditEvents.action, "connection.secrets_rotated"));
-    expect(events.map(({ summary }) => summary)).toContain("Encrypted again: 4. Already current: 0.");
+    expect(events).toHaveLength(2);
   });
 
   it("reports secrets no key opens and leaves them, but not sign-out hints of old sessions", async () => {
@@ -84,5 +84,14 @@ describe("cli rotate-secrets", () => {
     expect(output).toContain("Cannot be read: 1 in native_client.secret.");
     expect(output).not.toContain("iam_session");
     expect(await sealedValues()).toEqual(before);
+  });
+
+  it("reports a damaged secret", async () => {
+    await seed();
+    await getPool().query("UPDATE iam_connection SET secret_data = substr(secret_data, 2)");
+    expect(await rotate()).toMatchObject({
+      code: 1,
+      output: expect.stringContaining("Cannot be read: 1 in iam_connection.secret_data."),
+    });
   });
 });

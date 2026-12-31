@@ -1,4 +1,11 @@
-import { createCipheriv, createDecipheriv, createHmac, randomBytes } from "node:crypto";
+import {
+  createCipheriv,
+  createDecipheriv,
+  createHmac,
+  createPrivateKey,
+  createPublicKey,
+  randomBytes,
+} from "node:crypto";
 import { z } from "zod";
 import { config } from "../config";
 
@@ -50,6 +57,8 @@ function parseKeys() {
     .parse(JSON.parse(Buffer.from(config().NATIVE_SIGNING_KEYS!, "base64url").toString()));
   if (!keys[0]?.d || new Set(keys.map((k) => k.kid)).size !== keys.length)
     throw new Error("Set a private signing key first and use distinct key IDs");
+  // A damaged key stops here: the errors of the libraries behind this carry the key.
+  for (const key of keys) (key.d ? createPrivateKey : createPublicKey)({ key, format: "jwk" });
   return keys;
 }
 export function derive(purpose: string) {

@@ -279,6 +279,31 @@ describe("passkey issuer", () => {
     overrideConfigForTests({ NATIVE_SIGNING_KEYS: Buffer.from(JSON.stringify(all)).toString("base64url") });
     expect(() => createProvider()).toThrow("must contain a private signing key");
   });
+  it("refuses a damaged signing key without showing it", () => {
+    const { x, y, d, ...jwk } = generateKeyPairSync("ec", { namedCurve: "P-256" }).privateKey.export({
+      format: "jwk",
+    });
+    for (const damaged of [
+      { x: "", y, d },
+      { x, y: "", d },
+      { x, y, d: "AA" },
+      { x: y, y: x },
+    ]) {
+      const all = [
+        ...(JSON.parse(Buffer.from(keys, "base64url").toString()) as object[]),
+        { ...jwk, ...damaged, kid: "next", alg: "ES256", use: "sig" },
+      ];
+      overrideConfigForTests({ NATIVE_SIGNING_KEYS: Buffer.from(JSON.stringify(all)).toString("base64url") });
+      let error: unknown;
+      try {
+        createProvider();
+      } catch (thrown) {
+        error = thrown;
+      }
+      expect(error).toMatchObject({ message: expect.stringContaining("must contain a private signing key") });
+      expect((error as Error).cause).toBeUndefined();
+    }
+  });
   it("does not add an absent client to the session during browser sign-out", () => {
     const provider = createProvider();
     const session = new provider.Session();

@@ -12,7 +12,8 @@ const VERSION = 0x80;
 const parts = (key: Buffer) => ({ signing: key.subarray(0, 16), encryption: key.subarray(16) });
 
 export const fernet: Format = {
-  matches: (stored) => /^gAAAA[\w-]+={0,2}$/.test(stored),
+  // Python also reads one that is wrapped into lines, and so does Buffer.
+  matches: (stored) => /^\s*gAAAA[\w\s-]+(?:=\s*){0,2}$/.test(stored),
   seal(key, plain) {
     const { signing, encryption } = parts(key);
     const header = Buffer.alloc(9);
