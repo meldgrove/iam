@@ -1,4 +1,4 @@
-import { createSecretKey } from "node:crypto";
+import { createSecretKey, generateKeyPairSync } from "node:crypto";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -21,7 +21,15 @@ import {
   useFakeProvider,
   type FakeProvider,
 } from "../test/fake-provider";
-import { discovery, providerLogoutUrl, ProviderUnavailable, resetDiscoveryCache } from "./oidc";
+import {
+  authorizationUrl,
+  callbackUrl,
+  completeSignIn,
+  discovery,
+  providerLogoutUrl,
+  ProviderUnavailable,
+  resetDiscoveryCache,
+} from "./oidc";
 import { sign, startSession, unsign } from "./session";
 
 /**
@@ -410,6 +418,28 @@ describe("sign-in with OpenID Connect", () => {
     overrideConfigForTests({ OIDC_SIGN_ALGO: "RS512" });
     resetDiscoveryCache();
     expect(await accepted({ algorithm: "RS512" })).toBe(true);
+  });
+
+  it("accepts every listed signature algorithm from Meldgrove's own login, and no other", async () => {
+    overrideConfigForTests({ IAM_NATIVE: true });
+    // `configurations` caches the previous sign-in mode.
+    resetDiscoveryCache();
+    const session = { auth_time: Math.floor(Date.now() / 1000), sid: "s", mg_rev: "r" };
+    provider.userInfo = claims({ mg_rev: "r" });
+    const complete = async (idToken: FakeProvider["idToken"]) => {
+      provider.idToken = { claims: session, ...idToken };
+      const { url, state } = await authorizationUrl("/");
+      const query = new URLSearchParams(provider.authorize(url));
+      return completeSignIn(new URL(`${callbackUrl()}?${query}`), state);
+    };
+    for (const signer of [{}, { algorithm: "ES256", key: provider.ecKey }])
+      expect((await complete(signer)).claims).toMatchObject({ sub: "subject-1" });
+    await expect(complete({ algorithm: "RS384" })).rejects.toThrow();
+    await expect(
+      complete({ algorithm: "ES256", key: generateKeyPairSync("ec", { namedCurve: "P-256" }).privateKey }),
+    ).rejects.toThrow();
+    const shared = createSecretKey(Buffer.from(config().OIDC_CLIENT_SECRET));
+    await expect(complete({ algorithm: "HS256", key: shared })).rejects.toThrow();
   });
 
   it("checks the signature of a symmetric ID token with the client secret", async () => {

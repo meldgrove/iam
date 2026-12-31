@@ -3,7 +3,7 @@ import type { Adapter, AdapterPayload } from "oidc-provider";
 import { config } from "../config";
 import { getPool } from "../db/client";
 import { digest, nativeAccount, nativeClient, type NativeClient } from "./directory";
-import { open, seal } from "./crypto";
+import { open, seal, signingKeys } from "./crypto";
 
 export async function registration(id: string): Promise<NativeClient | null> {
   const c = config();
@@ -36,7 +36,8 @@ async function clientMetadata(id: string): Promise<AdapterPayload | undefined> {
     scope: client.scopes.join(" "),
     require_auth_time: true,
     token_endpoint_auth_method: "client_secret_post",
-    id_token_signed_response_alg: "RS256",
+    // The first key signs, so changing it also changes the algorithm.
+    id_token_signed_response_alg: signingKeys()[0]!.alg,
   };
 }
 

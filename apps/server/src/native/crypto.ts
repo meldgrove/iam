@@ -7,27 +7,45 @@ export function signingKeys() {
   try {
     return parseKeys();
   } catch {
-    throw new Error("NATIVE_SIGNING_KEYS must contain a private RS256 signing key and distinct key IDs");
+    throw new Error("NATIVE_SIGNING_KEYS must contain a private signing key and distinct key IDs");
   }
 }
+const named = { use: z.literal("sig"), kid: z.string().min(1), d: z.string().optional() };
+const rsa = {
+  ...named,
+  kty: z.literal("RSA"),
+  n: z.string().min(342),
+  e: z.string(),
+  p: z.string().optional(),
+  q: z.string().optional(),
+  dp: z.string().optional(),
+  dq: z.string().optional(),
+  qi: z.string().optional(),
+};
+/** One kind of key per algorithm in SIGNING_ALGORITHMS, which every Meldgrove app accepts. */
+const signingKey = z.discriminatedUnion("alg", [
+  z.object({ alg: z.literal("RS256"), ...rsa }),
+  z.object({ alg: z.literal("PS256"), ...rsa }),
+  z.object({
+    alg: z.literal("ES256"),
+    ...named,
+    kty: z.literal("EC"),
+    crv: z.literal("P-256"),
+    x: z.string(),
+    y: z.string(),
+  }),
+  z.object({
+    alg: z.literal("EdDSA"),
+    ...named,
+    kty: z.literal("OKP"),
+    crv: z.literal("Ed25519"),
+    x: z.string(),
+  }),
+]);
+
 function parseKeys() {
   const keys = z
-    .array(
-      z.object({
-        alg: z.literal("RS256"),
-        use: z.literal("sig"),
-        kid: z.string().min(1),
-        kty: z.literal("RSA"),
-        n: z.string().min(342),
-        e: z.string(),
-        d: z.string().optional(),
-        p: z.string().optional(),
-        q: z.string().optional(),
-        dp: z.string().optional(),
-        dq: z.string().optional(),
-        qi: z.string().optional(),
-      }),
-    )
+    .array(signingKey)
     .nonempty()
     .parse(JSON.parse(Buffer.from(config().NATIVE_SIGNING_KEYS!, "base64url").toString()));
   if (!keys[0]?.d || new Set(keys.map((k) => k.kid)).size !== keys.length)

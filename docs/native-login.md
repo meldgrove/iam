@@ -49,7 +49,7 @@ provisioning connections are separate from sign-in.
    ```
 
    The command writes `NATIVE_SIGNING_KEYS` (a base64url-encoded JSON
-   array of RSA signing keys), `NATIVE_SECRET` (cookie and stored protocol
+   array of signing keys, RSA for RS256), `NATIVE_SECRET` (cookie and stored protocol
    state protection) and `OIDC_CLIENT_SECRET` (the built-in client). For a
    source checkout, `node scripts/native-keys.mjs` generates the same output.
    Only the login process receives the first two keys. Keep a separate
@@ -121,7 +121,7 @@ A later transfer issues a new subject and requires fresh enrollment.
 
 Register one confidential client per app. Use discovery, the authorization
 code flow with nonce, state and S256 PKCE, `client_secret_post` and signed
-RS256 ID tokens. Redirect addresses must match exactly. Choose only the
+ID tokens: RS256, or the algorithm of the first signing key. Redirect addresses must match exactly. Choose only the
 profile, email and groups scopes the app needs. The issuer sends a stable
 subject. No account is linked by email. A client with only `openid` gets
 only the subject from UserInfo. App data access requires a separate grant.
@@ -175,5 +175,14 @@ and one denied account. Review each app's stored access after a restore.
 Use the [audited recovery command](native-admin.md) for a locked-out IAM
 administrator. Rotate signing keys with a distinct key ID, retain prior
 verification keys through the token lifetime and coordinate cache changes
-with clients. Changing `NATIVE_SECRET` requires clearing stored protocol
+with clients.
+
+The first key in `NATIVE_SIGNING_KEYS` signs, with the algorithm it names:
+`RS256`, `PS256`, `ES256` or `EdDSA`. To change the algorithm, first check
+that every registered app accepts the new one, then put the new key in front of
+the old one. Meldgrove apps accept all four from the release that has
+`core/signing.ts`. People signed in before the change may see an error when
+they sign out at the login address; their session in the app ends all the same.
+
+Changing `NATIVE_SECRET` requires clearing stored protocol
 state and ending sessions. It does not change the passkey domain.

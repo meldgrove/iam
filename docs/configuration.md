@@ -41,7 +41,7 @@ For external sign-in, review and apply the [staff mapping](authentication.md#the
 | --- | --- | --- |
 | `OIDC_PROVIDER_NAME` | `Keycloak` or `single sign-on` | Text of the sign-in button. |
 | `OIDC_SCOPES` | `openid email profile` | Add `groups` if the provider needs a scope for the group claim. |
-| `OIDC_SIGN_ALGO` | `RS256` | ID token signature algorithm. |
+| `OIDC_SIGN_ALGO` | `RS256` | ID token signature algorithm of an external provider. |
 | `OIDC_GROUPS_CLAIM` | `groups` | UserInfo claim with a list of group names or paths. |
 | `OIDC_SUPERADMIN_GROUPS` | empty | Dedicated group names or paths for individually [approved superadmins](authentication.md#designate-or-recover-a-superadmin). |
 | `OIDC_ADMIN_GROUPS`, `OIDC_APPROVER_GROUPS`, `OIDC_VIEWER_GROUPS` | empty | For mapped users in groups mode. Set the role groups as comma-separated lists ([authentication.md](authentication.md)). |
@@ -91,10 +91,25 @@ No longer read (Django version): `ALLOWED_HOSTS`, `TRUST_PROXY_HEADERS`,
 
 ## Rotating the encryption key
 
+`ENCRYPTION_KEY` takes several keys, separated by commas. The first one
+encrypts, all of them decrypt.
+
 1. Create a new key: `docker compose exec -T web cli generate-key`.
-2. Set `ENCRYPTION_KEY=<new>,<old>` and redeploy.
-3. Run `docker compose run --rm migrate cli rotate-secrets` once.
-4. Set `ENCRYPTION_KEY=<new>` and redeploy.
+2. Set `ENCRYPTION_KEY=<new>,<old>` and run `docker compose up -d`.
+   `docker compose restart` would keep the old value.
+3. Run `docker compose run --rm -T migrate cli rotate-secrets`. It encrypts
+   every stored secret again. Repeat it until it reports `Encrypted again: 0`
+   and nothing else to do.
+4. Set `ENCRYPTION_KEY=<new>` and run `docker compose up -d` again. Keep the old
+   key for as long as you keep backups made with it.
+
+The command names what cannot be read: enter that secret again. Until then,
+keep the old key.
+
+Stored secrets name the format they were encrypted in
+(`apps/server/src/core/envelope.ts`, and `fernet.ts` for the format of the
+Django version). When a release changes the algorithm, its notes say so; the
+same command then moves the stored secrets to it.
 
 ## Switch between Meldgrove apps
 

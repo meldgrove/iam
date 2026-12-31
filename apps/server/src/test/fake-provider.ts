@@ -35,7 +35,7 @@ type Answer = Response | Error | unknown;
 
 const now = () => Math.floor(Date.now() / 1000);
 
-/** A JWT signed with `key` (RS256, RS512). */
+/** A JWT signed with `key` (RS256, RS384, RS512, ES256). */
 export function signJwt(payload: Claims, key: KeyObject, algorithm = "RS256", kid = "k1"): string {
   const encode = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
   const input = `${encode({ alg: algorithm, typ: "JWT", kid })}.${encode(payload)}`;
@@ -45,6 +45,8 @@ export function signJwt(payload: Claims, key: KeyObject, algorithm = "RS256", ki
       .update(input)
       .digest("base64url")}`;
   }
+  if (algorithm === "ES256")
+    return `${input}.${sign("sha256", Buffer.from(input), { key, dsaEncoding: "ieee-p1363" }).toString("base64url")}`;
   const digest = { RS256: "sha256", RS384: "sha384", RS512: "sha512" }[algorithm];
   if (!digest) throw new Error(`No signer for ${algorithm}`);
   return `${input}.${sign(digest, Buffer.from(input), key).toString("base64url")}`;
@@ -56,6 +58,8 @@ export function rsaKey(): KeyObject {
 
 export class FakeProvider {
   readonly key = rsaKey();
+  /** Another published key, for ES256. */
+  readonly ecKey = generateKeyPairSync("ec", { namedCurve: "P-256" }).privateKey;
   /** Every URL the app fetched from the provider, in order. */
   readonly requests: string[] = [];
   /** The discovery answer: a document (served as JSON), a Response, or an Error to throw. */
@@ -94,7 +98,13 @@ export class FakeProvider {
     if (url === DISCOVERY.jwks_uri) {
       // No "alg": it is optional in a JWKS.
       const jwk = this.key.export({ format: "jwk" });
-      return Response.json({ keys: [{ kty: jwk.kty, n: jwk.n, e: jwk.e, kid: "k1", use: "sig" }] });
+      const { d: _, ...ec } = this.ecKey.export({ format: "jwk" });
+      return Response.json({
+        keys: [
+          { kty: jwk.kty, n: jwk.n, e: jwk.e, kid: "k1", use: "sig" },
+          { ...ec, kid: "k1", use: "sig" },
+        ],
+      });
     }
     if (url === DISCOVERY.token_endpoint) return this.token(init);
     if (url === DISCOVERY.userinfo_endpoint) {

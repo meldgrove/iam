@@ -5,6 +5,7 @@ import { z } from "zod";
 import { bundledClaims, bundledSession } from "../auth/bundled";
 import { currentSession } from "../auth/session";
 import { decrypt } from "../core/crypto";
+import { SIGNING_ALGORITHMS } from "../core/signing";
 import { config } from "../config";
 import { atomic, q } from "../db/tx";
 import { nativeArtifacts, sessions, users } from "../db/schema";
@@ -98,7 +99,7 @@ export async function backchannel(c: Context) {
     const { payload, protectedHeader } = await jwtVerify(token, jwks, {
       issuer: settings.oidcIssuer,
       audience: settings.OIDC_CLIENT_ID,
-      algorithms: ["RS256"],
+      algorithms: SIGNING_ALGORITHMS,
       ...(!settings.IAM_BUNDLED && { typ: "logout+jwt" }),
       maxTokenAge: "2 minutes",
       clockTolerance: 5,

@@ -2,6 +2,7 @@ import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { domainToASCII, domainToUnicode } from "node:url";
 import * as client from "openid-client";
 import { config } from "../config";
+import { SIGNING_ALGORITHMS } from "../core/signing";
 import { bundledSession } from "./bundled";
 import { logger } from "../logger";
 
@@ -167,6 +168,8 @@ export async function discovery(): Promise<Endpoints> {
   return endpoints;
 }
 
+const ownLogin = () => config().IAM_NATIVE || config().IAM_BUNDLED;
+
 const configurations = new Map<string, client.Configuration>();
 
 /** The openid-client configuration for the current endpoints. */
@@ -177,11 +180,12 @@ async function clientConfiguration(): Promise<client.Configuration> {
   const known = configurations.get(key);
   if (known) return known;
   const configuration = new client.Configuration(
-    endpoints as client.ServerMetadata,
+    // Meldgrove's own login may sign with every algorithm the apps accept.
+    { ...endpoints, ...(ownLogin() && { id_token_signing_alg_values_supported: SIGNING_ALGORITHMS }) },
     settings.OIDC_CLIENT_ID,
     {
       client_secret: settings.OIDC_CLIENT_SECRET,
-      id_token_signed_response_alg: settings.OIDC_SIGN_ALGO,
+      ...(ownLogin() ? {} : { id_token_signed_response_alg: settings.OIDC_SIGN_ALGO }),
       [client.clockTolerance]: CLOCK_SKEW_SECONDS,
     },
     client.ClientSecretPost(settings.OIDC_CLIENT_SECRET),
