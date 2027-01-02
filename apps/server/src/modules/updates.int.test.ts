@@ -115,12 +115,14 @@ describe("updates API", () => {
 
   it("switches updates off with an empty UPDATER_URL", async () => {
     useUpdater({ UPDATER_URL: "", UPDATER_TOKEN: TOKEN });
-    expect((await request("GET", "/api/v1/admin/updates", { user: admin })).body).toEqual({
-      app: { version: null },
-      reachable: false,
-      updater: null,
-      error: null,
-    });
+    for (const [method, url, body] of ROUTES) {
+      expect((await request(method, url, { user: admin, body })).body, url).toEqual({
+        app: { version: null },
+        reachable: false,
+        updater: null,
+        error: null,
+      });
+    }
     expect((await request("GET", "/api/v1/me", { user: admin })).body.updatesButton).toBe(false);
     expect(updater.calls).toEqual([]);
   });

@@ -328,6 +328,10 @@ export function config(): Config {
       );
     value.OIDC_SCOPES = "openid email profile";
     value.OIDC_PROVIDER_NAME = "Passkey";
+    // Bundled maintenance updates IAM and sign-in together. The base Compose
+    // file still supplies a standalone updater address, even without that service.
+    value.UPDATER_URL = "";
+    value.UPDATER_TOKEN = undefined;
   }
   if (value.IAM_NATIVE) {
     const url = URL.parse(oidcIssuer);
