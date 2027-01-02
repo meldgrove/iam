@@ -198,7 +198,7 @@ services:
       EXPIRY: ${TOKEN_EXPIRY}
       DATABASE_URL: ${DATABASE_URL}
   edge:
-    image: nginx:1.30.4-alpine@sha256:dc5069ad14f19660b141b21236140b91656bf89bbc3e2417c70ae650cd66104c
+    image: nginx:1.31.0-alpine@sha256:2f07d83bf561b506400dc183b1b2003803e39efbd22451f848adaba14d28c7c7
     networks: [identity, default]
     restart: unless-stopped
     # nginx starts as root, hands its cache directories to its worker user and
