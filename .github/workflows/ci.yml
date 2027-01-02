@@ -147,7 +147,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: meldgrove/updater
-          ref: 691adafb3860e933608a55018b79700001f1b73e
+          ref: e2000e3d90144ffd0e874db75d3b62f77b5e86b4
           path: .ci-updater
           persist-credentials: false
       - name: Install on a fresh server and repair a disabled updater
